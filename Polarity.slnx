@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="Polarity.api/Polarity.api.csproj" Id="ff8b95ae-01fa-491f-8955-f2a2792b16c8" />
+  <Project Path="Polarity.domain/Polarity.domain.csproj" Id="d0ea7923-2bf5-429f-881b-a3b443636364" />
+  <Project Path="Polarity.infrastructure/Polarity.infrastructure.csproj" Id="3556803c-e898-42fa-aca7-db24bfff3b18" />
+  <Project Path="Polarity.WinForms/Polarity.WinForms.csproj" Id="bb29dd04-f001-42b0-84a5-eb3d1f7d8503" />
+  <Project Path="Polarity/Polarity.csproj" Id="64dd7d3b-cf38-4378-8701-1045c8ad7829" />
+</Solution>

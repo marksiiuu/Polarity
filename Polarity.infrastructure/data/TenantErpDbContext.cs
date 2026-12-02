@@ -1,0 +1,492 @@
+﻿using Microsoft.EntityFrameworkCore;
+using Polarity.domain.entities;
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace Polarity.infrastructure.data
+{
+    public class TenantErpDbContext : DbContext
+    {
+        public TenantErpDbContext(
+            DbContextOptions<TenantErpDbContext> options)
+            : base(options)
+        {
+        }
+
+        public DbSet<Product> Products => Set<Product>();
+        public DbSet<Customer> Customers => Set<Customer>();
+        public DbSet<Supplier> Suppliers => Set<Supplier>();
+        public DbSet<Inventory> Inventories => Set<Inventory>();
+
+        // POS / Sales
+        public DbSet<ProductCategory> ProductCategories => Set<ProductCategory>();
+        public DbSet<ProductImage> ProductImages => Set<ProductImage>();
+        public DbSet<Sale> Sales => Set<Sale>();
+        public DbSet<SaleItem> SaleItems => Set<SaleItem>();
+        public DbSet<SaleReturn> SaleReturns => Set<SaleReturn>();
+        public DbSet<SaleReturnItem> SaleReturnItems => Set<SaleReturnItem>();
+
+        // Cross-module ledgers
+        public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+        public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+        public DbSet<FinancialTransaction> FinancialTransactions => Set<FinancialTransaction>();
+
+        // Procurement
+        public DbSet<PurchaseRequest> PurchaseRequests => Set<PurchaseRequest>();
+        public DbSet<PurchaseRequestItem> PurchaseRequestItems => Set<PurchaseRequestItem>();
+        public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+        public DbSet<PurchaseOrderItem> PurchaseOrderItems => Set<PurchaseOrderItem>();
+        public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
+        public DbSet<GoodsReceiptItem> GoodsReceiptItems => Set<GoodsReceiptItem>();
+
+        // Finance
+        public DbSet<ExpenseCategory> ExpenseCategories => Set<ExpenseCategory>();
+        public DbSet<AccountPayable> AccountsPayable => Set<AccountPayable>();
+        public DbSet<AccountReceivable> AccountsReceivable => Set<AccountReceivable>();
+        public DbSet<PaymentRecord> PaymentRecords => Set<PaymentRecord>();
+
+        // Human Resources
+        public DbSet<Department> Departments => Set<Department>();
+        public DbSet<Employee> Employees => Set<Employee>();
+        public DbSet<EmploymentHistory> EmploymentHistories => Set<EmploymentHistory>();
+
+        // Payroll
+        public DbSet<PayrollPeriod> PayrollPeriods => Set<PayrollPeriod>();
+        public DbSet<PayrollRecord> PayrollRecords => Set<PayrollRecord>();
+        public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
+
+        // Operations (Deliveries & Branches)
+        public DbSet<DeliveryOrder> DeliveryOrders => Set<DeliveryOrder>();
+        public DbSet<Branch> Branches => Set<Branch>();
+
+        protected override void OnModelCreating(ModelBuilder builder)
+        {
+            base.OnModelCreating(builder);
+
+            builder.Entity<Product>(entity =>
+            {
+                entity.HasKey(x => x.ProductId);
+
+                entity.Property(x => x.ProductCode)
+                  .HasMaxLength(50)
+                  .IsRequired();
+
+                entity.Property(x => x.ProductName)
+                  .HasMaxLength(200)
+                  .IsRequired();
+
+                entity.Property(x => x.UnitPrice)
+                  .HasPrecision(18, 2);
+
+                entity.HasIndex(x => x.ProductCode)
+                  .IsUnique();
+
+                entity.Property(x => x.CostPrice).HasPrecision(18, 2);
+                entity.Property(x => x.Barcode).HasMaxLength(64);
+                entity.HasIndex(x => x.Barcode)
+                  .IsUnique()
+                  .HasFilter("[Barcode] IS NOT NULL");
+
+                entity.HasOne<ProductCategory>()
+                  .WithMany()
+                  .HasForeignKey(x => x.CategoryId)
+                  .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<Inventory>()
+              .Property(x => x.QuantityOnHand)
+              .HasPrecision(18, 2);
+
+            builder.Entity<Inventory>()
+              .Property(x => x.ReorderLevel)
+              .HasPrecision(18, 2);
+
+            builder.Entity<ProductCategory>(entity =>
+            {
+                entity.HasKey(x => x.CategoryId);
+                entity.Property(x => x.CategoryName).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Description).HasMaxLength(500);
+                entity.HasIndex(x => x.CategoryName).IsUnique();
+            });
+
+            builder.Entity<ProductImage>(entity =>
+            {
+                entity.HasKey(x => x.ProductId);
+                entity.Property(x => x.ContentType).HasMaxLength(50).IsRequired();
+                entity.HasOne<Product>()
+                  .WithOne()
+                  .HasForeignKey<ProductImage>(x => x.ProductId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<Sale>(entity =>
+            {
+                entity.HasKey(x => x.SaleId);
+                entity.Property(x => x.SaleNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.SaleNumber).IsUnique();
+                entity.Property(x => x.ClientReference).HasMaxLength(64);
+                entity.HasIndex(x => x.ClientReference)
+                  .IsUnique()
+                  .HasFilter("[ClientReference] IS NOT NULL");
+                entity.HasIndex(x => x.SaleDate);
+                entity.Property(x => x.CustomerName).HasMaxLength(200);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.PaymentReference).HasMaxLength(100);
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.CashierUserId).HasMaxLength(450);
+                entity.Property(x => x.CashierName).HasMaxLength(200);
+                entity.Property(x => x.VoidedBy).HasMaxLength(200);
+                entity.Property(x => x.VoidReason).HasMaxLength(500);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+
+                foreach (var p in new[] { nameof(Sale.Subtotal), nameof(Sale.DiscountAmount),
+                    nameof(Sale.TaxAmount), nameof(Sale.Total), nameof(Sale.AmountReceived),
+                    nameof(Sale.ChangeAmount), nameof(Sale.RefundedAmount) })
+                {
+                    entity.Property<decimal>(p).HasPrecision(18, 2);
+                }
+                entity.Property(x => x.TaxRate).HasPrecision(5, 2);
+
+                entity.HasOne<Customer>()
+                  .WithMany()
+                  .HasForeignKey(x => x.CustomerId)
+                  .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasMany(x => x.Items)
+                  .WithOne()
+                  .HasForeignKey(x => x.SaleId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<SaleItem>(entity =>
+            {
+                entity.HasKey(x => x.SaleItemId);
+                entity.Property(x => x.ProductCode).HasMaxLength(50);
+                entity.Property(x => x.ProductName).HasMaxLength(200);
+                entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+                entity.Property(x => x.UnitCost).HasPrecision(18, 2);
+                entity.Property(x => x.Quantity).HasPrecision(18, 2);
+                entity.Property(x => x.LineTotal).HasPrecision(18, 2);
+                entity.Property(x => x.ReturnedQuantity).HasPrecision(18, 2);
+                entity.HasOne<Product>()
+                  .WithMany()
+                  .HasForeignKey(x => x.ProductId)
+                  .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<SaleReturn>(entity =>
+            {
+                entity.HasKey(x => x.SaleReturnId);
+                entity.Property(x => x.ReturnNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.ReturnNumber).IsUnique();
+                entity.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+                entity.Property(x => x.RefundAmount).HasPrecision(18, 2);
+                entity.Property(x => x.ProcessedByUserId).HasMaxLength(450);
+                entity.Property(x => x.ProcessedBy).HasMaxLength(200);
+                entity.HasOne<Sale>()
+                  .WithMany()
+                  .HasForeignKey(x => x.SaleId)
+                  .OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Items)
+                  .WithOne()
+                  .HasForeignKey(x => x.SaleReturnId)
+                  .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<SaleReturnItem>(entity =>
+            {
+                entity.HasKey(x => x.SaleReturnItemId);
+                entity.Property(x => x.Quantity).HasPrecision(18, 2);
+                entity.Property(x => x.RefundAmount).HasPrecision(18, 2);
+                entity.HasOne<SaleItem>()
+                  .WithMany()
+                  .HasForeignKey(x => x.SaleItemId)
+                  .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<StockMovement>(entity =>
+            {
+                entity.HasKey(x => x.StockMovementId);
+                entity.Property(x => x.MovementType).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.Quantity).HasPrecision(18, 2);
+                entity.Property(x => x.QuantityAfter).HasPrecision(18, 2);
+                entity.Property(x => x.ReferenceType).HasMaxLength(40);
+                entity.Property(x => x.ReferenceNumber).HasMaxLength(60);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.PerformedByUserId).HasMaxLength(450);
+                entity.Property(x => x.PerformedBy).HasMaxLength(200);
+                entity.HasIndex(x => new { x.ProductId, x.MovementDate });
+                entity.HasOne<Product>()
+                  .WithMany()
+                  .HasForeignKey(x => x.ProductId)
+                  .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<AuditLog>(entity =>
+            {
+                entity.HasKey(x => x.AuditLogId);
+                entity.Property(x => x.UserId).HasMaxLength(450);
+                entity.Property(x => x.UserName).HasMaxLength(200);
+                entity.Property(x => x.Action).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.EntityType).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.EntityId).HasMaxLength(60);
+                entity.Property(x => x.Details).HasMaxLength(2000);
+                entity.HasIndex(x => x.Timestamp);
+            });
+
+            builder.Entity<FinancialTransaction>(entity =>
+            {
+                entity.HasKey(x => x.FinancialTransactionId);
+                entity.Property(x => x.TransactionType).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.Category).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Amount).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(20);
+                entity.Property(x => x.SourceType).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.Reference).HasMaxLength(60);
+                entity.Property(x => x.Description).HasMaxLength(500);
+                entity.Property(x => x.CreatedByUserId).HasMaxLength(450);
+                entity.Property(x => x.CreatedBy).HasMaxLength(200);
+                entity.HasIndex(x => new { x.SourceType, x.SourceId }).IsUnique();
+                entity.HasIndex(x => x.TransactionDate);
+            });
+
+            builder.Entity<PurchaseRequest>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseRequestId);
+                entity.Property(x => x.RequestNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.RequestNumber).IsUnique();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.RequestedByUserId).HasMaxLength(450);
+                entity.Property(x => x.RequestedBy).HasMaxLength(200);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PurchaseRequestId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<PurchaseRequestItem>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseRequestItemId);
+                entity.Property(x => x.ProductCode).HasMaxLength(50);
+                entity.Property(x => x.ProductName).HasMaxLength(200);
+                entity.Property(x => x.Quantity).HasPrecision(18, 2);
+                entity.Property(x => x.EstimatedUnitCost).HasPrecision(18, 2);
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<PurchaseOrder>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseOrderId);
+                entity.Property(x => x.PoNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.PoNumber).IsUnique();
+                entity.Property(x => x.SupplierName).HasMaxLength(200);
+                entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.CreatedByUserId).HasMaxLength(450);
+                entity.Property(x => x.CreatedBy).HasMaxLength(200);
+                entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<PurchaseOrderItem>(entity =>
+            {
+                entity.HasKey(x => x.PurchaseOrderItemId);
+                entity.Property(x => x.ProductCode).HasMaxLength(50);
+                entity.Property(x => x.ProductName).HasMaxLength(200);
+                entity.Property(x => x.OrderedQuantity).HasPrecision(18, 2);
+                entity.Property(x => x.ReceivedQuantity).HasPrecision(18, 2);
+                entity.Property(x => x.UnitCost).HasPrecision(18, 2);
+                entity.Property(x => x.LineTotal).HasPrecision(18, 2);
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<GoodsReceipt>(entity =>
+            {
+                entity.HasKey(x => x.GoodsReceiptId);
+                entity.Property(x => x.ReceiptNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.ReceiptNumber).IsUnique();
+                entity.Property(x => x.ClientReference).HasMaxLength(64);
+                entity.HasIndex(x => x.ClientReference).IsUnique().HasFilter("[ClientReference] IS NOT NULL");
+                entity.Property(x => x.PoNumber).HasMaxLength(40);
+                entity.Property(x => x.SupplierName).HasMaxLength(200);
+                entity.Property(x => x.TotalCost).HasPrecision(18, 2);
+                entity.Property(x => x.DeliveryNoteNumber).HasMaxLength(80);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.ReceivedByUserId).HasMaxLength(450);
+                entity.Property(x => x.ReceivedBy).HasMaxLength(200);
+                entity.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.GoodsReceiptId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<GoodsReceiptItem>(entity =>
+            {
+                entity.HasKey(x => x.GoodsReceiptItemId);
+                entity.Property(x => x.ProductCode).HasMaxLength(50);
+                entity.Property(x => x.ProductName).HasMaxLength(200);
+                entity.Property(x => x.QuantityReceived).HasPrecision(18, 2);
+                entity.Property(x => x.UnitCost).HasPrecision(18, 2);
+                entity.Property(x => x.LineTotal).HasPrecision(18, 2);
+                entity.HasOne<PurchaseOrderItem>().WithMany().HasForeignKey(x => x.PurchaseOrderItemId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<ExpenseCategory>(entity =>
+            {
+                entity.HasKey(x => x.ExpenseCategoryId);
+                entity.Property(x => x.CategoryName).HasMaxLength(100).IsRequired();
+                entity.HasIndex(x => x.CategoryName).IsUnique();
+                entity.Property(x => x.Description).HasMaxLength(400);
+            });
+
+            builder.Entity<AccountPayable>(entity =>
+            {
+                entity.HasKey(x => x.AccountPayableId);
+                entity.Property(x => x.ReferenceNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.ReferenceNumber).IsUnique();
+                entity.Property(x => x.SupplierName).HasMaxLength(200);
+                entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.PaidAmount).HasPrecision(18, 2);
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(500);
+            });
+
+            builder.Entity<AccountReceivable>(entity =>
+            {
+                entity.HasKey(x => x.AccountReceivableId);
+                entity.Property(x => x.ReferenceNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.ReferenceNumber).IsUnique();
+                entity.Property(x => x.CustomerName).HasMaxLength(200);
+                entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.PaidAmount).HasPrecision(18, 2);
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(500);
+            });
+
+            builder.Entity<PaymentRecord>(entity =>
+            {
+                entity.HasKey(x => x.PaymentRecordId);
+                entity.Property(x => x.PaymentNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.PaymentNumber).IsUnique();
+                entity.Property(x => x.ClientReference).HasMaxLength(64);
+                entity.HasIndex(x => x.ClientReference).IsUnique().HasFilter("[ClientReference] IS NOT NULL");
+                entity.Property(x => x.TargetType).HasMaxLength(10).IsRequired();
+                entity.Property(x => x.TargetReference).HasMaxLength(40);
+                entity.Property(x => x.Amount).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(20);
+                entity.Property(x => x.Reference).HasMaxLength(100);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.RecordedByUserId).HasMaxLength(450);
+                entity.Property(x => x.RecordedBy).HasMaxLength(200);
+            });
+
+            builder.Entity<Department>(entity =>
+            {
+                entity.HasKey(x => x.DepartmentId);
+                entity.Property(x => x.DepartmentCode).HasMaxLength(30).IsRequired();
+                entity.HasIndex(x => x.DepartmentCode).IsUnique();
+                entity.Property(x => x.DepartmentName).HasMaxLength(120).IsRequired();
+                entity.HasIndex(x => x.DepartmentName).IsUnique();
+                entity.Property(x => x.Description).HasMaxLength(400);
+            });
+
+            builder.Entity<Employee>(entity =>
+            {
+                entity.HasKey(x => x.EmployeeId);
+                entity.Property(x => x.EmployeeCode).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.EmployeeCode).IsUnique();
+                entity.Property(x => x.FullName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.ContactNumber).HasMaxLength(50);
+                entity.Property(x => x.EmailAddress).HasMaxLength(150);
+                entity.Property(x => x.Address).HasMaxLength(400);
+                entity.Property(x => x.DepartmentName).HasMaxLength(120);
+                entity.Property(x => x.Position).HasMaxLength(120).IsRequired();
+                entity.Property(x => x.EmploymentStatus).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.BasicSalary).HasPrecision(18, 2);
+                entity.Property(x => x.DefaultAllowance).HasPrecision(18, 2);
+                entity.Property(x => x.DefaultDeduction).HasPrecision(18, 2);
+                entity.HasOne<Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<EmploymentHistory>(entity =>
+            {
+                entity.HasKey(x => x.EmploymentHistoryId);
+                entity.Property(x => x.EventType).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.DepartmentName).HasMaxLength(120);
+                entity.Property(x => x.Position).HasMaxLength(120);
+                entity.Property(x => x.BasicSalary).HasPrecision(18, 2);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.RecordedBy).HasMaxLength(200);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<PayrollPeriod>(entity =>
+            {
+                entity.HasKey(x => x.PayrollPeriodId);
+                entity.Property(x => x.PeriodCode).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.PeriodCode).IsUnique();
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.TotalGross).HasPrecision(18, 2);
+                entity.Property(x => x.TotalNet).HasPrecision(18, 2);
+                entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.FinalizedBy).HasMaxLength(200);
+                entity.HasMany(x => x.Records).WithOne().HasForeignKey(x => x.PayrollPeriodId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<PayrollRecord>(entity =>
+            {
+                entity.HasKey(x => x.PayrollRecordId);
+                entity.HasIndex(x => new { x.PayrollPeriodId, x.EmployeeId }).IsUnique();
+                entity.Property(x => x.EmployeeCode).HasMaxLength(40);
+                entity.Property(x => x.EmployeeName).HasMaxLength(200);
+                entity.Property(x => x.DepartmentName).HasMaxLength(120);
+                entity.Property(x => x.Position).HasMaxLength(120);
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                foreach (var p in new[] { nameof(PayrollRecord.DaysWorked), nameof(PayrollRecord.OvertimeHours),
+                    nameof(PayrollRecord.BasicSalary), nameof(PayrollRecord.Allowances), nameof(PayrollRecord.OvertimePay),
+                    nameof(PayrollRecord.Deductions), nameof(PayrollRecord.GrossSalary), nameof(PayrollRecord.NetSalary) })
+                {
+                    entity.Property<decimal>(p).HasPrecision(18, 2);
+                }
+                entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<AttendanceRecord>(entity =>
+            {
+                entity.HasKey(x => x.AttendanceRecordId);
+                entity.HasIndex(x => new { x.EmployeeId, x.WorkDate }).IsUnique();
+                entity.Property(x => x.EmployeeName).HasMaxLength(200);
+                entity.Property(x => x.HoursWorked).HasPrecision(5, 2);
+                entity.Property(x => x.OvertimeHours).HasPrecision(5, 2);
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(300);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<DeliveryOrder>(entity =>
+            {
+                entity.HasKey(x => x.DeliveryOrderId);
+                entity.Property(x => x.DeliveryNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.DeliveryNumber).IsUnique();
+                entity.Property(x => x.SaleNumber).HasMaxLength(40);
+                entity.Property(x => x.CustomerName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.ContactNumber).HasMaxLength(50);
+                entity.Property(x => x.DeliveryAddress).HasMaxLength(400).IsRequired();
+                entity.Property(x => x.OrderDetails).HasMaxLength(1000);
+                entity.Property(x => x.AssignedPersonnel).HasMaxLength(150);
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.ProofOfDelivery).HasMaxLength(500);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+            });
+
+            builder.Entity<Branch>(entity =>
+            {
+                entity.HasKey(x => x.BranchId);
+                entity.Property(x => x.BranchCode).HasMaxLength(30).IsRequired();
+                entity.HasIndex(x => x.BranchCode).IsUnique();
+                entity.Property(x => x.BranchName).HasMaxLength(150).IsRequired();
+                entity.Property(x => x.Address).HasMaxLength(400);
+                entity.Property(x => x.ContactNumber).HasMaxLength(50);
+            });
+        }
+    }
+}

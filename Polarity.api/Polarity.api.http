@@ -1,0 +1,283 @@
+@Polarity.api_HostAddress = http://localhost:5273
+
+GET {{Polarity.api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
+
+POST {{Polarity.api_HostAddress}}/companies
+Content-Type: application/json
+
+{
+
+ "companyCode": "COMP001",
+
+ "companyName": "My First Company",
+
+ "isActive": true,
+
+ "createdAt": "2026-09-03T09:15:00"
+
+}
+
+###
+POST {{Polarity.api_HostAddress}}/devices
+Content-Type: application/json
+
+{
+
+ "companyId": 1,
+
+ "deviceCode": "DEV001",
+
+ "deviceName": "Main PC",
+
+ "isActive": true,
+
+ "createdAt": "2026-09-03T09:50:00"
+
+}
+
+###
+
+POST {{Polarity.api_HostAddress}}/company-databases
+Content-Type: application/json
+
+{
+
+ "companyId": 1,
+
+ "serverName": "db80595.public.databaseasp.net",
+
+ "databaseName": "db80595",
+
+ "isActive": true
+
+}
+
+###
+
+GET {{Polarity.api_HostAddress}}/test-tenant/1
+Accept: application/json
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/1/products
+Content-Type: application/json
+
+{
+
+ "productCode": "PROD001",
+
+ "productName": "Demo Product",
+
+ "unitPrice": 99.50,
+
+ "isActive": true
+
+}
+
+###
+GET {{Polarity.api_HostAddress}}/tenant/1/products
+Accept: application/json
+
+###
+
+GET {{Polarity.api_HostAddress}}/test-tenant/2
+Accept: application/json
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/2/products
+Content-Type: application/json
+
+{
+
+ "productCode": "PROD001",
+
+ "productName": "Tenant B Product",
+
+ "unitPrice": 150.00,
+
+ "isActive": true,
+
+ "createdAt": "2026-09-09T09:15:00"
+
+}
+
+###
+GET {{Polarity.api_HostAddress}}/tenant/2/products
+Accept: application/json
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/1/customers
+Content-Type: application/json
+
+{
+
+ "customerCode": "CUST001",
+
+ "customerName": "Juan Dela Cruz",
+
+ "contactNumber": "09171234567",
+
+ "emailAddress": "juan@example.com",
+
+ "address": "Davao City",
+
+ "isActive": true,
+
+ "createdAt": "2026-09-09T16:45:00"
+
+}
+
+###
+GET {{Polarity.api_HostAddress}}/tenant/1/customers
+Accept: application/json
+
+###
+
+POST {{Polarity.api_HostAddress}}/company-databases
+Content-Type: application/json
+
+{
+
+ "companyId": 2,
+
+ "serverName": "db80749.public.databaseasp.net",
+
+ "databaseName": "db80749",
+
+ "isActive": true
+
+}
+
+###
+
+POST {{Polarity.api_HostAddress}}/company-databases
+Content-Type: application/json
+
+{
+
+ "companyId": 3,
+
+ "serverName": "db83310.public.databaseasp.net",
+
+ "databaseName": "db83310",
+
+ "isActive": true
+
+}
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/2/customers
+Content-Type: application/json
+
+{
+
+ "customerCode": "CUST001",
+
+ "customerName": "Maria Santos",
+
+ "contactNumber": "09181234567",
+
+ "emailAddress": "maria@example.com",
+
+ "address": "Cebu City",
+
+ "isActive": true,
+
+ "createdAt": "2026-09-09T16:56:00"
+
+}
+
+###
+GET {{Polarity.api_HostAddress}}/tenant/2/customers
+Accept: application/json
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/1/suppliers
+Content-Type: application/json
+
+
+{
+
+ "supplierCode": "SUP001",
+
+ "supplierName": "Davao Tech Supply",
+
+ "contactPerson": "Carlos Reyes",
+
+ "contactNumber": "09175551234",
+
+ "emailAddress": "sales@davaotechsupply.com",
+
+ "address": "Davao City",
+
+ "isActive": true,
+
+ "createdAt": "2026-09-10T09:00:00"
+
+}
+
+###
+GET {{Polarity.api_HostAddress}}/tenant/1/suppliers
+Accept: application/json
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/2/suppliers
+Content-Type: application/json
+
+
+{
+
+ "supplierCode": "SUP001",
+
+ "supplierName": "Cebu Office Supply",
+
+ "contactPerson": "Ana Lim",
+
+ "contactNumber": "09186667777",
+
+ "emailAddress": "sales@cebuofficesupply.com",
+
+ "address": "Cebu City",
+
+ "isActive": true,
+
+ "createdAt": "2026-09-10T13:20:00"
+
+}
+
+###
+GET {{Polarity.api_HostAddress}}/tenant/2/suppliers
+Accept: application/json
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/1/inventory
+Content-Type: application/json
+
+{
+  "productId": 1,
+  "quantityOnHand": 50,
+  "reorderLevel": 10,
+  "lastUpdatedAt": "2026-11-28T01:00:00"
+}
+
+###
+POST {{Polarity.api_HostAddress}}/tenant/2/inventory
+Content-Type: application/json
+
+{
+  "productId": 1,
+  "quantityOnHand": 100,
+  "reorderLevel": 20,
+  "lastUpdatedAt": "2026-11-28T01:00:00"
+}
+###
+GET {{Polarity.api_HostAddress}}/tenant/1/inventory
+Accept: application/json
+
+###
+
+GET {{Polarity.api_HostAddress}}/tenant/2/inventory
+Accept: application/json
+###
