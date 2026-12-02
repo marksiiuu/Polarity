@@ -114,6 +114,17 @@ namespace Polarity.infrastructure.services
                 po.Status == PurchaseOrderStatus.PartiallyReceived);
             dto.PendingDeliveries = await _db.DeliveryOrders.CountAsync(d =>
                 d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit);
+            dto.PendingLeaves = await _db.LeaveRequests.CountAsync(l => l.Status == LeaveStatus.Pending);
+            dto.PresentToday = await _db.AttendanceRecords.CountAsync(a =>
+                a.WorkDate == localNow.Date && (a.Status == "Present" || a.Status == "Half-Day"));
+            dto.MonthlyExpenses = await _db.FinancialTransactions.AsNoTracking()
+                .Where(f => f.TransactionType == FinancialTransactionTypes.Expense && f.TransactionDate >= monthStartUtc)
+                .SumAsync(f => (decimal?)f.Amount) ?? 0;
+            dto.LatestPayrollTotal = await _db.PayrollPeriods.AsNoTracking()
+                .OrderByDescending(p => p.EndDate)
+                .Select(p => (decimal?)p.TotalNet)
+                .FirstOrDefaultAsync() ?? 0;
+            dto.ActiveBranches = await _db.Branches.CountAsync(b => b.IsActive);
 
             return dto;
         }

@@ -278,6 +278,101 @@ namespace Polarity.infrastructure.services
             await tx.CommitAsync();
             return payment;
         }
+
+        public async Task<FinancialStatementsDto> GetFinancialStatementsAsync(DateTime fromUtc, DateTime toUtc)
+        {
+            var settings = await _db.CompensationSettings.AsNoTracking().FirstOrDefaultAsync();
+            decimal taxRate = settings?.CorporateTaxRatePercent ?? 20m;
+
+            var salesInPeriod = await _db.Sales.AsNoTracking()
+                .Include(s => s.Items)
+                .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc)
+                .ToListAsync();
+
+            decimal grossSales = salesInPeriod.Sum(s => s.Subtotal);
+            decimal voidsAndReturns = salesInPeriod.Where(s => s.Status == SaleStatus.Voided).Sum(s => s.Total)
+                                    + salesInPeriod.Where(s => s.Status != SaleStatus.Voided).Sum(s => s.RefundedAmount);
+            decimal cogs = salesInPeriod.Where(s => s.Status != SaleStatus.Voided)
+                .SelectMany(s => s.Items)
+                .Sum(i => (i.Quantity - i.ReturnedQuantity) * i.UnitCost);
+
+            var txsInPeriod = await _db.FinancialTransactions.AsNoTracking()
+                .Where(t => t.TransactionDate >= fromUtc && t.TransactionDate < toUtc)
+                .ToListAsync();
+
+            decimal otherIncome = txsInPeriod
+                .Where(t => t.TransactionType == FinancialTransactionTypes.Income &&
+                            t.SourceType != SalesService.SourceSale &&
+                            t.SourceType != SalesService.SourceSaleVoid &&
+                            t.SourceType != SalesService.SourceSaleReturn)
+                .Sum(t => t.Amount);
+
+            decimal payrollExpenses = txsInPeriod
+                .Where(t => t.TransactionType == FinancialTransactionTypes.Expense && t.Category == "Payroll & Salaries")
+                .Sum(t => t.Amount);
+
+            decimal operatingExpenses = txsInPeriod
+                .Where(t => t.TransactionType == FinancialTransactionTypes.Expense &&
+                            t.Category != "Payroll & Salaries" &&
+                            t.Category != "Inventory Purchases")
+                .Sum(t => t.Amount);
+
+            decimal netSales = grossSales - voidsAndReturns;
+            decimal totalRev = netSales + otherIncome;
+            decimal grossProfit = totalRev - cogs;
+            decimal operatingIncome = grossProfit - operatingExpenses - payrollExpenses;
+            decimal taxExpense = operatingIncome > 0
+                ? Math.Round(operatingIncome * taxRate / 100m, 2, MidpointRounding.AwayFromZero)
+                : 0m;
+
+            // Balance Sheet (cumulative up to toUtc)
+            decimal allIncome = await _db.FinancialTransactions.AsNoTracking()
+                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Income)
+                .SumAsync(t => (decimal?)t.Amount) ?? 0;
+            decimal allExpense = await _db.FinancialTransactions.AsNoTracking()
+                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Expense)
+                .SumAsync(t => (decimal?)t.Amount) ?? 0;
+
+            decimal invValue = await (
+                from i in _db.Inventories.AsNoTracking()
+                join p in _db.Products.AsNoTracking() on i.ProductId equals p.ProductId
+                select i.QuantityOnHand * (p.CostPrice > 0 ? p.CostPrice : p.UnitPrice)
+            ).SumAsync(x => (decimal?)x) ?? 0;
+
+            decimal arBal = await _db.AccountsReceivable.AsNoTracking()
+                .Where(a => a.Status != BalanceStatus.Paid)
+                .SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0;
+            decimal apBal = await _db.AccountsPayable.AsNoTracking()
+                .Where(a => a.Status != BalanceStatus.Paid)
+                .SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0;
+
+            // Cash Flow in Period
+            decimal cashIn = txsInPeriod.Where(t => t.TransactionType == FinancialTransactionTypes.Income).Sum(t => t.Amount);
+            decimal cashInv = txsInPeriod.Where(t => t.TransactionType == FinancialTransactionTypes.Expense && t.Category == "Inventory Purchases").Sum(t => t.Amount);
+
+            return new FinancialStatementsDto
+            {
+                PeriodStart = fromUtc,
+                PeriodEnd = toUtc,
+                TaxRatePercent = taxRate,
+                GrossSalesRevenue = grossSales,
+                SalesReturnsAndVoids = voidsAndReturns,
+                OtherIncome = otherIncome,
+                CostOfGoodsSold = cogs,
+                OperatingExpenses = operatingExpenses,
+                PayrollExpenses = payrollExpenses,
+                IncomeTaxExpense = taxExpense,
+                CashAndBankBalance = allIncome - allExpense,
+                InventoryAssetValue = invValue,
+                AccountsReceivableBalance = arBal,
+                AccountsPayableBalance = apBal,
+                TaxPayableBalance = taxExpense,
+                CashFromSalesAndAr = cashIn,
+                CashPaidForExpensesAndAp = operatingExpenses,
+                CashPaidForPayroll = payrollExpenses,
+                CashPaidForInventoryPurchases = cashInv
+            };
+        }
     }
 }
 

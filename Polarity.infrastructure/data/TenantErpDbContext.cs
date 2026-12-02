@@ -50,6 +50,7 @@ namespace Polarity.infrastructure.data
         public DbSet<Department> Departments => Set<Department>();
         public DbSet<Employee> Employees => Set<Employee>();
         public DbSet<EmploymentHistory> EmploymentHistories => Set<EmploymentHistory>();
+        public DbSet<LeaveRequest> LeaveRequests => Set<LeaveRequest>();
 
         // Payroll
         public DbSet<PayrollPeriod> PayrollPeriods => Set<PayrollPeriod>();
@@ -59,6 +60,10 @@ namespace Polarity.infrastructure.data
         // Operations (Deliveries & Branches)
         public DbSet<DeliveryOrder> DeliveryOrders => Set<DeliveryOrder>();
         public DbSet<Branch> Branches => Set<Branch>();
+
+        // System Configuration & Sequences
+        public DbSet<CodeSequence> CodeSequences => Set<CodeSequence>();
+        public DbSet<CompensationSetting> CompensationSettings => Set<CompensationSetting>();
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -486,6 +491,35 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.BranchName).HasMaxLength(150).IsRequired();
                 entity.Property(x => x.Address).HasMaxLength(400);
                 entity.Property(x => x.ContactNumber).HasMaxLength(50);
+            });
+
+            builder.Entity<CodeSequence>(entity =>
+            {
+                entity.HasKey(x => x.SequenceName);
+                entity.Property(x => x.SequenceName).HasMaxLength(40).IsRequired();
+            });
+
+            builder.Entity<CompensationSetting>(entity =>
+            {
+                entity.HasKey(x => x.CompensationSettingId);
+                entity.Property(x => x.DefaultBasicSalary).HasPrecision(18, 2);
+                entity.Property(x => x.DefaultAllowance).HasPrecision(18, 2);
+                entity.Property(x => x.DefaultDeduction).HasPrecision(18, 2);
+                entity.Property(x => x.CorporateTaxRatePercent).HasPrecision(5, 2);
+            });
+
+            builder.Entity<LeaveRequest>(entity =>
+            {
+                entity.HasKey(x => x.LeaveRequestId);
+                entity.Property(x => x.EmployeeCode).HasMaxLength(40);
+                entity.Property(x => x.EmployeeName).HasMaxLength(200);
+                entity.Property(x => x.DepartmentName).HasMaxLength(120);
+                entity.Property(x => x.LeaveType).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.DaysCount).HasPrecision(5, 2);
+                entity.Property(x => x.Reason).HasMaxLength(500);
+                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
             });
         }
     }

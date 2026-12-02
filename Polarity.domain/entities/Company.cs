@@ -20,7 +20,7 @@ namespace Polarity.domain.entities
 
         public bool IsActive { get; set; } = true;
 
-
+        public string EnterpriseTier { get; set; } = "Standard";
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

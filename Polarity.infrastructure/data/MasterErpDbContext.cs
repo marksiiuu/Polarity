@@ -14,6 +14,12 @@ namespace Polarity.infrastructure.data
 
         public DbSet<CompanyDatabase> CompanyDatabases => Set<CompanyDatabase>();
 
+        public DbSet<TenantModule> TenantModules => Set<TenantModule>();
+
+        public DbSet<TenantSubscription> TenantSubscriptions => Set<TenantSubscription>();
+
+        public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
+
         public MasterErpDbContext(DbContextOptions<MasterErpDbContext> options) : base(options) { }
 
         public DbSet<Device> Devices { get; set; }
@@ -138,7 +144,37 @@ namespace Polarity.infrastructure.data
 
             });
 
+            builder.Entity<TenantModule>(entity =>
+            {
+                entity.HasKey(x => x.TenantModuleId);
+                entity.Property(x => x.ModuleKey).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => new { x.CompanyId, x.ModuleKey }).IsUnique();
+            });
 
+            builder.Entity<Company>(entity =>
+            {
+                entity.Property(x => x.EnterpriseTier).HasMaxLength(50).HasDefaultValue("Standard");
+            });
+
+            builder.Entity<TenantSubscription>(entity =>
+            {
+                entity.HasKey(x => x.TenantSubscriptionId);
+                entity.HasIndex(x => x.CompanyId).IsUnique();
+                entity.Property(x => x.PlanName).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.BillingCycle).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.MonthlyPrice).HasPrecision(18, 2);
+                entity.Property(x => x.Status).HasMaxLength(25).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(400);
+            });
+
+            builder.Entity<PlatformSetting>(entity =>
+            {
+                entity.HasKey(x => x.PlatformSettingId);
+                entity.Property(x => x.SettingKey).HasMaxLength(60).IsRequired();
+                entity.HasIndex(x => x.SettingKey).IsUnique();
+                entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.UpdatedBy).HasMaxLength(200);
+            });
 
         }
 

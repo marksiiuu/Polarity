@@ -112,6 +112,11 @@ namespace Polarity.domain.contracts
         public int? TotalEmployees { get; set; }
         public int? PendingOrders { get; set; }
         public int? PendingDeliveries { get; set; }
+        public int? PendingLeaves { get; set; }
+        public int? PresentToday { get; set; }
+        public decimal? MonthlyExpenses { get; set; }
+        public decimal? LatestPayrollTotal { get; set; }
+        public int? ActiveBranches { get; set; }
 
         public List<MonthlySalesPoint> MonthlySales { get; set; } = new();
         public List<SaleSummaryDto> RecentTransactions { get; set; } = new();

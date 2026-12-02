@@ -62,5 +62,43 @@ namespace Polarity.domain.contracts
         public string? Reference { get; set; }
         public string? Notes { get; set; }
     }
+
+    public class FinancialStatementsDto
+    {
+        public DateTime PeriodStart { get; set; }
+        public DateTime PeriodEnd { get; set; }
+        public decimal TaxRatePercent { get; set; }
+
+        // Income Statement
+        public decimal GrossSalesRevenue { get; set; }
+        public decimal SalesReturnsAndVoids { get; set; }
+        public decimal NetSalesRevenue => GrossSalesRevenue - SalesReturnsAndVoids;
+        public decimal OtherIncome { get; set; }
+        public decimal TotalRevenue => NetSalesRevenue + OtherIncome;
+        public decimal CostOfGoodsSold { get; set; }
+        public decimal GrossProfit => TotalRevenue - CostOfGoodsSold;
+        public decimal OperatingExpenses { get; set; }
+        public decimal PayrollExpenses { get; set; }
+        public decimal OperatingIncome => GrossProfit - OperatingExpenses - PayrollExpenses;
+        public decimal IncomeTaxExpense { get; set; }
+        public decimal NetIncomeAfterTax => OperatingIncome - IncomeTaxExpense;
+
+        // Balance Sheet (as of PeriodEnd)
+        public decimal CashAndBankBalance { get; set; }
+        public decimal InventoryAssetValue { get; set; }
+        public decimal AccountsReceivableBalance { get; set; }
+        public decimal TotalAssets => CashAndBankBalance + InventoryAssetValue + AccountsReceivableBalance;
+        public decimal AccountsPayableBalance { get; set; }
+        public decimal TaxPayableBalance { get; set; }
+        public decimal TotalLiabilities => AccountsPayableBalance + TaxPayableBalance;
+        public decimal OwnersEquity => TotalAssets - TotalLiabilities;
+
+        // Cash Flow Statement
+        public decimal CashFromSalesAndAr { get; set; }
+        public decimal CashPaidForExpensesAndAp { get; set; }
+        public decimal CashPaidForPayroll { get; set; }
+        public decimal CashPaidForInventoryPurchases { get; set; }
+        public decimal NetCashFlowPeriod => CashFromSalesAndAr - CashPaidForExpensesAndAp - CashPaidForPayroll - CashPaidForInventoryPurchases;
+    }
 }
 
