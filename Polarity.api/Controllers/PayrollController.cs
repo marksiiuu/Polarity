@@ -12,7 +12,7 @@ namespace Polarity.api.Controllers
     [ApiController]
     [Route("tenant/{companyId:int}/payroll")]
     [Authorize(Policy = Policies.TenantAccess)]
-    [Authorize(Policy = Policies.AdminOrAbove)]
+    [Authorize(Policy = Policies.ManagerOrAbove)]
     [RequiresModule(ErpModules.Payroll)]
     public class PayrollController : ControllerBase
     {

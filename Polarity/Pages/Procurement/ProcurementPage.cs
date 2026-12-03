@@ -45,8 +45,8 @@ namespace Polarity.Ui
                 await LoadAsync();
             };
 
-            _txtSearch = UiKit.SearchBox("Search PO #, supplier…", 280);
-            var btnSearch = UiKit.Button("Search", ButtonKind.Secondary, 90, async (_, _) => await LoadAsync());
+            _txtSearch = UiKit.SearchBox("Search PO #, supplier…", 260);
+            var btnSearch = UiKit.Button("Search", ButtonKind.Secondary, 115, async (_, _) => await LoadAsync());
             AddFilters(_cboView, _txtSearch, btnSearch);
 
             _grid = UiKit.Grid();

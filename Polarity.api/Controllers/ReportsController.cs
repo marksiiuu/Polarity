@@ -31,7 +31,6 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet("reports/{type}")]
-        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> GetReport(
             int companyId, string type,
             [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] string? search)

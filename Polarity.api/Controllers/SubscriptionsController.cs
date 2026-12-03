@@ -150,10 +150,13 @@ namespace Polarity.api.Controllers
             await _masterDb.SaveChangesAsync();
             await tx.CommitAsync();
 
+            TenantModuleService.InvalidateSeedCache();
             await _moduleService.EnsureSeededAsync();
 
             if (!string.IsNullOrWhiteSpace(req.AdminEmail) && !string.IsNullOrWhiteSpace(req.AdminPassword))
             {
+                if (!req.AdminEmail.Trim().EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
+                    throw new BusinessRuleException("Admin email must use the @polarity.com domain.");
                 var admin = new ApplicationUser
                 {
                     UserName = req.AdminEmail.Trim(),

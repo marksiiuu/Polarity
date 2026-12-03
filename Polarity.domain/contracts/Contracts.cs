@@ -119,6 +119,8 @@ namespace Polarity.domain.contracts
         public int? ActiveBranches { get; set; }
 
         public List<MonthlySalesPoint> MonthlySales { get; set; } = new();
+        public List<TopProductPoint> TopProducts { get; set; } = new();
+        public List<PaymentMethodPoint> PaymentBreakdown { get; set; } = new();
         public List<SaleSummaryDto> RecentTransactions { get; set; } = new();
         public List<ActivityDto> RecentActivities { get; set; } = new();
         public List<LowStockDto> LowStock { get; set; } = new();
@@ -128,6 +130,20 @@ namespace Polarity.domain.contracts
     {
         public int Year { get; set; }
         public int Month { get; set; }
+        public decimal Total { get; set; }
+        public int Count { get; set; }
+    }
+
+    public class TopProductPoint
+    {
+        public string ProductName { get; set; } = string.Empty;
+        public decimal Quantity { get; set; }
+        public decimal Revenue { get; set; }
+    }
+
+    public class PaymentMethodPoint
+    {
+        public string PaymentMethod { get; set; } = string.Empty;
         public decimal Total { get; set; }
         public int Count { get; set; }
     }

@@ -155,12 +155,16 @@ namespace Polarity.api.Controllers
                 ? await CodeGeneratorService.NextCodeAsync(db, "Employee", "EMP")
                 : emp.EmployeeCode.Trim();
 
+            string? emailTrimmed = emp.EmailAddress?.Trim();
+            if (!string.IsNullOrWhiteSpace(emailTrimmed) && !emailTrimmed.EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
+                throw new BusinessRuleException("Employee email must use the @polarity.com domain.");
+
             var entity = new Employee
             {
                 EmployeeCode = empCode,
                 FullName = emp.FullName.Trim(),
                 ContactNumber = emp.ContactNumber?.Trim(),
-                EmailAddress = emp.EmailAddress?.Trim(),
+                EmailAddress = emailTrimmed,
                 Address = emp.Address?.Trim(),
                 DepartmentId = emp.DepartmentId,
                 DepartmentName = deptName,
@@ -202,6 +206,9 @@ namespace Polarity.api.Controllers
                 throw new BusinessRuleException("Employee ID, full name, and position are required.");
             if (update.BasicSalary < 0 || update.DefaultAllowance < 0 || update.DefaultDeduction < 0)
                 throw new BusinessRuleException("Salary values cannot be negative.");
+            string? emailTrimmed = update.EmailAddress?.Trim();
+            if (!string.IsNullOrWhiteSpace(emailTrimmed) && !emailTrimmed.EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
+                throw new BusinessRuleException("Employee email must use the @polarity.com domain.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Employees.FindAsync(empId)
@@ -311,6 +318,8 @@ namespace Polarity.api.Controllers
             var existing = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == rec.EmployeeId && a.WorkDate == date);
             if (existing != null)
             {
+                existing.TimeIn = rec.TimeIn ?? existing.TimeIn;
+                existing.TimeOut = rec.TimeOut ?? existing.TimeOut;
                 existing.HoursWorked = rec.HoursWorked;
                 existing.OvertimeHours = rec.OvertimeHours;
                 existing.Status = string.IsNullOrWhiteSpace(rec.Status) ? "Present" : rec.Status.Trim();
@@ -323,6 +332,8 @@ namespace Polarity.api.Controllers
                     EmployeeId = emp.EmployeeId,
                     EmployeeName = emp.FullName,
                     WorkDate = date,
+                    TimeIn = rec.TimeIn,
+                    TimeOut = rec.TimeOut,
                     HoursWorked = rec.HoursWorked,
                     OvertimeHours = rec.OvertimeHours,
                     Status = string.IsNullOrWhiteSpace(rec.Status) ? "Present" : rec.Status.Trim(),

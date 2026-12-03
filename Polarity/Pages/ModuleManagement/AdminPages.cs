@@ -93,7 +93,14 @@ namespace Polarity.Ui
             _grid.Columns.Add("Type", "Category");
             _grid.Columns.Add("Status", "Status");
             UiKit.ColorStatusColumn(_grid, "Status");
-            _grid.Columns.Add(UiKit.GridButton("Toggle", "Toggle", 95));
+            _grid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                Name = "Enabled",
+                HeaderText = "Enabled",
+                Width = 90,
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
+                ThreeState = false
+            });
             _grid.CellContentClick += OnToggleClick;
             SetContent(_grid);
         }
@@ -103,11 +110,13 @@ namespace Polarity.Ui
             ShowLoading("Loading tenant module configurations…");
             try
             {
+                int prevIndex = _cboCompany.SelectedIndex;
                 _companies = await _api.GetAllTenantModulesAsync();
                 _cboCompany.Items.Clear();
                 foreach (var c in _companies)
                     _cboCompany.Items.Add($"{c.CompanyName} ({c.CompanyCode}) — {c.EnterpriseTier}");
-                if (_cboCompany.Items.Count > 0) _cboCompany.SelectedIndex = 0;
+                if (_cboCompany.Items.Count > 0)
+                    _cboCompany.SelectedIndex = prevIndex >= 0 && prevIndex < _cboCompany.Items.Count ? prevIndex : 0;
                 RenderSelected();
                 HideState();
             }
@@ -125,14 +134,14 @@ namespace Polarity.Ui
                     m.ModuleKey,
                     m.IsCore ? "Core (Required)" : "Optional / Enterprise",
                     m.IsEnabled ? "Active" : "Inactive",
-                    m.IsCore ? "Locked" : (m.IsEnabled ? "Disable" : "Enable"));
+                    m.IsEnabled);
                 _grid.Rows[idx].Tag = (comp.CompanyId, m);
             }
         }
 
         private async void OnToggleClick(object? sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "Toggle") return;
+            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "Enabled") return;
             if (_grid.Rows[e.RowIndex].Tag is not ValueTuple<int, TenantModuleInfoDto> item) return;
             var (companyId, mod) = item;
             if (mod.IsCore)

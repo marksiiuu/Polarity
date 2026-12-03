@@ -31,14 +31,14 @@ namespace Polarity.Ui
         private List<CashFlowPoint> _cashFlow = new();
 
         public FinancePage()
-            : base("Finance Management", "Track income, expenses, cash flow, accounts payable/receivable, and payment records.")
+            : base("Finance Management", "Track income, expenses, cash flow, payables, and receivables.")
         {
-            var btnAddReceivable = UiKit.Button("+ Add Receivable", ButtonKind.Secondary, 150, OnAddReceivable);
+            var btnAddReceivable = UiKit.Button("Add Receivable", ButtonKind.Secondary, 165, OnAddReceivable);
             btnAddReceivable.BackColor = Color.FromArgb(24, 62, 52);
             btnAddReceivable.ForeColor = Color.FromArgb(145, 240, 200);
             btnAddReceivable.FlatAppearance.BorderColor = Theme.Success;
 
-            var btnAddPayable = UiKit.Button("+ Add Payable", ButtonKind.Secondary, 138, OnAddPayable);
+            var btnAddPayable = UiKit.Button("Add Payable", ButtonKind.Secondary, 150, OnAddPayable);
             btnAddPayable.BackColor = Color.FromArgb(66, 50, 24);
             btnAddPayable.ForeColor = Color.FromArgb(255, 210, 125);
             btnAddPayable.FlatAppearance.BorderColor = Theme.Warning;

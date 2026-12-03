@@ -15,6 +15,7 @@ namespace Polarity
     {
         private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Navy };
         private readonly Dictionary<string, Button> _navButtons = new();
+        private bool _isLoggingOut;
 
         public MasterAdminForm()
         {
@@ -27,6 +28,7 @@ namespace Polarity
 
             BuildLayout();
             Navigate("dashboard");
+            FormClosed += (_, _) => { if (!_isLoggingOut) Application.Exit(); };
         }
 
         private void BuildLayout()
@@ -95,30 +97,18 @@ namespace Polarity
             {
                 if (Dialogs.Confirm(this, "Log out of Master Admin Portal?", "Logout"))
                 {
+                    _isLoggingOut = true;
                     Close();
                     Application.Restart();
                 }
             });
             btnLogout.Height = 34;
 
-            var btnOpenErp = UiKit.Button("Open Tenant ERP", ButtonKind.Secondary, 145, (_, _) =>
-            {
-                if (Session.Current.CompanyId == null)
-                {
-                    Dialogs.Warn(this, "This Super Admin account is not assigned to a specific tenant company.");
-                    return;
-                }
-                new DashboardForm().Show();
-            });
-            btnOpenErp.Height = 34;
-
             topbar.Controls.Add(lblCtx);
-            topbar.Controls.Add(btnOpenErp);
             topbar.Controls.Add(btnLogout);
             topbar.Resize += (_, _) =>
             {
                 btnLogout.Location = new Point(topbar.Width - btnLogout.Width - 28, 15);
-                btnOpenErp.Location = new Point(btnLogout.Left - btnOpenErp.Width - 10, 15);
             };
 
             right.Controls.Add(topbar, 0, 0);

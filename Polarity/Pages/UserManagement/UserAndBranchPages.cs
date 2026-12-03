@@ -79,8 +79,8 @@ namespace Polarity.Ui
                     _grid.Columns.Add("Role", "Role");
                     _grid.Columns.Add("Status", "Account Status");
                     UiKit.ColorStatusColumn(_grid, "Status");
-                    _grid.Columns.Add(UiKit.GridButton("Primary", "", 130));
-                    _grid.Columns.Add(UiKit.GridButton("ResetPw", "Reset PW", 95));
+                    _grid.Columns.Add(UiKit.GridButton("Primary", "", 160));
+                    _grid.Columns.Add(UiKit.GridButton("ResetPw", "Reset PW", 115));
 
                     _empAccounts = await _api.GetEmployeeAccountsStatusAsync();
                     _users = await _api.GetUsersAsync();
@@ -96,8 +96,8 @@ namespace Polarity.Ui
                     _grid.Columns.Add("Branch", "Branch");
                     _grid.Columns.Add("Status", "Status");
                     UiKit.ColorStatusColumn(_grid, "Status");
-                    _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 72));
-                    _grid.Columns.Add(UiKit.GridButton("ResetPw", "Reset PW", 95));
+                    _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 85));
+                    _grid.Columns.Add(UiKit.GridButton("ResetPw", "Reset PW", 115));
 
                     _users = await _api.GetUsersAsync();
                     ApplyFilter();

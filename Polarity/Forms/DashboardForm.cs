@@ -12,12 +12,14 @@ namespace Polarity
     {
         private readonly InventoryApiService _inventoryApi = new();
         private SidebarNav _sidebar = null!;
+        private bool _isLoggingOut;
 
         public DashboardForm()
         {
             InitializeComponent();
             BuildShell();
             Navigate("dashboard");
+            FormClosed += (_, _) => { if (!_isLoggingOut) Application.Exit(); };
         }
 
         private void BuildShell()
@@ -49,6 +51,7 @@ namespace Polarity
         {
             if (Dialogs.Confirm(this, "Log out of Polarity ERP?", "Logout"))
             {
+                _isLoggingOut = true;
                 Close();
                 Application.Restart();
             }
@@ -66,6 +69,7 @@ namespace Polarity
             PageBase page = key switch
             {
                 "dashboard" => new DashboardPage(Navigate),
+                "my_attendance" => new MyAttendancePage(),
                 "pos" => new PosPage(() => Navigate("sales")),
                 "sales" => new SalesManagementPage(() => Navigate("pos")),
                 "customers" => new CustomersPage(),

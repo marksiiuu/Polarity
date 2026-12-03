@@ -36,11 +36,15 @@ namespace Polarity.Ui
         private Label? _lblActiveBranches;
 
         private Panel _chartPanel = null!;
+        private Panel _topProductsPanel = null!;
+        private Panel _paymentChartPanel = null!;
         private DataGridView _dgvRecentTx = null!;
         private Panel _activitiesHost = null!;
         private Panel _lowStockHost = null!;
 
         private List<MonthlySalesPoint> _chartData = new();
+        private List<TopProductPoint> _topProducts = new();
+        private List<PaymentMethodPoint> _paymentBreakdown = new();
 
         public DashboardPage(Action<string> navigate)
             : base("Dashboard Overview", "Real-time summary of sales, inventory, and operations.")
@@ -101,14 +105,15 @@ namespace Polarity.Ui
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
-                RowCount = 1 + chunks.Count + 2,
+                RowCount = 1 + chunks.Count + 3,
                 BackColor = Theme.Navy
             };
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 112)); // Primary KPI row
             foreach (var _ in chunks)
                 stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));  // Module KPI rows
-            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 320)); // Chart + Low stock alerts
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 320)); // Monthly Sales + Low stock alerts
+            stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 290)); // Top Products + Payment Breakdown
             stack.RowStyles.Add(new RowStyle(SizeType.Absolute, 300)); // Recent Tx + Recent Activities
 
             // Row 1: Primary 4 KPI cards
@@ -158,6 +163,35 @@ namespace Polarity.Ui
             row3.Controls.Add(chartSection, 0, 0);
             row3.Controls.Add(lowSection, 1, 0);
 
+            // Row 3b: Top Selling Products (55%) + Sales by Payment Method (45%)
+            var rowCharts2 = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 10),
+                BackColor = Theme.Navy
+            };
+            rowCharts2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+            rowCharts2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+            rowCharts2.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var topProdSection = UiKit.Section("Top Selling Products", "Best-performing items by net revenue", out var topProdBody);
+            _topProductsPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card };
+            _topProductsPanel.Paint += DrawTopProductsChart;
+            _topProductsPanel.Resize += (_, _) => _topProductsPanel.Invalidate();
+            topProdBody.Controls.Add(_topProductsPanel);
+
+            var paySection = UiKit.Section("Sales by Payment Method", "Tender breakdown across completed sales", out var payBody);
+            paySection.Margin = new Padding(0, 0, 0, 14);
+            _paymentChartPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card };
+            _paymentChartPanel.Paint += DrawPaymentDonutChart;
+            _paymentChartPanel.Resize += (_, _) => _paymentChartPanel.Invalidate();
+            payBody.Controls.Add(_paymentChartPanel);
+
+            rowCharts2.Controls.Add(topProdSection, 0, 0);
+            rowCharts2.Controls.Add(paySection, 1, 0);
+
             // Row 4: Recent Transactions (65%) + Recent Activities (35%)
             var row4 = new TableLayoutPanel
             {
@@ -193,6 +227,7 @@ namespace Polarity.Ui
             foreach (var r in modRows)
                 stack.Controls.Add(r, 0, rowIndex++);
             stack.Controls.Add(row3, 0, rowIndex++);
+            stack.Controls.Add(rowCharts2, 0, rowIndex++);
             stack.Controls.Add(row4, 0, rowIndex);
             scroll.Controls.Add(stack);
 
@@ -252,6 +287,10 @@ namespace Polarity.Ui
 
                 _chartData = d.MonthlySales;
                 _chartPanel.Invalidate();
+                _topProducts = d.TopProducts;
+                _topProductsPanel.Invalidate();
+                _paymentBreakdown = d.PaymentBreakdown;
+                _paymentChartPanel.Invalidate();
 
                 _dgvRecentTx.Rows.Clear();
                 foreach (var tx in d.RecentTransactions)
@@ -378,6 +417,125 @@ namespace Polarity.Ui
                 string mLabel = CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedMonthName(pt.Month);
                 var sz = g.MeasureString(mLabel, labelFont);
                 g.DrawString(mLabel, labelFont, labelBrush, left + i * slot + (slot - sz.Width) / 2f, top + plotH + 8);
+            }
+        }
+
+        private void DrawTopProductsChart(object? sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.Card);
+
+            int w = _topProductsPanel.Width;
+            int h = _topProductsPanel.Height;
+            if (w < 120 || h < 80) return;
+
+            using var labelFont = Theme.Font(8.5f);
+            using var valFont = Theme.Font(8.5f, FontStyle.Bold);
+            using var labelBrush = new SolidBrush(Theme.Text);
+            using var mutedBrush = new SolidBrush(Theme.Muted);
+
+            if (_topProducts.Count == 0)
+            {
+                g.DrawString("No product sales recorded yet.", Theme.Font(9.5f), mutedBrush, 12, 16);
+                return;
+            }
+
+            decimal max = _topProducts.Max(p => p.Revenue);
+            if (max <= 0) max = 1;
+
+            int left = 150, right = 95, top = 12, bottom = 12;
+            int plotW = Math.Max(40, w - left - right);
+            int slotH = Math.Max(26, (h - top - bottom) / _topProducts.Count);
+            int barH = Math.Min(18, slotH - 12);
+
+            Color[] palette = { Theme.Gold, Theme.Info, Theme.Success, Theme.Warning, Color.FromArgb(165, 130, 235) };
+
+            for (int i = 0; i < _topProducts.Count; i++)
+            {
+                var p = _topProducts[i];
+                int y = top + i * slotH + (slotH - barH) / 2;
+
+                string name = p.ProductName.Length > 20 ? p.ProductName[..19] + "…" : p.ProductName;
+                g.DrawString(name, labelFont, labelBrush, 8, y + 1);
+
+                using var trackBrush = new SolidBrush(Color.FromArgb(24, 42, 68));
+                g.FillRectangle(trackBrush, left, y, plotW, barH);
+
+                float fillW = Math.Max(4, (float)(p.Revenue / max) * plotW);
+                using var barBrush = new SolidBrush(palette[i % palette.Length]);
+                g.FillRectangle(barBrush, left, y, fillW, barH);
+
+                g.DrawString(Theme.Money(p.Revenue), valFont, mutedBrush, left + plotW + 8, y + 1);
+            }
+        }
+
+        private void DrawPaymentDonutChart(object? sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.Card);
+
+            int w = _paymentChartPanel.Width;
+            int h = _paymentChartPanel.Height;
+            if (w < 140 || h < 100) return;
+
+            using var mutedBrush = new SolidBrush(Theme.Muted);
+            if (_paymentBreakdown.Count == 0)
+            {
+                g.DrawString("No payment records yet.", Theme.Font(9.5f), mutedBrush, 12, 16);
+                return;
+            }
+
+            decimal total = _paymentBreakdown.Sum(x => x.Total);
+            if (total <= 0) total = 1;
+
+            int dia = Math.Max(80, Math.Min(h - 32, w / 2 - 24));
+            var rect = new Rectangle(18, (h - dia) / 2, dia, dia);
+
+            Color[] palette = { Theme.Gold, Theme.Success, Theme.Info, Theme.Warning, Theme.Danger };
+            float startAngle = -90f;
+
+            for (int i = 0; i < _paymentBreakdown.Count; i++)
+            {
+                float sweep = (float)(_paymentBreakdown[i].Total / total) * 360f;
+                using var b = new SolidBrush(palette[i % palette.Length]);
+                g.FillPie(b, rect, startAngle, sweep);
+                startAngle += sweep;
+            }
+
+            // Donut hole
+            int hole = (int)(dia * 0.56f);
+            var holeRect = new Rectangle(rect.X + (dia - hole) / 2, rect.Y + (dia - hole) / 2, hole, hole);
+            using (var holeBrush = new SolidBrush(Theme.Card))
+                g.FillEllipse(holeBrush, holeRect);
+
+            using (var centerFont = Theme.Font(8.5f, FontStyle.Bold))
+            using (var centerBrush = new SolidBrush(Theme.Text))
+            {
+                string centerTxt = Theme.Money(total);
+                var sz = g.MeasureString(centerTxt, centerFont);
+                g.DrawString(centerTxt, centerFont, centerBrush,
+                    holeRect.X + (hole - sz.Width) / 2f,
+                    holeRect.Y + (hole - sz.Height) / 2f);
+            }
+
+            // Legend on the right
+            int lx = rect.Right + 22;
+            int ly = Math.Max(16, (h - _paymentBreakdown.Count * 30) / 2);
+            using var nameFont = Theme.Font(9f, FontStyle.Bold);
+            using var subFont = Theme.Font(8f);
+            using var textBrush = new SolidBrush(Theme.Text);
+
+            for (int i = 0; i < _paymentBreakdown.Count; i++)
+            {
+                var item = _paymentBreakdown[i];
+                decimal pct = (item.Total / total) * 100m;
+                using var swatch = new SolidBrush(palette[i % palette.Length]);
+                g.FillRectangle(swatch, lx, ly + 4, 10, 10);
+                g.DrawString($"{item.PaymentMethod} ({pct:0.#}%)", nameFont, textBrush, lx + 16, ly);
+                g.DrawString($"{Theme.Money(item.Total)} • {item.Count} tx", subFont, mutedBrush, lx + 16, ly + 15);
+                ly += 34;
             }
         }
     }

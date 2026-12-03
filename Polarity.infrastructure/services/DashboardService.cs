@@ -25,19 +25,24 @@ namespace Polarity.infrastructure.services
             var chartStartLocal = new DateTime(localNow.Year, localNow.Month, 1).AddMonths(-11);
             var chartStartUtc = chartStartLocal - offset;
 
-            var valid = _db.Sales.AsNoTracking().Where(s => s.Status != SaleStatus.Voided);
+            var salesData = await _db.Sales.AsNoTracking()
+                .Where(s => s.Status != SaleStatus.Voided)
+                .Select(s => new { s.SaleDate, Net = s.Total - s.RefundedAmount, s.PaymentMethod })
+                .ToListAsync();
+
+            var productFlags = await _db.Products.AsNoTracking()
+                .Select(p => p.IsActive)
+                .ToListAsync();
 
             var dto = new DashboardDto
             {
-                TotalSalesToday = await valid.Where(s => s.SaleDate >= todayStartUtc)
-                    .SumAsync(s => (decimal?)(s.Total - s.RefundedAmount)) ?? 0,
-                TransactionsToday = await valid.CountAsync(s => s.SaleDate >= todayStartUtc),
-                TotalRevenue = await valid.SumAsync(s => (decimal?)(s.Total - s.RefundedAmount)) ?? 0,
-                RevenueThisMonth = await valid.Where(s => s.SaleDate >= monthStartUtc)
-                    .SumAsync(s => (decimal?)(s.Total - s.RefundedAmount)) ?? 0,
-                TotalSalesCount = await valid.CountAsync(),
-                TotalProducts = await _db.Products.CountAsync(),
-                ActiveProducts = await _db.Products.CountAsync(p => p.IsActive)
+                TotalSalesToday = salesData.Where(s => s.SaleDate >= todayStartUtc).Sum(s => s.Net),
+                TransactionsToday = salesData.Count(s => s.SaleDate >= todayStartUtc),
+                TotalRevenue = salesData.Sum(s => s.Net),
+                RevenueThisMonth = salesData.Where(s => s.SaleDate >= monthStartUtc).Sum(s => s.Net),
+                TotalSalesCount = salesData.Count,
+                TotalProducts = productFlags.Count,
+                ActiveProducts = productFlags.Count(active => active)
             };
 
             var stock = await (
@@ -69,12 +74,12 @@ namespace Polarity.infrastructure.services
                 ReorderLevel = s.ReorderLevel
             }).ToList();
 
-            var monthlyRaw = await valid
+            var monthlyRaw = salesData
                 .Where(s => s.SaleDate >= chartStartUtc)
-                .Select(s => new { Local = s.SaleDate.AddMinutes(offset.TotalMinutes), Net = s.Total - s.RefundedAmount })
+                .Select(s => new { Local = s.SaleDate.AddMinutes(offset.TotalMinutes), s.Net })
                 .GroupBy(x => new { x.Local.Year, x.Local.Month })
                 .Select(g => new { g.Key.Year, g.Key.Month, Total = g.Sum(x => x.Net), Count = g.Count() })
-                .ToListAsync();
+                .ToList();
 
             for (int i = 0; i < 12; i++)
             {
@@ -94,6 +99,32 @@ namespace Polarity.infrastructure.services
                 .Take(8)
                 .Select(SalesService.ToSummary())
                 .ToListAsync();
+
+            dto.TopProducts = await (
+                from si in _db.SaleItems.AsNoTracking()
+                join s in _db.Sales.AsNoTracking() on si.SaleId equals s.SaleId
+                where s.Status != SaleStatus.Voided
+                group si by si.ProductName into g
+                orderby g.Sum(x => x.LineTotal) descending
+                select new TopProductPoint
+                {
+                    ProductName = g.Key,
+                    Quantity = g.Sum(x => x.Quantity),
+                    Revenue = g.Sum(x => x.LineTotal)
+                })
+                .Take(5)
+                .ToListAsync();
+
+            dto.PaymentBreakdown = salesData
+                .GroupBy(s => s.PaymentMethod)
+                .Select(g => new PaymentMethodPoint
+                {
+                    PaymentMethod = g.Key,
+                    Total = g.Sum(x => x.Net),
+                    Count = g.Count()
+                })
+                .OrderByDescending(x => x.Total)
+                .ToList();
 
             dto.RecentActivities = await _db.AuditLogs.AsNoTracking()
                 .OrderByDescending(a => a.Timestamp)

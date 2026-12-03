@@ -23,6 +23,7 @@ namespace Polarity
         {
             InitializeComponent();
             BuildCleanLoginUi();
+            FormClosed += (_, _) => Application.Exit();
         }
 
         private void BuildCleanLoginUi()
@@ -122,7 +123,7 @@ namespace Polarity
                 Location = new Point(0, 120)
             };
 
-            var emailBox = CreateInputBox(txtEmail, "name@company.com", false, 144);
+            var emailBox = CreateInputBox(txtEmail, "name@polarity.com", false, 144);
             emailBox.TabIndex = 0;
             emailBox.TabStop = true;
             txtEmail.TabIndex = 0;
@@ -212,7 +213,25 @@ namespace Polarity
 
             Resize += (_, _) => LayoutPanels();
             Load += (_, _) => LayoutPanels();
-            Shown += (_, _) => LayoutPanels();
+            Shown += (_, _) =>
+            {
+                LayoutPanels();
+                txtEmail.SelectionStart = txtEmail.TextLength;
+                txtEmail.SelectionLength = 0;
+                txtPassword.SelectionLength = 0;
+            };
+
+            AcceptButton = btnLogin;
+            void OnInputKeyDown(object? s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    btnLogin.PerformClick();
+                }
+            }
+            txtEmail.KeyDown += OnInputKeyDown;
+            txtPassword.KeyDown += OnInputKeyDown;
 
             LoadRememberedCredentials();
         }

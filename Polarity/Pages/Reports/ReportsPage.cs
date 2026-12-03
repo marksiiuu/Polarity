@@ -8,11 +8,11 @@ namespace Polarity.Ui
     public class ReportsPage : PageBase
     {
         private readonly ReportApiService _api = new();
-        private readonly ComboBox _cboType = UiKit.Combo(190);
-        private readonly ComboBox _cboPreset = UiKit.Combo(130);
-        private readonly DateTimePicker _dtFrom = UiKit.DatePicker(120);
-        private readonly DateTimePicker _dtTo = UiKit.DatePicker(120);
-        private readonly TextBox _txtSearch = UiKit.SearchBox("Filter results…", 200);
+        private readonly ComboBox _cboType = UiKit.Combo(170);
+        private readonly ComboBox _cboPreset = UiKit.Combo(125);
+        private readonly DateTimePicker _dtFrom = UiKit.DatePicker(115);
+        private readonly DateTimePicker _dtTo = UiKit.DatePicker(115);
+        private readonly TextBox _txtSearch = UiKit.SearchBox("Filter results…", 170);
 
         private readonly Label[] _cardTitles = new Label[4];
         private readonly Label[] _cardValues = new Label[4];
@@ -61,7 +61,7 @@ namespace Polarity.Ui
             _dtFrom.Value = DateTime.Today.AddDays(-30);
             _dtTo.Value = DateTime.Today;
 
-            var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 80, async (_, _) => await LoadAsync());
+            var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 110, async (_, _) => await LoadAsync());
             AddFilters(_cboType, _cboPreset, _dtFrom, _dtTo, _txtSearch, btnApply);
 
             var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };

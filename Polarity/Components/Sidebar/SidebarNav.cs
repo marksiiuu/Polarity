@@ -102,7 +102,8 @@ namespace Polarity.Ui
             {
                 new("WORKSPACE", new List<NavItem>
                 {
-                    new("dashboard", "▦", "Dashboard")
+                    new("dashboard", "▦", "Dashboard"),
+                    new("my_attendance", "⏱", "My Time & Attendance")
                 }, Collapsible: false),
 
                 new("SALES", new List<NavItem>
@@ -115,32 +116,31 @@ namespace Polarity.Ui
                 new("INVENTORY & OPERATIONS", new List<NavItem>
                 {
                     new("inventory", "◇", "Inventory Management"),
-                    new("procurement", "▣", "Procurement Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager }),
+                    new("procurement", "▣", "Procurement Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
                     new("suppliers", "♧", "Supplier Management"),
                     new("deliveries", "▱", "Deliveries Management")
                 }),
 
                 new("FINANCE", new List<NavItem>
                 {
-                    new("finance", "₱", "Finance Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager }),
-                    new("payroll", "▤", "Payroll Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator })
+                    new("finance", "₱", "Finance Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
+                    new("payroll", "▤", "Payroll Management", new[] { AppRoles.Administrator, AppRoles.Manager })
                 }),
 
                 new("HUMAN RESOURCES", new List<NavItem>
                 {
-                    new("employees", "♙", "Employee Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager }),
-                    new("departments", "◫", "Department Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager }),
-                    new("leave_attendance", "◷", "Leave & Attendance", new[] { AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager })
+                    new("employees", "♙", "Employee Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
+                    new("departments", "◫", "Department Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
+                    new("leave_attendance", "◷", "Leave & Attendance", new[] { AppRoles.Administrator, AppRoles.Manager })
                 }),
 
                 new("ADMINISTRATION", new List<NavItem>
                 {
-                    new("users", "⚙", "User Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator }),
-                    new("branches", "◈", "Branch Management", new[] { AppRoles.SuperAdmin, AppRoles.Administrator }),
-                    new("modules", "❖", "Module Management", new[] { AppRoles.SuperAdmin }),
-                    new("reports", "◩", "Reports", new[] { AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager }),
-                    new("backup", "◪", "Backup and Restore", new[] { AppRoles.SuperAdmin, AppRoles.Administrator }),
-                    new("settings", "☰", "Settings", new[] { AppRoles.SuperAdmin, AppRoles.Administrator })
+                    new("users", "⚙", "User Management", new[] { AppRoles.Administrator }),
+                    new("branches", "◈", "Branch Management", new[] { AppRoles.Administrator }),
+                    new("reports", "◩", "Reports"),
+                    new("backup", "◪", "Backup and Restore", new[] { AppRoles.Administrator }),
+                    new("settings", "☰", "Settings", new[] { AppRoles.Administrator })
                 })
             };
 

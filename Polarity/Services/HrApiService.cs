@@ -56,6 +56,41 @@ namespace Polarity.Services
 
         public Task<LeaveRequest> RejectLeaveRequestAsync(int leaveId) =>
             SendAsync<LeaveRequest>(HttpMethod.Post, Tenant($"hr/leaves/{leaveId}/reject"));
+
+        public Task<MyAttendanceStatusDto> GetMyAttendanceAsync()
+        {
+            int offset = (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalMinutes;
+            return GetAsync<MyAttendanceStatusDto>(Tenant($"my-attendance?utcOffsetMinutes={offset}"));
+        }
+
+        public Task<AttendanceRecord> TimeInAsync()
+        {
+            int offset = (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalMinutes;
+            return SendAsync<AttendanceRecord>(HttpMethod.Post, Tenant($"my-attendance/time-in?utcOffsetMinutes={offset}"));
+        }
+
+        public Task<AttendanceRecord> TimeOutAsync()
+        {
+            int offset = (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.UtcNow).TotalMinutes;
+            return SendAsync<AttendanceRecord>(HttpMethod.Post, Tenant($"my-attendance/time-out?utcOffsetMinutes={offset}"));
+        }
+
+        public Task<List<LeaveRequest>> GetMyLeavesAsync() =>
+            GetAsync<List<LeaveRequest>>(Tenant("my-leaves"));
+
+        public Task<LeaveRequest> SubmitMyLeaveAsync(LeaveRequest req) =>
+            SendAsync<LeaveRequest>(HttpMethod.Post, Tenant("my-leaves"), req);
+    }
+
+    public class MyAttendanceStatusDto
+    {
+        public int EmployeeId { get; set; }
+        public string EmployeeName { get; set; } = string.Empty;
+        public DateTime TodayDate { get; set; }
+        public bool HasTimedIn { get; set; }
+        public bool HasTimedOut { get; set; }
+        public AttendanceRecord? TodayRecord { get; set; }
+        public List<AttendanceRecord> Records { get; set; } = new();
     }
 }
 

@@ -10,6 +10,7 @@ namespace Polarity.domain.entities
         public const string Employees = "employees";
         public const string Departments = "departments";
         public const string LeaveAttendance = "leave_attendance";
+        public const string MyAttendance = "my_attendance";
         public const string Users = "users";
         public const string Reports = "reports";
 
@@ -25,13 +26,13 @@ namespace Polarity.domain.entities
 
         public static readonly string[] CoreModules =
         {
-            Dashboard, Pos, Sales, Customers, Inventory, Employees, Departments, LeaveAttendance, Users, Reports
+            Dashboard, Pos, Sales, Customers, Inventory, Employees, Departments, LeaveAttendance, MyAttendance, Users, Reports
         };
 
         public static readonly string[] AllModules =
         {
             Dashboard, Pos, Sales, Customers, Inventory, Procurement, Suppliers, Deliveries,
-            Finance, Payroll, Employees, Departments, LeaveAttendance, Users, Branches, Reports, Backup, Settings
+            Finance, Payroll, Employees, Departments, LeaveAttendance, MyAttendance, Users, Branches, Reports, Backup, Settings
         };
     }
 

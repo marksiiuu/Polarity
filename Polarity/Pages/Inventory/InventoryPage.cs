@@ -98,9 +98,9 @@ namespace Polarity.Ui
             UiKit.ColorStatusColumn(_grid, "Status");
 
             if (Session.IsManagerOrAbove)
-                _grid.Columns.Add(UiKit.GridButton("Adjust", "Adjust", 76));
-            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 68));
-            _grid.Columns.Add(UiKit.GridButton("StatusAction", "", 92));
+                _grid.Columns.Add(UiKit.GridButton("Adjust", "Adjust", 84));
+            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 74));
+            _grid.Columns.Add(UiKit.GridButton("StatusAction", "", 115));
 
             _grid.CellContentClick += OnGridClick;
 

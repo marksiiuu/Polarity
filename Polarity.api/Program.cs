@@ -76,26 +76,31 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-// Seed default roles in a single query
-using (var scope = app.Services.CreateScope())
+// Seed default roles & tenant modules in background so Kestrel starts listening immediately
+_ = Task.Run(async () =>
 {
-    var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
-    var existingRoles = await roleManager.Roles.Select(r => r.Name).ToListAsync();
-    foreach (var role in Roles.All)
+    try
     {
-        if (!existingRoles.Contains(role))
+        using var scope = app.Services.CreateScope();
+        var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
+        var existingRoles = await roleManager.Roles.Select(r => r.Name).ToListAsync();
+        foreach (var role in Roles.All)
         {
-            var result = await roleManager.CreateAsync(new IdentityRole(role));
-            if (!result.Succeeded)
-                throw new Exception($"Failed to create role {role}: " + string.Join(", ", result.Errors.Select(e => e.Description)));
+            if (!existingRoles.Contains(role))
+            {
+                await roleManager.CreateAsync(new IdentityRole(role));
+            }
         }
+
+        await scope.ServiceProvider.GetRequiredService<TenantModuleService>().EnsureSeededAsync();
     }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Background startup seeding skipped or failed.");
+    }
+});
 
-    // Seed per-tenant module configuration (e.g. Tenant B Small Enterprise without Branch Management)
-    await scope.ServiceProvider.GetRequiredService<TenantModuleService>().EnsureSeededAsync();
-}
 
-// Optionally apply pending tenant migrations when TenantDatabases:AutoMigrate = true
 if (app.Configuration.GetValue<bool>("TenantDatabases:AutoMigrate"))
 {
     using var scope = app.Services.CreateScope();

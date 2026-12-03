@@ -76,8 +76,14 @@ namespace Polarity.Ui
             _leaveGrid.Columns.Add("Days", "Days");
             _leaveGrid.Columns.Add("Reason", "Reason");
             _leaveGrid.Columns.Add("Status", "Status");
-            _leaveGrid.Columns.Add(new DataGridViewButtonColumn { Name = "Approve", HeaderText = "", Text = "Approve", UseColumnTextForButtonValue = true, Width = 80 });
-            _leaveGrid.Columns.Add(new DataGridViewButtonColumn { Name = "Reject", HeaderText = "", Text = "Reject", UseColumnTextForButtonValue = true, Width = 75 });
+            var btnApprove = UiKit.GridButton("Approve", "Approve", 88);
+            btnApprove.DefaultCellStyle.ForeColor = Theme.Success;
+            btnApprove.DefaultCellStyle.SelectionForeColor = Theme.Success;
+            var btnReject = UiKit.GridButton("Reject", "Reject", 80);
+            btnReject.DefaultCellStyle.ForeColor = Theme.Danger;
+            btnReject.DefaultCellStyle.SelectionForeColor = Theme.Danger;
+            _leaveGrid.Columns.Add(btnApprove);
+            _leaveGrid.Columns.Add(btnReject);
             UiKit.ColorStatusColumn(_leaveGrid, "Status");
             _leaveGrid.CellContentClick += OnLeaveGridClick;
             _leavePager = new GridPager(_leaveGrid);
@@ -85,6 +91,8 @@ namespace Polarity.Ui
             _attGrid = UiKit.Grid();
             _attGrid.Columns.Add("WorkDate", "Date");
             _attGrid.Columns.Add("Employee", "Employee");
+            _attGrid.Columns.Add("TimeIn", "Time In");
+            _attGrid.Columns.Add("TimeOut", "Time Out");
             _attGrid.Columns.Add("Status", "Status");
             _attGrid.Columns.Add("Hours", "Hours");
             _attGrid.Columns.Add("Overtime", "Overtime");
@@ -187,6 +195,8 @@ namespace Polarity.Ui
             {
                 a.WorkDate.ToString("yyyy-MM-dd"),
                 a.EmployeeName,
+                a.TimeIn?.ToLocalTime().ToString("hh:mm tt") ?? "—",
+                a.TimeOut?.ToLocalTime().ToString("hh:mm tt") ?? "—",
                 a.Status,
                 a.HoursWorked.ToString("0.##"),
                 a.OvertimeHours.ToString("0.##"),

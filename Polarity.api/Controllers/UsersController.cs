@@ -108,6 +108,8 @@ namespace Polarity.api.Controllers
         {
             if (string.IsNullOrWhiteSpace(req.FullName) || string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
                 throw new BusinessRuleException("Full name, email, and password are required.");
+            if (!req.Email.Trim().EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
+                throw new BusinessRuleException("User email must use the @polarity.com domain.");
             if (!Roles.All.Contains(req.Role))
                 throw new BusinessRuleException("Invalid role specified.");
 

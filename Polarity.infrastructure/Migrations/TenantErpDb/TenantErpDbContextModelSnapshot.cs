@@ -165,6 +165,12 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<DateTime?>("TimeIn")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("TimeOut")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("WorkDate")
                         .HasColumnType("datetime2");
 

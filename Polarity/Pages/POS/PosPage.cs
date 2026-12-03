@@ -130,12 +130,13 @@ namespace Polarity.Ui
             var custRow = new Panel { Dock = DockStyle.Top, Height = 38, BackColor = Theme.Card };
             var lblCust = UiKit.Label("Customer:", 9.5f, Theme.Muted);
             lblCust.Location = new Point(0, 7);
-            _cboCustomer = UiKit.Combo(280);
-            _cboCustomer.Location = new Point(80, 3);
+            _cboCustomer = UiKit.Combo(260);
+            int custLeft = Math.Max(98, lblCust.PreferredWidth + 12);
+            _cboCustomer.Location = new Point(custLeft, 3);
             _cboCustomer.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             custRow.Controls.Add(lblCust);
             custRow.Controls.Add(_cboCustomer);
-            custRow.Resize += (_, _) => _cboCustomer.Width = Math.Max(150, custRow.Width - 84);
+            custRow.Resize += (_, _) => _cboCustomer.Width = Math.Max(150, custRow.Width - custLeft - 4);
 
             _dgvCart = UiKit.Grid();
             _dgvCart.Columns.Add("ProductId", "ID");
@@ -167,7 +168,7 @@ namespace Polarity.Ui
 
         private Panel BuildCheckoutPanel()
         {
-            var p = new Panel { Height = 285, BackColor = Theme.CardAlt, Padding = new Padding(16, 12, 16, 12) };
+            var p = new Panel { Height = 305, BackColor = Theme.CardAlt, Padding = new Padding(16, 12, 16, 12) };
 
             _numDiscount = UiKit.Number(0, 10_000_000m, 2, 120);
             _numDiscount.ValueChanged += (_, _) => RecalculateTotals();
@@ -216,15 +217,15 @@ namespace Polarity.Ui
             _lblTax.Location = new Point(220, 138);
 
             _lblTotal = UiKit.Label("TOTAL: ₱0.00", 16, Theme.Gold, true);
-            _lblTotal.Location = new Point(16, 166);
+            _lblTotal.Location = new Point(16, 160);
 
             _lblChange = UiKit.Label("Change: ₱0.00", 11, Theme.Success, true);
-            _lblChange.Location = new Point(240, 172);
+            _lblChange.Location = new Point(16, 194);
 
             _btnComplete = UiKit.Button("Complete Sale", ButtonKind.Primary, 360, OnCompleteSale);
             _btnComplete.Height = 46;
             _btnComplete.Font = Theme.Font(11, FontStyle.Bold);
-            _btnComplete.Location = new Point(16, 222);
+            _btnComplete.Location = new Point(16, 242);
             _btnComplete.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             p.Resize += (_, _) =>
             {

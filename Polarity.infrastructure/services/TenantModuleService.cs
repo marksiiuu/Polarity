@@ -6,6 +6,7 @@ namespace Polarity.infrastructure.services
 {
     public class TenantModuleService
     {
+        private static volatile bool _seededOnce;
         private readonly MasterErpDbContext _masterDb;
 
         public TenantModuleService(MasterErpDbContext masterDb)
@@ -13,8 +14,11 @@ namespace Polarity.infrastructure.services
             _masterDb = masterDb;
         }
 
+        public static void InvalidateSeedCache() => _seededOnce = false;
+
         public async Task EnsureSeededAsync()
         {
+            if (_seededOnce) return;
             var companies = await _masterDb.Companies.ToListAsync();
             if (companies.Count == 0) return;
 
@@ -71,6 +75,8 @@ namespace Polarity.infrastructure.services
 
             if (changed)
                 await _masterDb.SaveChangesAsync();
+
+            _seededOnce = true;
         }
 
         public async Task<string[]> GetEnabledModulesAsync(int companyId)
