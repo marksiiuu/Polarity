@@ -10,6 +10,9 @@ namespace Polarity.Services
         public Task<List<PosProductDto>> GetPosProductsAsync() =>
             GetAsync<List<PosProductDto>>(Tenant("pos/products"));
 
+        public Task<TaxConfiguration> GetPosTaxConfigAsync() =>
+            GetAsync<TaxConfiguration>(Tenant("pos/tax-config"));
+
         public Task<Sale> CreateSaleAsync(CreateSaleRequest request) =>
             SendAsync<Sale>(HttpMethod.Post, Tenant("sales"), request);
 
@@ -38,10 +41,14 @@ namespace Polarity.Services
         // ---- Customers ----
         public Task<List<Customer>> GetCustomersAsync() => GetAsync<List<Customer>>(Tenant("customers"));
         public Task<Customer> AddCustomerAsync(Customer c) => SendAsync<Customer>(HttpMethod.Post, Tenant("customers"), c);
+        public Task<Customer> UpdateCustomerAsync(int id, Customer c) => SendAsync<Customer>(HttpMethod.Put, Tenant($"customers/{id}"), c);
+        public Task<Customer> ToggleCustomerActiveAsync(int id) => SendAsync<Customer>(HttpMethod.Put, Tenant($"customers/{id}/toggle-active"));
 
         // ---- Suppliers ----
         public Task<List<Supplier>> GetSuppliersAsync() => GetAsync<List<Supplier>>(Tenant("suppliers"));
         public Task<Supplier> AddSupplierAsync(Supplier s) => SendAsync<Supplier>(HttpMethod.Post, Tenant("suppliers"), s);
+        public Task<Supplier> UpdateSupplierAsync(int id, Supplier s) => SendAsync<Supplier>(HttpMethod.Put, Tenant($"suppliers/{id}"), s);
+        public Task<Supplier> ToggleSupplierActiveAsync(int id) => SendAsync<Supplier>(HttpMethod.Put, Tenant($"suppliers/{id}/toggle-active"));
     }
 
     public class StockMovementRow

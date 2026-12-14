@@ -43,15 +43,18 @@ namespace Polarity.api.Controllers
         private readonly MasterErpDbContext _masterDb;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly TenantModuleService _moduleService;
+        private readonly CloudBackupService _cloudBackup;
 
         public SubscriptionsController(
             MasterErpDbContext masterDb,
             UserManager<ApplicationUser> userManager,
-            TenantModuleService moduleService)
+            TenantModuleService moduleService,
+            CloudBackupService cloudBackup)
         {
             _masterDb = masterDb;
             _userManager = userManager;
             _moduleService = moduleService;
+            _cloudBackup = cloudBackup;
         }
 
         // ---------------- Tenants ----------------
@@ -250,6 +253,14 @@ namespace Polarity.api.Controllers
             await _moduleService.ApplyPlanModulesAsync(companyId, sub.PlanName);
             return Ok(sub);
         }
+
+        [HttpGet("backup/cloud-status")]
+        public async Task<IActionResult> GetMasterCloudStatus([FromQuery] bool checkConnection = false) =>
+            Ok(await _cloudBackup.GetMasterStatusAsync(checkConnection));
+
+        [HttpPost("backup/sync-master")]
+        public async Task<IActionResult> SyncMasterToCloud() =>
+            Ok(await _cloudBackup.SyncMasterToCloudAsync(User.ToActor()));
     }
 }
 

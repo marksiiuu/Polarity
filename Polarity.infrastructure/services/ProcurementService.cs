@@ -25,7 +25,14 @@ namespace Polarity.infrastructure.services
                 throw new BusinessRuleException("Quantities must be positive and estimated costs cannot be negative.");
 
             var lines = req.Items.GroupBy(i => i.ProductId)
-                .Select(g => new { ProductId = g.Key, Qty = g.Sum(x => x.Quantity), Cost = g.First().UnitCost })
+                .Select(g =>
+                {
+                    decimal totalQty = g.Sum(x => x.Quantity);
+                    decimal weightedCost = totalQty > 0m
+                        ? Math.Round(g.Sum(x => x.Quantity * x.UnitCost) / totalQty, 2, MidpointRounding.AwayFromZero)
+                        : g.First().UnitCost;
+                    return new { ProductId = g.Key, Qty = totalQty, Cost = weightedCost };
+                })
                 .ToList();
 
             var productIds = lines.Select(l => l.ProductId).ToList();
@@ -39,7 +46,7 @@ namespace Polarity.infrastructure.services
             {
                 RequestNumber = "TMP-" + Guid.NewGuid().ToString("N")[..20],
                 RequestDate = DateTime.UtcNow,
-                NeededByDate = req.NeededByDate,
+                NeededByDate = NormalizeCalendarDateUtc(req.NeededByDate),
                 RequestedByUserId = actor.UserId,
                 RequestedBy = actor.Name,
                 Status = PurchaseRequestStatus.Pending,
@@ -96,8 +103,26 @@ namespace Polarity.infrastructure.services
             if (!supplier.IsActive)
                 throw new BusinessRuleException($"Supplier '{supplier.SupplierName}' is inactive.");
 
+            PurchaseRequest? linkedPr = null;
+            if (req.PurchaseRequestId.HasValue)
+            {
+                linkedPr = await _db.PurchaseRequests.FindAsync(req.PurchaseRequestId.Value)
+                    ?? throw BusinessRuleException.NotFound($"Purchase request #{req.PurchaseRequestId.Value} not found.");
+                if (linkedPr.Status == PurchaseRequestStatus.Converted)
+                    throw BusinessRuleException.Conflict($"Purchase request {linkedPr.RequestNumber} has already been converted to a purchase order.");
+                if (linkedPr.Status != PurchaseRequestStatus.Approved)
+                    throw BusinessRuleException.Conflict($"Only Approved purchase requests can be converted to a purchase order (current status: {linkedPr.Status}).");
+            }
+
             var lines = req.Items.GroupBy(i => i.ProductId)
-                .Select(g => new { ProductId = g.Key, Qty = g.Sum(x => x.Quantity), Cost = g.First().UnitCost })
+                .Select(g =>
+                {
+                    decimal totalQty = g.Sum(x => x.Quantity);
+                    decimal weightedCost = totalQty > 0m
+                        ? Math.Round(g.Sum(x => x.Quantity * x.UnitCost) / totalQty, 2, MidpointRounding.AwayFromZero)
+                        : g.First().UnitCost;
+                    return new { ProductId = g.Key, Qty = totalQty, Cost = weightedCost };
+                })
                 .ToList();
 
             var productIds = lines.Select(l => l.ProductId).ToList();
@@ -107,10 +132,32 @@ namespace Polarity.infrastructure.services
                 if (!products.ContainsKey(l.ProductId))
                     throw BusinessRuleException.NotFound($"Product #{l.ProductId} not found.");
 
+            if (req.VatRate.HasValue && (req.VatRate.Value < 0 || req.VatRate.Value > 100))
+                throw new BusinessRuleException("VAT rate must be between 0 and 100%.");
+
+            string classification = string.IsNullOrWhiteSpace(req.TaxClassification)
+                ? TaxClassifications.Vatable
+                : req.TaxClassification.Trim();
+            if (!TaxClassifications.All.Contains(classification))
+                throw new BusinessRuleException($"Tax classification must be one of: {string.Join(", ", TaxClassifications.All)}.");
+
+            var activeTaxCfg = await _db.TaxConfigurations.AsNoTracking()
+                .Where(c => c.EffectiveFrom <= DateTime.UtcNow)
+                .OrderByDescending(c => c.EffectiveFrom)
+                .ThenByDescending(c => c.TaxConfigurationId)
+                .FirstOrDefaultAsync();
+
+            bool companyVatRegistered = activeTaxCfg == null || activeTaxCfg.VatRegistrationStatus == VatRegistrationStatuses.VatRegistered;
+            decimal defaultVatRate = activeTaxCfg?.VatRatePercent ?? 12m;
+            decimal effectiveVatRate = companyVatRegistered && supplier.IsVatRegistered && classification == TaxClassifications.Vatable
+                ? (req.VatRate ?? defaultVatRate)
+                : 0m;
+
             var items = lines.Select(l =>
             {
                 var p = products[l.ProductId];
                 decimal cost = Math.Round(l.Cost, 2);
+                decimal baseline = Math.Round(p.CostPrice > 0 ? p.CostPrice : p.UnitPrice, 2);
                 return new PurchaseOrderItem
                 {
                     ProductId = p.ProductId,
@@ -118,20 +165,34 @@ namespace Polarity.infrastructure.services
                     ProductName = p.ProductName,
                     OrderedQuantity = l.Qty,
                     ReceivedQuantity = 0,
+                    BaselineUnitCost = baseline,
                     UnitCost = cost,
                     LineTotal = Math.Round(l.Qty * cost, 2)
                 };
             }).ToList();
 
+            decimal rawSum = items.Sum(i => i.LineTotal);
+            decimal baselineTotal = items.Sum(i => Math.Round(i.OrderedQuantity * i.BaselineUnitCost, 2));
+            decimal priceVariance = Math.Round(items.Sum(i => i.OrderedQuantity * (i.UnitCost - i.BaselineUnitCost)), 2);
+            var (_, inputVat, poTotal) = ComputeVatAndDiscountTotals(rawSum, 0m, req.IsTaxInclusive, effectiveVatRate);
+
+            DateTime? expectedUtc = NormalizeCalendarDateUtc(req.ExpectedDeliveryDate);
+
             var po = new PurchaseOrder
             {
                 PoNumber = "TMP-" + Guid.NewGuid().ToString("N")[..20],
                 OrderDate = DateTime.UtcNow,
-                ExpectedDeliveryDate = req.ExpectedDeliveryDate,
+                ExpectedDeliveryDate = expectedUtc,
                 SupplierId = supplier.SupplierId,
                 SupplierName = supplier.SupplierName,
                 PurchaseRequestId = req.PurchaseRequestId,
-                TotalAmount = items.Sum(i => i.LineTotal),
+                TotalAmount = poTotal,
+                BaselineTotalAmount = baselineTotal,
+                PriceVarianceAmount = priceVariance,
+                TaxClassification = classification,
+                IsTaxInclusive = req.IsTaxInclusive,
+                VatRate = effectiveVatRate,
+                InputVatAmount = inputVat,
                 Status = PurchaseOrderStatus.PendingApproval,
                 CreatedByUserId = actor.UserId,
                 CreatedBy = actor.Name,
@@ -144,24 +205,21 @@ namespace Polarity.infrastructure.services
             await _db.SaveChangesAsync();
             po.PoNumber = $"PO-{po.OrderDate:yyyyMMdd}-{po.PurchaseOrderId:D5}";
 
-            if (req.PurchaseRequestId.HasValue)
+            if (linkedPr != null)
             {
-                var pr = await _db.PurchaseRequests.FindAsync(req.PurchaseRequestId.Value);
-                if (pr != null)
-                {
-                    pr.Status = PurchaseRequestStatus.Converted;
-                    pr.ConvertedPurchaseOrderId = po.PurchaseOrderId;
-                }
+                linkedPr.Status = PurchaseRequestStatus.Converted;
+                linkedPr.ConvertedPurchaseOrderId = po.PurchaseOrderId;
             }
 
             StockLedger.Audit(_db, actor, "Purchase Order Created", "PurchaseOrder", po.PurchaseOrderId.ToString(),
-                $"{po.PoNumber} • {po.SupplierName} • Total {po.TotalAmount:N2}");
+                $"{po.PoNumber} • {po.SupplierName} • Total {po.TotalAmount:N2} • PriceVar {po.PriceVarianceAmount:+#,##0.00;-#,##0.00;0.00}");
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return po;
         }
 
-        public async Task<PurchaseOrder> ApprovePurchaseOrderAsync(int poId, Actor actor)
+        public async Task<ApprovePurchaseOrderResultDto> ApprovePurchaseOrderAsync(
+            int poId, Actor actor, ApprovePurchaseOrderDto? req = null)
         {
             var po = await _db.PurchaseOrders.Include(x => x.Items).FirstOrDefaultAsync(x => x.PurchaseOrderId == poId)
                 ?? throw BusinessRuleException.NotFound("Purchase order not found.");
@@ -169,14 +227,161 @@ namespace Polarity.infrastructure.services
             if (po.Status != PurchaseOrderStatus.PendingApproval)
                 throw BusinessRuleException.Conflict($"Only pending purchase orders can be approved (current status: {po.Status}).");
 
+            decimal reqDiscPct = req?.DelayDiscountPercent ?? 0m;
+            if (reqDiscPct < 0m || reqDiscPct > 100m)
+                throw new BusinessRuleException("Delay discount percentage must be between 0% and 100%.");
+
+            DateTime arrivalUtc = NormalizeCalendarDateUtc(req?.RevisedExpectedDeliveryDate)
+                ?? NormalizeCalendarDateUtc(po.ExpectedDeliveryDate)
+                ?? DateTime.UtcNow.Date.AddDays(7).AddHours(12);
+
+            DateTime? origUtc = NormalizeCalendarDateUtc(po.ExpectedDeliveryDate);
+            bool delayedByShift = origUtc.HasValue && arrivalUtc.Date > origUtc.Value.Date;
+            bool isDelayed = (req?.IsDelayed ?? false) || delayedByShift || reqDiscPct > 0m;
+            decimal effectiveDiscountPct = isDelayed ? Math.Round(reqDiscPct, 2, MidpointRounding.AwayFromZero) : 0m;
+
+            decimal rawSum = po.Items.Sum(i => i.LineTotal);
+            var (discountAmt, inputVat, poTotal) = ComputeVatAndDiscountTotals(
+                rawSum, effectiveDiscountPct, po.IsTaxInclusive,
+                po.TaxClassification == TaxClassifications.Vatable ? po.VatRate : 0m);
+
+            po.ExpectedDeliveryDate = arrivalUtc;
+            po.IsDelayed = isDelayed;
+            po.DelayDiscountPercent = effectiveDiscountPct;
+            po.DelayDiscountAmount = discountAmt;
+            po.DelayReason = string.IsNullOrWhiteSpace(req?.DelayReason) ? null : req.DelayReason.Trim();
+            po.TotalAmount = poTotal;
+            po.InputVatAmount = inputVat;
             po.Status = PurchaseOrderStatus.Approved;
             po.ApprovedAt = DateTime.UtcNow;
             po.ApprovedBy = actor.Name;
 
-            StockLedger.Audit(_db, actor, "Purchase Order Approved", "PurchaseOrder", po.PurchaseOrderId.ToString(),
-                $"{po.PoNumber} • {po.SupplierName} • Total {po.TotalAmount:N2}");
+            var delivery = BuildInboundDelivery(po, arrivalUtc, req?.AssignedPersonnel);
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            _db.DeliveryOrders.Add(delivery);
             await _db.SaveChangesAsync();
-            return po;
+
+            delivery.DeliveryNumber = $"DEL-{delivery.CreatedAt:yyyyMMdd}-{delivery.DeliveryOrderId:D5}";
+            po.LinkedDeliveryOrderId = delivery.DeliveryOrderId;
+            po.LinkedDeliveryNumber = delivery.DeliveryNumber;
+
+            StockLedger.Audit(_db, actor, "Purchase Order Approved", "PurchaseOrder", po.PurchaseOrderId.ToString(),
+                $"{po.PoNumber} • {po.SupplierName} • Total {po.TotalAmount:N2} • Linked {delivery.DeliveryNumber}" +
+                (po.IsDelayed ? $" • Delay Discount -₱{po.DelayDiscountAmount:N2}" : ""));
+            StockLedger.Audit(_db, actor, "Inbound Delivery Created", "DeliveryOrder", delivery.DeliveryOrderId.ToString(),
+                $"{delivery.DeliveryNumber} for {po.PoNumber} • Arrival {arrivalUtc:yyyy-MM-dd}");
+
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            string priceSummary = po.PriceVarianceAmount == 0m
+                ? "Purchase price variance: No change from baseline cost."
+                : (po.PriceVarianceAmount > 0m
+                    ? $"Purchase price variance: +₱{po.PriceVarianceAmount:N2} higher than baseline cost."
+                    : $"Purchase price variance: -₱{Math.Abs(po.PriceVarianceAmount):N2} lower than baseline cost.");
+
+            string arrivalText = arrivalUtc.ToString("MMMM dd, yyyy");
+            string msg = po.IsDelayed
+                ? $"{po.PoNumber} approved with delay discount ({po.DelayDiscountPercent:0.##}% / -₱{po.DelayDiscountAmount:N2}).\n{priceSummary}\nMoved to Deliveries ({delivery.DeliveryNumber}) — expected arrival: {arrivalText}."
+                : $"{po.PoNumber} approved with no delivery delay.\n{priceSummary}\nGoods will be received on {arrivalText} — moved to Deliveries ({delivery.DeliveryNumber}).";
+
+            return new ApprovePurchaseOrderResultDto
+            {
+                Order = po,
+                Delivery = delivery,
+                PriceVarianceAmount = po.PriceVarianceAmount,
+                IsDelayed = po.IsDelayed,
+                DelayDiscountAmount = po.DelayDiscountAmount,
+                Message = msg
+            };
+        }
+
+        public async Task<ApprovePurchaseOrderResultDto> DispatchDeliveryForApprovedPoAsync(
+            int poId, Actor actor, ApprovePurchaseOrderDto? req = null)
+        {
+            var po = await _db.PurchaseOrders.Include(x => x.Items).FirstOrDefaultAsync(x => x.PurchaseOrderId == poId)
+                ?? throw BusinessRuleException.NotFound("Purchase order not found.");
+
+            if (po.Status != PurchaseOrderStatus.Approved && po.Status != PurchaseOrderStatus.PartiallyReceived)
+                throw BusinessRuleException.Conflict($"Only Approved or Partially Received POs can dispatch to Delivery (current status: {po.Status}).");
+
+            if (po.LinkedDeliveryOrderId.HasValue)
+            {
+                var existing = await _db.DeliveryOrders.FirstOrDefaultAsync(d => d.DeliveryOrderId == po.LinkedDeliveryOrderId.Value);
+                if (existing != null)
+                {
+                    return new ApprovePurchaseOrderResultDto
+                    {
+                        Order = po,
+                        Delivery = existing,
+                        PriceVarianceAmount = po.PriceVarianceAmount,
+                        IsDelayed = po.IsDelayed,
+                        DelayDiscountAmount = po.DelayDiscountAmount,
+                        Message = $"{po.PoNumber} is already linked to Delivery {existing.DeliveryNumber}."
+                    };
+                }
+            }
+
+            DateTime arrivalUtc = NormalizeCalendarDateUtc(req?.RevisedExpectedDeliveryDate)
+                ?? NormalizeCalendarDateUtc(po.ExpectedDeliveryDate)
+                ?? DateTime.UtcNow.Date.AddDays(7).AddHours(12);
+
+            var delivery = BuildInboundDelivery(po, arrivalUtc, req?.AssignedPersonnel);
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            _db.DeliveryOrders.Add(delivery);
+            await _db.SaveChangesAsync();
+
+            delivery.DeliveryNumber = $"DEL-{delivery.CreatedAt:yyyyMMdd}-{delivery.DeliveryOrderId:D5}";
+            po.ExpectedDeliveryDate = arrivalUtc;
+            po.LinkedDeliveryOrderId = delivery.DeliveryOrderId;
+            po.LinkedDeliveryNumber = delivery.DeliveryNumber;
+
+            StockLedger.Audit(_db, actor, "Inbound Delivery Created", "DeliveryOrder", delivery.DeliveryOrderId.ToString(),
+                $"{delivery.DeliveryNumber} dispatched for {po.PoNumber} • Arrival {arrivalUtc:yyyy-MM-dd}");
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            return new ApprovePurchaseOrderResultDto
+            {
+                Order = po,
+                Delivery = delivery,
+                PriceVarianceAmount = po.PriceVarianceAmount,
+                IsDelayed = po.IsDelayed,
+                DelayDiscountAmount = po.DelayDiscountAmount,
+                Message = $"{po.PoNumber} moved to Delivery Management ({delivery.DeliveryNumber}) for receiving."
+            };
+        }
+
+        private static DeliveryOrder BuildInboundDelivery(PurchaseOrder po, DateTime arrivalUtc, string? assignedPersonnel)
+        {
+            string itemsSummary = string.Join(", ", po.Items.Select(i => $"{i.ProductName} x{i.OrderedQuantity:0.##}"));
+            if (itemsSummary.Length > 950) itemsSummary = itemsSummary[..947] + "...";
+
+            return new DeliveryOrder
+            {
+                DeliveryNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
+                DeliveryType = DeliveryTypes.InboundProcurement,
+                PurchaseOrderId = po.PurchaseOrderId,
+                PoNumber = po.PoNumber,
+                SupplierId = po.SupplierId,
+                SupplierName = po.SupplierName,
+                ExpectedTotalAmount = po.TotalAmount,
+                IsDelayed = po.IsDelayed,
+                DelayDiscountPercent = po.DelayDiscountPercent,
+                DelayDiscountAmount = po.DelayDiscountAmount,
+                CustomerName = po.SupplierName,
+                DeliveryAddress = "Receiving Warehouse (Inbound Stock)",
+                OrderDetails = itemsSummary,
+                AssignedPersonnel = string.IsNullOrWhiteSpace(assignedPersonnel) ? null : assignedPersonnel.Trim(),
+                ScheduledDate = arrivalUtc,
+                Status = DeliveryStatus.Pending,
+                Notes = po.IsDelayed
+                    ? $"Delayed PO arrival ({po.DelayDiscountPercent:0.##}% discount: -₱{po.DelayDiscountAmount:N2}). {po.DelayReason}".Trim()
+                    : $"Inbound shipment for {po.PoNumber}",
+                CreatedAt = DateTime.UtcNow
+            };
         }
 
         public async Task<PurchaseOrder> CancelPurchaseOrderAsync(int poId, string reason, Actor actor)
@@ -192,17 +397,78 @@ namespace Polarity.infrastructure.services
             if (po.Status == PurchaseOrderStatus.Cancelled)
                 throw BusinessRuleException.Conflict("Purchase order is already cancelled.");
 
+            await using var tx = await _db.Database.BeginTransactionAsync();
             po.Status = PurchaseOrderStatus.Cancelled;
+
+            if (po.LinkedDeliveryOrderId.HasValue)
+            {
+                var linkedDelivery = await _db.DeliveryOrders.FindAsync(po.LinkedDeliveryOrderId.Value);
+                if (linkedDelivery != null &&
+                    linkedDelivery.Status != DeliveryStatus.Delivered &&
+                    linkedDelivery.Status != DeliveryStatus.Cancelled)
+                {
+                    linkedDelivery.Status = DeliveryStatus.Cancelled;
+                    linkedDelivery.Notes = $"Cancelled because PO {po.PoNumber} was cancelled: {reason.Trim()}";
+                    StockLedger.Audit(_db, actor, "Delivery Cancelled", "DeliveryOrder", linkedDelivery.DeliveryOrderId.ToString(),
+                        $"{linkedDelivery.DeliveryNumber} • PO {po.PoNumber} cancelled");
+                }
+            }
+
             StockLedger.Audit(_db, actor, "Purchase Order Cancelled", "PurchaseOrder", po.PurchaseOrderId.ToString(),
                 $"{po.PoNumber} • Reason: {reason.Trim()}");
             await _db.SaveChangesAsync();
+            await tx.CommitAsync();
             return po;
         }
 
-        // ---------------- Goods Receiving (supports partial deliveries) ----------------
+        private static DateTime? NormalizeCalendarDateUtc(DateTime? dt)
+        {
+            if (!dt.HasValue) return null;
+            DateTime d = dt.Value;
+            if (d.Kind == DateTimeKind.Local)
+                return d.Date.AddHours(12).ToUniversalTime();
+            if (d.Kind == DateTimeKind.Utc && d.TimeOfDay != TimeSpan.Zero)
+                return d.ToLocalTime().Date.AddHours(12).ToUniversalTime();
+            return DateTime.SpecifyKind(d.Date.AddHours(12), DateTimeKind.Utc);
+        }
 
-        public async Task<(GoodsReceipt Receipt, bool IsDuplicate)> ReceiveGoodsAsync(
-            int poId, ReceiveGoodsDto req, Actor actor)
+        // ---------------- Goods Receiving via Delivery or Direct (supports partial deliveries) ----------------
+
+        public async Task<DeliveryReceiveResultDto> ReceiveFromDeliveryAsync(
+            int deliveryId, ReceiveGoodsDto req, Actor actor)
+        {
+            var delivery = await _db.DeliveryOrders.AsNoTracking().FirstOrDefaultAsync(d => d.DeliveryOrderId == deliveryId)
+                ?? throw BusinessRuleException.NotFound("Delivery order not found.");
+
+            if (delivery.DeliveryType != DeliveryTypes.InboundProcurement || !delivery.PurchaseOrderId.HasValue)
+                throw new BusinessRuleException("Only Inbound Procurement delivery orders can receive stock into inventory.");
+            if (delivery.Status == DeliveryStatus.Cancelled)
+                throw BusinessRuleException.Conflict("Cancelled deliveries cannot be received.");
+
+            var (receipt, _) = await ReceiveGoodsCoreAsync(delivery.PurchaseOrderId.Value, delivery.DeliveryOrderId, req, actor);
+            var updatedDelivery = await _db.DeliveryOrders.AsNoTracking().FirstAsync(d => d.DeliveryOrderId == deliveryId);
+            var updatedPo = await _db.PurchaseOrders.AsNoTracking().Include(x => x.Items).FirstAsync(p => p.PurchaseOrderId == delivery.PurchaseOrderId.Value);
+
+            string discountNote = receipt.IsDelayed && receipt.DelayDiscountAmount > 0
+                ? $" Delay discount applied: -₱{receipt.DelayDiscountAmount:N2} ({receipt.DelayDiscountPercent:0.##}%)."
+                : "";
+            string msg = $"Received {receipt.Items.Sum(i => i.QuantityReceived):0.##} unit(s) by {receipt.ReceivedBy} ({receipt.ReceiptNumber}) and added to Inventory.{discountNote}";
+
+            return new DeliveryReceiveResultDto
+            {
+                Delivery = updatedDelivery,
+                Receipt = receipt,
+                Order = updatedPo,
+                Message = msg
+            };
+        }
+
+        public Task<(GoodsReceipt Receipt, bool IsDuplicate)> ReceiveGoodsAsync(
+            int poId, ReceiveGoodsDto req, Actor actor) =>
+            ReceiveGoodsCoreAsync(poId, null, req, actor);
+
+        private async Task<(GoodsReceipt Receipt, bool IsDuplicate)> ReceiveGoodsCoreAsync(
+            int poId, int? deliveryId, ReceiveGoodsDto req, Actor actor)
         {
             if (string.IsNullOrWhiteSpace(req.ClientReference) || req.ClientReference.Length > 64)
                 throw new BusinessRuleException("A valid client reference is required.");
@@ -215,6 +481,10 @@ namespace Polarity.infrastructure.services
                 throw new BusinessRuleException("Enter a received quantity greater than 0 for at least one item.");
             if (req.Items.Any(i => i.QuantityReceived < 0))
                 throw new BusinessRuleException("Received quantities cannot be negative.");
+            if (req.DelayDiscountPercent.HasValue && (req.DelayDiscountPercent.Value < 0m || req.DelayDiscountPercent.Value > 100m))
+                throw new BusinessRuleException("Delay discount percentage must be between 0% and 100%.");
+
+            string receiverName = string.IsNullOrWhiteSpace(req.ReceivedBy) ? actor.Name : req.ReceivedBy.Trim();
 
             await using var tx = await _db.Database.BeginTransactionAsync();
             try
@@ -226,6 +496,20 @@ namespace Polarity.infrastructure.services
                     throw BusinessRuleException.Conflict(
                         $"Goods can only be received for Approved or Partially Received purchase orders (current: {po.Status}).");
 
+                DeliveryOrder? linkedDelivery = deliveryId.HasValue
+                    ? await _db.DeliveryOrders.FirstOrDefaultAsync(d => d.DeliveryOrderId == deliveryId.Value)
+                    : (po.LinkedDeliveryOrderId.HasValue
+                        ? await _db.DeliveryOrders.FirstOrDefaultAsync(d => d.DeliveryOrderId == po.LinkedDeliveryOrderId.Value)
+                        : null);
+
+                // Respect delay discount already configured on PO, or apply arrival delay discount if newly marked delayed on delivery
+                bool delayedOnArrival = (req.MarkDelayedOnArrival ?? false) ||
+                    (po.ExpectedDeliveryDate.HasValue && DateTime.UtcNow.Date > po.ExpectedDeliveryDate.Value.Date && (req.DelayDiscountPercent ?? 0m) > 0m);
+                decimal discountPct = po.DelayDiscountPercent > 0m
+                    ? po.DelayDiscountPercent
+                    : (delayedOnArrival ? Math.Round(req.DelayDiscountPercent ?? 0m, 2, MidpointRounding.AwayFromZero) : 0m);
+                bool isDelayed = po.IsDelayed || delayedOnArrival || discountPct > 0m;
+
                 var receipt = new GoodsReceipt
                 {
                     ReceiptNumber = "TMP-" + Guid.NewGuid().ToString("N")[..20],
@@ -234,11 +518,15 @@ namespace Polarity.infrastructure.services
                     PoNumber = po.PoNumber,
                     SupplierId = po.SupplierId,
                     SupplierName = po.SupplierName,
+                    DeliveryOrderId = linkedDelivery?.DeliveryOrderId,
+                    DeliveryNumber = linkedDelivery?.DeliveryNumber,
                     ReceivedDate = DateTime.UtcNow,
+                    IsDelayed = isDelayed,
+                    DelayDiscountPercent = discountPct,
                     DeliveryNoteNumber = req.DeliveryNoteNumber?.Trim(),
                     Notes = req.Notes?.Trim(),
                     ReceivedByUserId = actor.UserId,
-                    ReceivedBy = actor.Name
+                    ReceivedBy = receiverName
                 };
 
                 foreach (var line in req.Items.Where(i => i.QuantityReceived > 0)
@@ -268,7 +556,26 @@ namespace Polarity.infrastructure.services
                     });
                 }
 
-                receipt.TotalCost = receipt.Items.Sum(i => i.LineTotal);
+                decimal rawReceiptSum = receipt.Items.Sum(i => i.LineTotal);
+                var (receiptDiscountAmt, receiptInputVat, receiptTotal) = ComputeVatAndDiscountTotals(
+                    rawReceiptSum, discountPct, po.IsTaxInclusive,
+                    po.TaxClassification == TaxClassifications.Vatable ? po.VatRate : 0m);
+
+                receipt.TaxClassification = po.TaxClassification;
+                receipt.IsTaxInclusive = po.IsTaxInclusive;
+                receipt.VatRate = po.VatRate;
+                receipt.DelayDiscountAmount = receiptDiscountAmt;
+                receipt.InputVatAmount = receiptInputVat;
+                receipt.TotalCost = receiptTotal;
+
+                if (isDelayed && !po.IsDelayed)
+                {
+                    po.IsDelayed = true;
+                    po.DelayDiscountPercent = discountPct;
+                    po.DelayDiscountAmount = receiptDiscountAmt;
+                    po.DelayReason = string.IsNullOrWhiteSpace(req.DelayReason) ? "Late delivery arrival discount" : req.DelayReason.Trim();
+                }
+
                 po.Status = po.Items.All(i => i.ReceivedQuantity >= i.OrderedQuantity)
                     ? PurchaseOrderStatus.Received
                     : PurchaseOrderStatus.PartiallyReceived;
@@ -283,15 +590,35 @@ namespace Polarity.infrastructure.services
                     await StockLedger.ChangeStockAsync(
                         _db, ri.ProductId, ri.QuantityReceived, StockMovementTypes.PurchaseReceipt, actor,
                         "GoodsReceipt", receipt.GoodsReceiptId, receipt.ReceiptNumber,
-                        $"PO {po.PoNumber} ({po.SupplierName})");
+                        $"Delivery {linkedDelivery?.DeliveryNumber ?? "Direct"} • PO {po.PoNumber} • Received by {receiverName}");
 
-                    // Update product CostPrice to latest purchase cost
                     var prod = await _db.Products.FindAsync(ri.ProductId);
                     if (prod != null && ri.UnitCost > 0)
-                        prod.CostPrice = ri.UnitCost;
+                    {
+                        decimal discountedUnit = discountPct > 0m
+                            ? Math.Round(ri.UnitCost * (1m - discountPct / 100m), 2, MidpointRounding.AwayFromZero)
+                            : ri.UnitCost;
+                        prod.CostPrice = po.IsTaxInclusive && po.VatRate > 0
+                            ? Math.Round(discountedUnit / (1m + po.VatRate / 100m), 2, MidpointRounding.AwayFromZero)
+                            : discountedUnit;
+                    }
                 }
 
-                // Post purchase expense to financial ledger (idempotent on SourceType+SourceId)
+                if (linkedDelivery != null)
+                {
+                    linkedDelivery.ReceivedBy = receiverName;
+                    linkedDelivery.GoodsReceiptId = receipt.GoodsReceiptId;
+                    linkedDelivery.GoodsReceiptNumber = receipt.ReceiptNumber;
+                    linkedDelivery.DeliveredDate = receipt.ReceivedDate;
+                    linkedDelivery.IsDelayed = isDelayed;
+                    linkedDelivery.DelayDiscountPercent = discountPct;
+                    linkedDelivery.DelayDiscountAmount = receipt.DelayDiscountAmount;
+                    linkedDelivery.ProofOfDelivery = $"Received by {receiverName} • {receipt.ReceiptNumber}";
+                    linkedDelivery.Status = po.Status == PurchaseOrderStatus.Received
+                        ? DeliveryStatus.Delivered
+                        : DeliveryStatus.InTransit;
+                }
+
                 _db.FinancialTransactions.Add(new FinancialTransaction
                 {
                     TransactionDate = receipt.ReceivedDate,
@@ -301,13 +628,13 @@ namespace Polarity.infrastructure.services
                     SourceType = SourceGoodsReceipt,
                     SourceId = receipt.GoodsReceiptId,
                     Reference = receipt.ReceiptNumber,
-                    Description = $"Goods received for {po.PoNumber} ({po.SupplierName})",
+                    Description = $"Goods received for {po.PoNumber} ({po.SupplierName}) • By {receiverName}",
                     CreatedByUserId = actor.UserId,
                     CreatedBy = actor.Name
                 });
 
                 StockLedger.Audit(_db, actor, "Goods Received", "PurchaseOrder", po.PurchaseOrderId.ToString(),
-                    $"{receipt.ReceiptNumber} for {po.PoNumber} • {receipt.Items.Count} item(s) • Cost {receipt.TotalCost:N2}");
+                    $"{receipt.ReceiptNumber} for {po.PoNumber} • Received by {receiverName} • {receipt.Items.Count} item(s) • Cost {receipt.TotalCost:N2}");
 
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -326,6 +653,33 @@ namespace Polarity.infrastructure.services
             {
                 await tx.RollbackAsync();
                 throw;
+            }
+        }
+
+        private static (decimal DiscountAmount, decimal InputVat, decimal Total) ComputeVatAndDiscountTotals(
+            decimal rawSum, decimal discountPercent, bool isTaxInclusive, decimal vatRate)
+        {
+            if (rawSum <= 0m) return (0m, 0m, 0m);
+
+            decimal discPct = Math.Clamp(discountPercent, 0m, 100m);
+            if (vatRate <= 0m)
+            {
+                decimal disc = discPct > 0m ? Math.Round(rawSum * discPct / 100m, 2, MidpointRounding.AwayFromZero) : 0m;
+                return (disc, 0m, Math.Max(0m, rawSum - disc));
+            }
+            if (isTaxInclusive)
+            {
+                decimal total = discPct > 0m ? Math.Round(rawSum * (1m - discPct / 100m), 2, MidpointRounding.AwayFromZero) : rawSum;
+                decimal disc = rawSum - total;
+                decimal vat = total - Math.Round(total / (1m + vatRate / 100m), 2, MidpointRounding.AwayFromZero);
+                return (disc, vat, total);
+            }
+            else
+            {
+                decimal disc = discPct > 0m ? Math.Round(rawSum * discPct / 100m, 2, MidpointRounding.AwayFromZero) : 0m;
+                decimal discountedNet = Math.Max(0m, rawSum - disc);
+                decimal vat = Math.Round(discountedNet * vatRate / 100m, 2, MidpointRounding.AwayFromZero);
+                return (disc, vat, discountedNet + vat);
             }
         }
     }

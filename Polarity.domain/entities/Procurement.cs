@@ -54,6 +54,18 @@ namespace Polarity.domain.entities
         public int? PurchaseRequestId { get; set; }
 
         public decimal TotalAmount { get; set; }
+        public decimal BaselineTotalAmount { get; set; }
+        public decimal PriceVarianceAmount { get; set; }
+        public bool IsDelayed { get; set; }
+        public decimal DelayDiscountPercent { get; set; }
+        public decimal DelayDiscountAmount { get; set; }
+        public string? DelayReason { get; set; }
+        public int? LinkedDeliveryOrderId { get; set; }
+        public string? LinkedDeliveryNumber { get; set; }
+        public string TaxClassification { get; set; } = TaxClassifications.Vatable;
+        public bool IsTaxInclusive { get; set; }
+        public decimal VatRate { get; set; }
+        public decimal InputVatAmount { get; set; }
         public string Status { get; set; } = PurchaseOrderStatus.PendingApproval;
 
         public string CreatedByUserId { get; set; } = string.Empty;
@@ -75,6 +87,7 @@ namespace Polarity.domain.entities
         public string ProductName { get; set; } = string.Empty;
         public decimal OrderedQuantity { get; set; }
         public decimal ReceivedQuantity { get; set; }
+        public decimal BaselineUnitCost { get; set; }
         public decimal UnitCost { get; set; }
         public decimal LineTotal { get; set; }
     }
@@ -91,9 +104,18 @@ namespace Polarity.domain.entities
         public string PoNumber { get; set; } = string.Empty;
         public int SupplierId { get; set; }
         public string SupplierName { get; set; } = string.Empty;
+        public int? DeliveryOrderId { get; set; }
+        public string? DeliveryNumber { get; set; }
 
         public DateTime ReceivedDate { get; set; } = DateTime.UtcNow;
         public decimal TotalCost { get; set; }
+        public bool IsDelayed { get; set; }
+        public decimal DelayDiscountPercent { get; set; }
+        public decimal DelayDiscountAmount { get; set; }
+        public string TaxClassification { get; set; } = TaxClassifications.Vatable;
+        public bool IsTaxInclusive { get; set; }
+        public decimal VatRate { get; set; }
+        public decimal InputVatAmount { get; set; }
         public string? DeliveryNoteNumber { get; set; }
         public string? Notes { get; set; }
 

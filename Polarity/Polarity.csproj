@@ -14,4 +14,10 @@
     <ProjectReference Include="..\Polarity.domain\Polarity.domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Update="Views\**\*Page.cs;Views\**\*Dialog.cs;Views\**\*Dialogs.cs;Views\MasterAdmin\MasterAdminForm.cs;Components\Cards\PageBase.cs;Components\Dialogs\Dialogs.cs">
+      <SubType>Code</SubType>
+    </Compile>
+  </ItemGroup>
+
 </Project>

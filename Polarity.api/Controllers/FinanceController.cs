@@ -70,10 +70,10 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPost("expenses")]
-        public async Task<IActionResult> RecordExpense(int companyId, [FromBody] RecordExpenseDto req)
+        public async Task<IActionResult> RecordExpense(int companyId, [FromBody] RecordExpenseDto req, [FromQuery] int? utcOffsetMinutes)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            var tx = await new FinanceService(db).RecordExpenseAsync(req, User.ToActor());
+            var tx = await new FinanceService(db).RecordExpenseAsync(req, User.ToActor(), utcOffsetMinutes ?? 480);
             return Created($"/tenant/{companyId}/finance/transactions/{tx.FinancialTransactionId}", tx);
         }
 
@@ -129,12 +129,76 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet("statements")]
-        public async Task<IActionResult> GetStatements(int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        public async Task<IActionResult> GetStatements(int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] int? utcOffsetMinutes)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var startUtc = (from ?? DateTime.Today.AddMonths(-1)).ToUniversalTime();
             var endUtc = (to ?? DateTime.Today.AddDays(1)).ToUniversalTime();
-            return Ok(await new FinanceService(db).GetFinancialStatementsAsync(startUtc, endUtc));
+            return Ok(await new FinanceService(db).GetFinancialStatementsAsync(startUtc, endUtc, utcOffsetMinutes ?? 480));
+        }
+
+        [HttpGet("tax-settings")]
+        public async Task<IActionResult> GetTaxSettings(int companyId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new FinanceService(db).GetTaxSettingsAsync());
+        }
+
+        [HttpPut("tax-settings")]
+        public async Task<IActionResult> UpdateTaxSettings(int companyId, [FromBody] TaxSettingsDto req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new FinanceService(db).UpdateTaxSettingsAsync(req.CorporateTaxRatePercent, User.ToActor()));
+        }
+
+        [HttpGet("tax/workspace")]
+        public async Task<IActionResult> GetTaxWorkspace(
+            int companyId,
+            [FromQuery] DateTime? from,
+            [FromQuery] DateTime? to,
+            [FromQuery] string? periodMode,
+            [FromQuery] string? periodKey,
+            [FromQuery] string? periodLabel,
+            [FromQuery] int? utcOffsetMinutes)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var startUtc = (from ?? new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1)).ToUniversalTime();
+            var endUtc = (to ?? new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(1)).ToUniversalTime();
+            return Ok(await new FinanceService(db).GetTaxWorkspaceAsync(
+                startUtc, endUtc, periodMode, periodKey, periodLabel, utcOffsetMinutes ?? 480));
+        }
+
+        [HttpGet("tax/configuration")]
+        public async Task<IActionResult> GetTaxConfiguration(int companyId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var (active, history) = await new FinanceService(db).GetTaxConfigurationsAsync();
+            return Ok(new { active, history });
+        }
+
+        [HttpPut("tax/configuration")]
+        public async Task<IActionResult> UpdateTaxConfiguration(int companyId, [FromBody] UpdateTaxConfigurationRequest req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new FinanceService(db).UpdateTaxConfigurationAsync(req, User.ToActor()));
+        }
+
+        [HttpPost("tax/adjustments")]
+        public async Task<IActionResult> RecordTaxAdjustment(
+            int companyId, [FromBody] CreateTaxAdjustmentDto req, [FromQuery] int? utcOffsetMinutes)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var adj = await new FinanceService(db).RecordTaxAdjustmentAsync(req, User.ToActor(), utcOffsetMinutes ?? 480);
+            return Created($"/tenant/{companyId}/finance/tax/adjustments/{adj.TaxAdjustmentId}", adj);
+        }
+
+        [HttpPost("tax/payments")]
+        public async Task<IActionResult> RecordTaxPayment(
+            int companyId, [FromBody] CreateTaxPaymentDto req, [FromQuery] int? utcOffsetMinutes)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var payment = await new FinanceService(db).RecordTaxPaymentAsync(req, User.ToActor(), utcOffsetMinutes ?? 480);
+            return Created($"/tenant/{companyId}/finance/tax/payments/{payment.TaxPaymentId}", payment);
         }
     }
 }

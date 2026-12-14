@@ -32,21 +32,23 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.AdminOrAbove)]
         public async Task<IActionResult> CreateBranch(int companyId, [FromBody] Branch branch)
         {
-            if (string.IsNullOrWhiteSpace(branch.BranchCode) || string.IsNullOrWhiteSpace(branch.BranchName))
-                throw new BusinessRuleException("Branch code and name are required.");
+            if (string.IsNullOrWhiteSpace(branch.BranchName))
+                throw new BusinessRuleException("Branch name is required.");
 
             await using var db = await _factory.CreateAsync(companyId);
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var entity = new Branch
             {
-                BranchCode = branch.BranchCode.Trim(),
+                BranchCode = await CodeGeneratorService.NextCodeAsync(db, "Branch", "BR"),
                 BranchName = branch.BranchName.Trim(),
                 Address = branch.Address?.Trim(),
-                ContactNumber = branch.ContactNumber?.Trim(),
+                ContactNumber = ContactValidator.NormalizeOrThrow(branch.ContactNumber),
                 IsActive = true
             };
             db.Branches.Add(entity);
             StockLedger.Audit(db, User.ToActor(), "Branch Created", "Branch", entity.BranchCode, entity.BranchName);
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Created($"/tenant/{companyId}/branches/{entity.BranchId}", entity);
         }
 
@@ -54,16 +56,15 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.AdminOrAbove)]
         public async Task<IActionResult> UpdateBranch(int companyId, int branchId, [FromBody] Branch update)
         {
-            if (string.IsNullOrWhiteSpace(update.BranchCode) || string.IsNullOrWhiteSpace(update.BranchName))
-                throw new BusinessRuleException("Branch code and name are required.");
+            if (string.IsNullOrWhiteSpace(update.BranchName))
+                throw new BusinessRuleException("Branch name is required.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Branches.FindAsync(branchId)
                 ?? throw BusinessRuleException.NotFound("Branch not found.");
-            entity.BranchCode = update.BranchCode.Trim();
             entity.BranchName = update.BranchName.Trim();
             entity.Address = update.Address?.Trim();
-            entity.ContactNumber = update.ContactNumber?.Trim();
+            entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
             entity.IsActive = update.IsActive;
             StockLedger.Audit(db, User.ToActor(), "Branch Updated", "Branch", branchId.ToString(), entity.BranchName);
             await db.SaveChangesAsync();

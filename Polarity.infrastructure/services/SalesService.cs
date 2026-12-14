@@ -53,6 +53,24 @@ namespace Polarity.infrastructure.services
             if (request.TaxRate < 0 || request.TaxRate > 100)
                 throw new BusinessRuleException("Tax rate must be between 0 and 100%.");
 
+            string classification = string.IsNullOrWhiteSpace(request.TaxClassification)
+                ? TaxClassifications.Vatable
+                : request.TaxClassification.Trim();
+            if (!TaxClassifications.All.Contains(classification))
+                throw new BusinessRuleException($"Tax classification must be one of: {string.Join(", ", TaxClassifications.All)}.");
+
+            var activeTaxCfg = await _db.TaxConfigurations.AsNoTracking()
+                .Where(c => c.EffectiveFrom <= DateTime.UtcNow)
+                .OrderByDescending(c => c.EffectiveFrom)
+                .ThenByDescending(c => c.TaxConfigurationId)
+                .FirstOrDefaultAsync();
+
+            bool companyVatRegistered = activeTaxCfg == null || activeTaxCfg.VatRegistrationStatus == VatRegistrationStatuses.VatRegistered;
+            decimal defaultVatRate = activeTaxCfg?.VatRatePercent ?? 12m;
+            decimal effectiveTaxRate = companyVatRegistered && classification == TaxClassifications.Vatable
+                ? (request.TaxRate > 0 ? request.TaxRate : defaultVatRate)
+                : 0m;
+
             // Merge duplicate product lines.
             var lines = request.Items
                 .GroupBy(i => i.ProductId)
@@ -103,8 +121,23 @@ namespace Polarity.infrastructure.services
                 throw new BusinessRuleException("Discount cannot exceed the subtotal.");
 
             decimal taxable = subtotal - discount;
-            decimal tax = Math.Round(taxable * request.TaxRate / 100m, 2, MidpointRounding.AwayFromZero);
-            decimal total = taxable + tax;
+            decimal tax;
+            decimal total;
+            if (effectiveTaxRate <= 0)
+            {
+                tax = 0m;
+                total = taxable;
+            }
+            else if (request.IsTaxInclusive)
+            {
+                total = taxable;
+                tax = total - Math.Round(total / (1m + effectiveTaxRate / 100m), 2, MidpointRounding.AwayFromZero);
+            }
+            else
+            {
+                tax = Math.Round(taxable * effectiveTaxRate / 100m, 2, MidpointRounding.AwayFromZero);
+                total = taxable + tax;
+            }
 
             decimal received;
             decimal change;
@@ -131,9 +164,11 @@ namespace Polarity.infrastructure.services
                 CustomerName = string.IsNullOrWhiteSpace(customerName) ? null : customerName,
                 Subtotal = subtotal,
                 DiscountAmount = discount,
-                TaxRate = request.TaxRate,
+                TaxRate = effectiveTaxRate,
                 TaxAmount = tax,
                 Total = total,
+                TaxClassification = classification,
+                IsTaxInclusive = request.IsTaxInclusive,
                 PaymentMethod = request.PaymentMethod,
                 PaymentReference = request.PaymentReference?.Trim(),
                 AmountReceived = received,
@@ -429,7 +464,10 @@ namespace Polarity.infrastructure.services
                 RefundedAmount = s.RefundedAmount,
                 PaymentMethod = s.PaymentMethod,
                 Status = s.Status,
-                CashierName = s.CashierName
+                CashierName = s.CashierName,
+                TaxClassification = s.TaxClassification,
+                TaxAmount = s.TaxAmount,
+                IsTaxInclusive = s.IsTaxInclusive
             };
 
         private Task<Sale?> LoadSaleByReferenceAsync(string clientReference) =>

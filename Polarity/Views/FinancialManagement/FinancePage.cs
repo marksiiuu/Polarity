@@ -1,0 +1,1067 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Windows.Forms;
+using Polarity.domain.contracts;
+using Polarity.domain.entities;
+using Polarity.Services;
+
+namespace Polarity.Ui
+{
+    [System.ComponentModel.DesignerCategory("Code")]
+    public class FinancePage : PageBase
+    {
+        private readonly FinanceApiService _api = new();
+        private enum ViewMode { Transactions, Payables, Receivables, Payments, Statements }
+        private ViewMode _mode = ViewMode.Transactions;
+
+        private Label _lblIncome = null!;
+        private Label _lblExpense = null!;
+        private Label _lblNet = null!;
+        private Label _lblPayables = null!;
+        private Label _lblReceivables = null!;
+
+        private ComboBox _cboView = null!;
+        private ComboBox _cboPeriodMode = null!;
+        private DateTimePicker _dtMonth = null!;
+        private ComboBox _cboQuarter = null!;
+        private NumericUpDown _numYear = null!;
+        private DateTimePicker _dtFrom = null!;
+        private DateTimePicker _dtTo = null!;
+        private TextBox _txtSearch = null!;
+        private bool _syncingPeriod;
+
+        private Panel _contentHost = null!;
+        private TableLayoutPanel _split = null!;
+        private Panel _chartPanel = null!;
+        private DataGridView _grid = null!;
+        private GridPager _pager = null!;
+
+        private TabControl _taxTabs = null!;
+        private Label _lblStatementsPeriod = null!;
+        private DataGridView _gridStatements = null!;
+
+        private Label _lblVatOut = null!;
+        private Label _lblVatOutCap = null!;
+        private Label _lblVatIn = null!;
+        private Label _lblVatInCap = null!;
+        private Label _lblVatNet = null!;
+        private Label _lblVatNetCap = null!;
+        private Label _lblVatDue = null!;
+        private Label _lblVatDueCap = null!;
+        private Label _lblVatBanner = null!;
+        private DataGridView _gridVatSummary = null!;
+        private DataGridView _gridVatAdjustments = null!;
+
+        private ComboBox _cboTxSource = null!;
+        private TextBox _txtTxSearch = null!;
+        private Label _lblTxCount = null!;
+        private DataGridView _gridTaxTxs = null!;
+
+        private DataGridView _gridTaxPayments = null!;
+
+        private ComboBox _cboCfgStatus = null!;
+        private NumericUpDown _numCfgVat = null!;
+        private NumericUpDown _numCfgCorp = null!;
+        private ComboBox _cboCfgDefaultClass = null!;
+        private CheckBox _chkCfgInclusive = null!;
+        private TextBox _txtCfgTin = null!;
+        private DateTimePicker _dtCfgEffective = null!;
+        private TextBox _txtCfgNotes = null!;
+        private Button _btnSaveCfg = null!;
+        private DataGridView _gridCfgHistory = null!;
+
+        private TaxWorkspaceDto? _taxWorkspace;
+        private List<CashFlowPoint> _cashFlow = new();
+
+        public FinancePage()
+            : base("Finance Management", "Cash flow, Philippine VAT tracking, tax payments, payables & receivables.")
+        {
+            var btnPayTax = UiKit.Button("Pay Tax", ButtonKind.Secondary, 92, OnPayTax);
+            btnPayTax.BackColor = Color.FromArgb(40, 52, 82);
+            btnPayTax.ForeColor = Theme.Gold;
+            btnPayTax.FlatAppearance.BorderColor = Theme.Gold;
+
+            var btnTaxCfg = UiKit.Button("Tax Config", ButtonKind.Secondary, 98, OnTaxSettings);
+
+            var btnAddReceivable = UiKit.Button("Add Receivable", ButtonKind.Secondary, 132, OnAddReceivable);
+            btnAddReceivable.BackColor = Color.FromArgb(24, 62, 52);
+            btnAddReceivable.ForeColor = Color.FromArgb(145, 240, 200);
+            btnAddReceivable.FlatAppearance.BorderColor = Theme.Success;
+
+            var btnAddPayable = UiKit.Button("Add Payable", ButtonKind.Secondary, 116, OnAddPayable);
+            btnAddPayable.BackColor = Color.FromArgb(66, 50, 24);
+            btnAddPayable.ForeColor = Color.FromArgb(255, 210, 125);
+            btnAddPayable.FlatAppearance.BorderColor = Theme.Warning;
+
+            AddActions(
+                UiKit.Button("+ Expense", ButtonKind.Primary, 110, OnRecordExpense),
+                btnPayTax,
+                btnTaxCfg,
+                btnAddReceivable,
+                btnAddPayable,
+                UiKit.Button("↻", ButtonKind.Secondary, 44, async (_, _) => await LoadAsync())
+            );
+
+            SetCards(
+                UiKit.SummaryCard("Total Income", out _lblIncome, out _, Theme.Success),
+                UiKit.SummaryCard("Total Expenses", out _lblExpense, out _, Theme.Danger),
+                UiKit.SummaryCard("Net Cash Flow", out _lblNet, out _, Theme.Gold),
+                UiKit.SummaryCard("Accounts Payable", out _lblPayables, out _, Theme.Warning),
+                UiKit.SummaryCard("Accounts Receivable", out _lblReceivables, out _, Theme.Info)
+            );
+
+            BuildFilters();
+
+            _contentHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Navy };
+
+            _split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            _split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _split.RowStyles.Add(new RowStyle(SizeType.Absolute, 185));
+            _split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var chartSec = UiKit.Section("6-Month Cash Flow (Income vs. Expenses)", null, out var chartBody);
+            chartSec.Margin = new Padding(0, 0, 0, 12);
+            _chartPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card };
+            _chartPanel.Paint += DrawCashFlowChart;
+            _chartPanel.Resize += (_, _) => _chartPanel.Invalidate();
+            chartBody.Controls.Add(_chartPanel);
+
+            _grid = UiKit.Grid();
+            _grid.CellContentClick += OnGridClick;
+
+            _split.Controls.Add(chartSec, 0, 0);
+            _split.Controls.Add(_grid, 0, 1);
+
+            _taxTabs = BuildTaxWorkspaceTabs();
+            _taxTabs.Visible = false;
+
+            _contentHost.Controls.Add(_split);
+            _contentHost.Controls.Add(_taxTabs);
+            SetContent(_contentHost);
+
+            _pager = new GridPager(_grid);
+            SetFooter(_pager);
+        }
+
+        private void BuildFilters()
+        {
+            _cboView = UiKit.Combo(205);
+            _cboView.Items.AddRange(new object[]
+            {
+                "Transaction Ledger", "Accounts Payable", "Accounts Receivable", "Payment History", "Financial Statements & Tax"
+            });
+            _cboView.SelectedIndex = 0;
+            _cboView.SelectedIndexChanged += async (_, _) =>
+            {
+                _mode = (ViewMode)_cboView.SelectedIndex;
+                await LoadAsync();
+            };
+
+            _cboPeriodMode = UiKit.Combo(106);
+            _cboPeriodMode.Items.AddRange(new object[] { "Monthly", "Quarterly", "Annual", "Custom" });
+            _cboPeriodMode.SelectedIndex = 0;
+            _cboPeriodMode.SelectedIndexChanged += async (_, _) =>
+            {
+                SyncPeriodControls();
+                await LoadAsync();
+            };
+
+            var monthStart = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+            _dtMonth = new DateTimePicker
+            {
+                Format = DateTimePickerFormat.Custom,
+                CustomFormat = "MMMM yyyy",
+                ShowUpDown = true,
+                Font = Theme.Body,
+                Width = 138,
+                Value = monthStart,
+                Margin = new Padding(0, 0, 8, 0)
+            };
+            _dtMonth.ValueChanged += async (_, _) =>
+            {
+                if (_syncingPeriod) return;
+                SyncPeriodControls();
+                await LoadAsync();
+            };
+
+            _cboQuarter = UiKit.Combo(64);
+            _cboQuarter.Items.AddRange(new object[] { "Q1", "Q2", "Q3", "Q4" });
+            _cboQuarter.SelectedIndex = (DateTime.Today.Month - 1) / 3;
+            _cboQuarter.SelectedIndexChanged += async (_, _) =>
+            {
+                if (_syncingPeriod) return;
+                SyncPeriodControls();
+                await LoadAsync();
+            };
+
+            _numYear = UiKit.Number(2000m, 2100m, 0, 74, DateTime.Today.Year);
+            _numYear.ValueChanged += async (_, _) =>
+            {
+                if (_syncingPeriod) return;
+                SyncPeriodControls();
+                await LoadAsync();
+            };
+
+            _dtFrom = UiKit.DatePicker(104);
+            _dtTo = UiKit.DatePicker(104);
+            _dtFrom.Value = monthStart;
+            _dtTo.Value = monthStart.AddMonths(1).AddDays(-1);
+
+            _txtSearch = UiKit.SearchBox("Search ref, desc…", 165);
+            var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 72, async (_, _) => await LoadAsync());
+
+            AddFilters(_cboView, _cboPeriodMode, _dtMonth, _cboQuarter, _numYear, _dtFrom, _dtTo, _txtSearch, btnApply);
+            SyncPeriodControls();
+        }
+
+        private void SyncPeriodControls()
+        {
+            _syncingPeriod = true;
+            try
+            {
+                string mode = _cboPeriodMode.SelectedItem?.ToString() ?? "Monthly";
+                _dtMonth.Visible = mode == "Monthly";
+                _cboQuarter.Visible = mode == "Quarterly";
+                _numYear.Visible = mode is "Quarterly" or "Annual";
+                _dtFrom.Visible = mode == "Custom";
+                _dtTo.Visible = mode == "Custom";
+
+                if (mode == "Monthly")
+                {
+                    var m = new DateTime(_dtMonth.Value.Year, _dtMonth.Value.Month, 1);
+                    _dtFrom.Value = m;
+                    _dtTo.Value = m.AddMonths(1).AddDays(-1);
+                }
+                else if (mode == "Quarterly")
+                {
+                    int q = Math.Clamp(_cboQuarter.SelectedIndex + 1, 1, 4);
+                    int y = (int)_numYear.Value;
+                    var qStart = new DateTime(y, (q - 1) * 3 + 1, 1);
+                    _dtFrom.Value = qStart;
+                    _dtTo.Value = qStart.AddMonths(3).AddDays(-1);
+                }
+                else if (mode == "Annual")
+                {
+                    int y = (int)_numYear.Value;
+                    _dtFrom.Value = new DateTime(y, 1, 1);
+                    _dtTo.Value = new DateTime(y, 12, 31);
+                }
+            }
+            finally
+            {
+                _syncingPeriod = false;
+            }
+        }
+
+        private (DateTime FromLocal, DateTime ToLocalExclusive, string Mode, string Key, string Label) ResolvePeriod()
+        {
+            string mode = _cboPeriodMode.SelectedItem?.ToString() ?? "Monthly";
+            if (mode == "Monthly")
+            {
+                var start = new DateTime(_dtMonth.Value.Year, _dtMonth.Value.Month, 1);
+                return (start, start.AddMonths(1), "Monthly", $"{start:yyyy-MM}", $"{start:MMMM yyyy}");
+            }
+            if (mode == "Quarterly")
+            {
+                int q = Math.Clamp(_cboQuarter.SelectedIndex + 1, 1, 4);
+                int y = (int)_numYear.Value;
+                var start = new DateTime(y, (q - 1) * 3 + 1, 1);
+                var endEx = start.AddMonths(3);
+                return (start, endEx, "Quarterly", $"{y}-Q{q}", $"Q{q} {y} ({start:MMM}–{endEx.AddDays(-1):MMM})");
+            }
+            if (mode == "Annual")
+            {
+                int y = (int)_numYear.Value;
+                var start = new DateTime(y, 1, 1);
+                return (start, start.AddYears(1), "Annual", $"{y}", $"FY {y}");
+            }
+            var d1 = _dtFrom.Value.Date;
+            var d2 = _dtTo.Value.Date < d1 ? d1 : _dtTo.Value.Date;
+            return (d1, d2.AddDays(1), "Custom", $"{d1:yyyy-MM-dd}..{d2:yyyy-MM-dd}", $"{d1:yyyy-MM-dd} to {d2:yyyy-MM-dd}");
+        }
+
+        private TabControl BuildTaxWorkspaceTabs()
+        {
+            var tabs = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                DrawMode = TabDrawMode.OwnerDrawFixed,
+                SizeMode = TabSizeMode.Fixed,
+                ItemSize = new Size(165, 32),
+                Font = Theme.BodyBold,
+                Padding = new Point(12, 4)
+            };
+            tabs.DrawItem += (_, e) =>
+            {
+                bool sel = e.Index == tabs.SelectedIndex;
+                using var bg = new SolidBrush(sel ? Theme.Gold : Theme.Card);
+                using var border = new Pen(Theme.Border, 1);
+                e.Graphics.FillRectangle(bg, e.Bounds);
+                e.Graphics.DrawRectangle(border, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    tabs.TabPages[e.Index].Text,
+                    Theme.BodyBold,
+                    e.Bounds,
+                    sel ? Theme.Navy : Theme.Text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            };
+
+            tabs.TabPages.Add(BuildStatementsTab());
+            tabs.TabPages.Add(BuildVatSummaryTab());
+            tabs.TabPages.Add(BuildTaxTransactionsTab());
+            tabs.TabPages.Add(BuildTaxPaymentsTab());
+            tabs.TabPages.Add(BuildTaxConfigurationTab());
+            return tabs;
+        }
+
+        private TabPage BuildStatementsTab()
+        {
+            var page = new TabPage("Financial Statements") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            _lblStatementsPeriod = UiKit.Label("Financial Statements • Income Statement, Balance Sheet & Cash Flow", 9.5f, Theme.Muted);
+            _lblStatementsPeriod.Dock = DockStyle.Fill;
+            _lblStatementsPeriod.TextAlign = ContentAlignment.MiddleLeft;
+
+            _gridStatements = UiKit.Grid();
+            _gridStatements.Columns.Add("Statement", "Statement");
+            _gridStatements.Columns.Add("LineItem", "Line Item");
+            _gridStatements.Columns.Add("Amount", "Amount");
+            _gridStatements.Columns["Statement"]!.FillWeight = 70;
+            _gridStatements.Columns["LineItem"]!.FillWeight = 165;
+            _gridStatements.Columns["Amount"]!.FillWeight = 85;
+
+            layout.Controls.Add(_lblStatementsPeriod, 0, 0);
+            layout.Controls.Add(_gridStatements, 0, 1);
+            page.Controls.Add(layout);
+            return page;
+        }
+
+        private TabPage BuildVatSummaryTab()
+        {
+            var page = new TabPage("1. VAT Summary") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var kpiRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Theme.Navy, Margin = new Padding(0, 0, 0, 6) };
+            for (int i = 0; i < 4; i++) kpiRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+
+            var c1 = UiKit.SummaryCard("Output VAT (Sales)", out _lblVatOut, out _lblVatOutCap, Theme.Info);
+            var c2 = UiKit.SummaryCard("Eligible Input VAT", out _lblVatIn, out _lblVatInCap, Theme.Success);
+            var c3 = UiKit.SummaryCard("Net VAT Payable", out _lblVatNet, out _lblVatNetCap, Theme.Gold);
+            var c4 = UiKit.SummaryCard("Unpaid VAT / Credit", out _lblVatDue, out _lblVatDueCap, Theme.Warning);
+            c1.Margin = new Padding(0, 0, 8, 0);
+            c2.Margin = new Padding(0, 0, 8, 0);
+            c3.Margin = new Padding(0, 0, 8, 0);
+            c4.Margin = Padding.Empty;
+            kpiRow.Controls.Add(c1, 0, 0);
+            kpiRow.Controls.Add(c2, 1, 0);
+            kpiRow.Controls.Add(c3, 2, 0);
+            kpiRow.Controls.Add(c4, 3, 0);
+
+            var actionStrip = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardAlt, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 4, 0, 8) };
+            _lblVatBanner = UiKit.Label("VAT Summary", 9.5f, Theme.Text);
+            _lblVatBanner.Dock = DockStyle.Fill;
+            _lblVatBanner.TextAlign = ContentAlignment.MiddleLeft;
+
+            var btnPayVat = UiKit.Button("Pay VAT / Tax", ButtonKind.Primary, 128, OnPayVatQuick);
+            btnPayVat.Dock = DockStyle.Right;
+            var btnAdj = UiKit.Button("+ Tax Adjustment", ButtonKind.Secondary, 142, OnRecordAdjustment);
+            btnAdj.Dock = DockStyle.Right;
+            var spacer = new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Theme.CardAlt };
+
+            actionStrip.Controls.Add(_lblVatBanner);
+            actionStrip.Controls.Add(btnAdj);
+            actionStrip.Controls.Add(spacer);
+            actionStrip.Controls.Add(btnPayVat);
+
+            var bodySplit = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bodySplit.RowStyles.Add(new RowStyle(SizeType.Percent, 68));
+            bodySplit.RowStyles.Add(new RowStyle(SizeType.Percent, 32));
+
+            _gridVatSummary = UiKit.Grid();
+            _gridVatSummary.Columns.Add("Section", "Section");
+            _gridVatSummary.Columns.Add("LineItem", "VAT / Tax Metric");
+            _gridVatSummary.Columns.Add("Amount", "Amount / Status");
+            _gridVatSummary.Columns.Add("Details", "Calculation Basis");
+            _gridVatSummary.Columns["Section"]!.FillWeight = 65;
+            _gridVatSummary.Columns["LineItem"]!.FillWeight = 115;
+            _gridVatSummary.Columns["Amount"]!.FillWeight = 75;
+            _gridVatSummary.Columns["Details"]!.FillWeight = 160;
+
+            var adjSec = UiKit.Section("Tax Adjustments (Selected Period)", null, out var adjBody);
+            adjSec.Margin = new Padding(0, 8, 0, 0);
+            _gridVatAdjustments = UiKit.Grid();
+            _gridVatAdjustments.Columns.Add("No", "Adj #");
+            _gridVatAdjustments.Columns.Add("Date", "Date");
+            _gridVatAdjustments.Columns.Add("Period", "Period");
+            _gridVatAdjustments.Columns.Add("Type", "Adjustment Type");
+            _gridVatAdjustments.Columns.Add("Amount", "Signed Amount");
+            _gridVatAdjustments.Columns.Add("Ref", "Reference");
+            _gridVatAdjustments.Columns.Add("Reason", "Reason");
+            _gridVatAdjustments.Columns.Add("By", "Recorded By");
+            adjBody.Controls.Add(_gridVatAdjustments);
+
+            bodySplit.Controls.Add(_gridVatSummary, 0, 0);
+            bodySplit.Controls.Add(adjSec, 0, 1);
+
+            layout.Controls.Add(kpiRow, 0, 0);
+            layout.Controls.Add(actionStrip, 0, 1);
+            layout.Controls.Add(bodySplit, 0, 2);
+            page.Controls.Add(layout);
+            return page;
+        }
+
+        private TabPage BuildTaxTransactionsTab()
+        {
+            var page = new TabPage("2. Tax Transactions") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Theme.CardAlt, Padding = new Padding(8, 5, 8, 5) };
+            var lblSrc = UiKit.Label("Source:", 9.5f, Theme.Muted);
+            lblSrc.Padding = new Padding(0, 6, 4, 0);
+            _cboTxSource = UiKit.Combo(155);
+            _cboTxSource.Items.AddRange(new object[] { "All Sources", "POS / Sales", "Procurement", "Tax Adjustment" });
+            _cboTxSource.SelectedIndex = 0;
+            _cboTxSource.SelectedIndexChanged += (_, _) => BindTaxTransactionsGrid();
+
+            _txtTxSearch = UiKit.SearchBox("Filter doc #, customer, supplier, classification…", 260);
+            _txtTxSearch.TextChanged += (_, _) => BindTaxTransactionsGrid();
+
+            _lblTxCount = UiKit.Label("0 transactions", 9.5f, Theme.Gold);
+            _lblTxCount.Padding = new Padding(12, 6, 0, 0);
+            _lblTxCount.AutoSize = true;
+
+            bar.Controls.Add(lblSrc);
+            bar.Controls.Add(_cboTxSource);
+            bar.Controls.Add(_txtTxSearch);
+            bar.Controls.Add(_lblTxCount);
+
+            _gridTaxTxs = UiKit.Grid();
+            _gridTaxTxs.Columns.Add("Date", "Date");
+            _gridTaxTxs.Columns.Add("Source", "Source");
+            _gridTaxTxs.Columns.Add("Doc", "Document #");
+            _gridTaxTxs.Columns.Add("Party", "Customer / Supplier");
+            _gridTaxTxs.Columns.Add("PartyVat", "Party VAT");
+            _gridTaxTxs.Columns.Add("Class", "Classification");
+            _gridTaxTxs.Columns.Add("Mode", "Mode");
+            _gridTaxTxs.Columns.Add("Rate", "Rate");
+            _gridTaxTxs.Columns.Add("Net", "Net (₱)");
+            _gridTaxTxs.Columns.Add("Vat", "VAT (₱)");
+            _gridTaxTxs.Columns.Add("Gross", "Gross (₱)");
+            _gridTaxTxs.Columns.Add("Status", "Status");
+
+            layout.Controls.Add(bar, 0, 0);
+            layout.Controls.Add(_gridTaxTxs, 0, 1);
+            page.Controls.Add(layout);
+            return page;
+        }
+
+        private TabPage BuildTaxPaymentsTab()
+        {
+            var page = new TabPage("3. Tax Payments") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var bar = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardAlt, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 8) };
+            var note = UiKit.Label(
+                "Recorded payments create Expense entries in Financial Transactions and reduce remaining Tax Payable without altering original POS/Sales/Procurement tax records.",
+                9f, Theme.Muted);
+            note.Dock = DockStyle.Fill;
+            note.TextAlign = ContentAlignment.MiddleLeft;
+
+            var btnPay = UiKit.Button("+ Record Tax Payment", ButtonKind.Primary, 175, OnPayTax);
+            btnPay.Dock = DockStyle.Right;
+            bar.Controls.Add(note);
+            bar.Controls.Add(btnPay);
+
+            _gridTaxPayments = UiKit.Grid();
+            _gridTaxPayments.Columns.Add("PayNo", "Payment #");
+            _gridTaxPayments.Columns.Add("Date", "Date Paid");
+            _gridTaxPayments.Columns.Add("Type", "Tax Type");
+            _gridTaxPayments.Columns.Add("Period", "Tax Period");
+            _gridTaxPayments.Columns.Add("Payable", "Amount Payable");
+            _gridTaxPayments.Columns.Add("Paid", "Actual Paid");
+            _gridTaxPayments.Columns.Add("Unpaid", "Remaining");
+            _gridTaxPayments.Columns.Add("Method", "Method");
+            _gridTaxPayments.Columns.Add("BirRef", "BIR Ref #");
+            _gridTaxPayments.Columns.Add("Doc", "Supporting Doc");
+            _gridTaxPayments.Columns.Add("By", "Recorded By");
+            _gridTaxPayments.Columns.Add("Notes", "Notes");
+
+            layout.Controls.Add(bar, 0, 0);
+            layout.Controls.Add(_gridTaxPayments, 0, 1);
+            page.Controls.Add(layout);
+            return page;
+        }
+
+        private TabPage BuildTaxConfigurationTab()
+        {
+            var page = new TabPage("4. Tax Configuration") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 235));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var cfgSec = UiKit.Section(
+                "Tenant VAT & Corporate Tax Configuration",
+                "Saving creates a new effective-dated record while preserving historical rates for past transactions.",
+                out var cfgBody);
+
+            var cfgStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+
+            _cboCfgStatus = UiKit.Combo(165);
+            _cboCfgStatus.Items.AddRange(VatRegistrationStatuses.All);
+            _cboCfgStatus.SelectedIndex = 0;
+
+            _numCfgVat = UiKit.Number(0m, 100m, 2, 110, 12m);
+            _numCfgCorp = UiKit.Number(0m, 100m, 2, 110, 20m);
+
+            _cboCfgDefaultClass = UiKit.Combo(145);
+            _cboCfgDefaultClass.Items.AddRange(TaxClassifications.All);
+            _cboCfgDefaultClass.SelectedIndex = 0;
+
+            _txtCfgTin = UiKit.TextBox("000-000-000-000", 170);
+            _dtCfgEffective = UiKit.DatePicker(145);
+            _chkCfgInclusive = new CheckBox
+            {
+                Text = "Default Prices VAT-Inclusive",
+                Checked = true,
+                AutoSize = true,
+                Font = Theme.Body,
+                ForeColor = Theme.Text,
+                BackColor = Theme.Card,
+                Margin = new Padding(8, 22, 14, 0)
+            };
+            _txtCfgNotes = UiKit.TextBox("Reason for rate / VAT status update", 290);
+            _btnSaveCfg = UiKit.Button("Save Configuration", ButtonKind.Primary, 165, OnSaveTaxConfiguration);
+            _btnSaveCfg.Margin = new Padding(8, 14, 0, 0);
+
+            var row1 = new FlowLayoutPanel { Width = 860, Height = 58, Margin = Padding.Empty, WrapContents = false };
+            row1.Controls.Add(UiKit.Field("VAT Registration Status *", _cboCfgStatus, 175));
+            row1.Controls.Add(UiKit.Field("VAT Rate (%) *", _numCfgVat, 120));
+            row1.Controls.Add(UiKit.Field("Corp Income Tax (%) *", _numCfgCorp, 130));
+            row1.Controls.Add(UiKit.Field("Default Classification *", _cboCfgDefaultClass, 155));
+            row1.Controls.Add(UiKit.Field("Company TIN", _txtCfgTin, 175));
+
+            var row2 = new FlowLayoutPanel { Width = 860, Height = 64, Margin = Padding.Empty, WrapContents = false };
+            row2.Controls.Add(UiKit.Field("Effective From *", _dtCfgEffective, 155));
+            row2.Controls.Add(_chkCfgInclusive);
+            row2.Controls.Add(UiKit.Field("Change Notes", _txtCfgNotes, 295));
+            row2.Controls.Add(_btnSaveCfg);
+
+            cfgStack.Controls.Add(row1);
+            cfgStack.Controls.Add(row2);
+            cfgBody.Controls.Add(cfgStack);
+
+            var histSec = UiKit.Section("Effective Tax Rate & Configuration History", null, out var histBody);
+            histSec.Margin = new Padding(0, 10, 0, 0);
+            _gridCfgHistory = UiKit.Grid();
+            _gridCfgHistory.Columns.Add("Effective", "Effective From");
+            _gridCfgHistory.Columns.Add("VatStatus", "VAT Status");
+            _gridCfgHistory.Columns.Add("VatRate", "VAT %");
+            _gridCfgHistory.Columns.Add("CorpRate", "Corp Tax %");
+            _gridCfgHistory.Columns.Add("Mode", "Default Pricing");
+            _gridCfgHistory.Columns.Add("Class", "Default Class");
+            _gridCfgHistory.Columns.Add("Tin", "TIN");
+            _gridCfgHistory.Columns.Add("State", "Status");
+            _gridCfgHistory.Columns.Add("By", "Updated By");
+            _gridCfgHistory.Columns.Add("Notes", "Notes");
+            histBody.Controls.Add(_gridCfgHistory);
+
+            layout.Controls.Add(cfgSec, 0, 0);
+            layout.Controls.Add(histSec, 0, 1);
+            page.Controls.Add(layout);
+            return page;
+        }
+
+        public override async Task LoadAsync()
+        {
+            ShowLoading("Loading financial records…");
+            try
+            {
+                var p = ResolvePeriod();
+                bool isStatements = _mode == ViewMode.Statements;
+                _split.Visible = !isStatements;
+                _taxTabs.Visible = isStatements;
+                _pager.Visible = !isStatements;
+
+                var summary = await _api.GetSummaryAsync(p.FromLocal, p.ToLocalExclusive);
+                _lblIncome.Text = Theme.Money(summary.TotalIncome);
+                _lblExpense.Text = Theme.Money(summary.TotalExpenses);
+                _lblNet.Text = Theme.Money(summary.NetCashFlow);
+                _lblNet.ForeColor = summary.NetCashFlow >= 0 ? Theme.Gold : Theme.Danger;
+                _lblPayables.Text = Theme.Money(summary.OutstandingPayables);
+                _lblReceivables.Text = Theme.Money(summary.OutstandingReceivables);
+
+                _cashFlow = summary.MonthlyCashFlow;
+                _chartPanel.Invalidate();
+
+                if (!isStatements)
+                {
+                    ConfigureColumns();
+
+                    if (_mode == ViewMode.Transactions)
+                    {
+                        var txs = await _api.GetTransactionsAsync(p.FromLocal, p.ToLocalExclusive, null, _txtSearch.Text.Trim());
+                        _pager.SetRows(txs.Select(t => new object[]
+                        {
+                            t.TransactionDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                            t.TransactionType, t.Category, t.Reference ?? "—",
+                            t.PaymentMethod ?? "—", Theme.Money(t.Amount), t.Description ?? "", t.CreatedBy ?? ""
+                        }).ToList());
+                        if (txs.Count == 0) ShowEmpty("No financial transactions in this period."); else HideState();
+                    }
+                    else if (_mode == ViewMode.Payables)
+                    {
+                        var list = await _api.GetPayablesAsync();
+                        _pager.SetRows(list.Select(a => new object[]
+                        {
+                            a.ReferenceNumber, a.SupplierName, a.IssueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            a.DueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            Theme.Money(a.TotalAmount), Theme.Money(a.PaidAmount),
+                            Theme.Money(a.TotalAmount - a.PaidAmount), a.Status,
+                            a.Status == BalanceStatus.Paid ? "—" : "Pay"
+                        }).ToList(), list.Select(a => (object?)a).ToList());
+                        if (list.Count == 0) ShowEmpty("No accounts payable records."); else HideState();
+                    }
+                    else if (_mode == ViewMode.Receivables)
+                    {
+                        var list = await _api.GetReceivablesAsync();
+                        _pager.SetRows(list.Select(a => new object[]
+                        {
+                            a.ReferenceNumber, a.CustomerName, a.IssueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            a.DueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            Theme.Money(a.TotalAmount), Theme.Money(a.PaidAmount),
+                            Theme.Money(a.TotalAmount - a.PaidAmount), a.Status,
+                            a.Status == BalanceStatus.Paid ? "—" : "Collect"
+                        }).ToList(), list.Select(a => (object?)a).ToList());
+                        if (list.Count == 0) ShowEmpty("No accounts receivable records."); else HideState();
+                    }
+                    else
+                    {
+                        var list = await _api.GetPaymentsAsync();
+                        _pager.SetRows(list.Select(pay => new object[]
+                        {
+                            pay.PaymentNumber, pay.PaymentDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                            pay.TargetType, pay.TargetReference, pay.PaymentMethod, Theme.Money(pay.Amount),
+                            pay.Reference ?? "—", pay.RecordedBy
+                        }).ToList());
+                        if (list.Count == 0) ShowEmpty("No payment records yet."); else HideState();
+                    }
+                    return;
+                }
+
+                var stTask = _api.GetStatementsAsync(p.FromLocal, p.ToLocalExclusive);
+                var wsTask = _api.GetTaxWorkspaceAsync(p.FromLocal, p.ToLocalExclusive, p.Mode, p.Key, p.Label);
+                await Task.WhenAll(stTask, wsTask);
+
+                BindStatementsGrid(stTask.Result, wsTask.Result.Summary);
+                _taxWorkspace = wsTask.Result;
+                BindTaxWorkspace(_taxWorkspace);
+                HideState();
+            }
+            catch (Exception ex) { ShowError("Unable to load finance data: " + ex.Message, LoadAsync); }
+        }
+
+        private void BindStatementsGrid(FinancialStatementsDto st, TaxSummaryDto tax)
+        {
+            _lblStatementsPeriod.Text =
+                $"Statements for {tax.PeriodLabel} ({tax.PeriodMode})  •  VAT Status: {tax.VatRegistrationStatus} ({tax.EffectiveVatRatePercent:0.##}%)  •  Corp Tax: {tax.CorporateTaxRatePercent:0.##}%";
+
+            _gridStatements.Rows.Clear();
+            var rows = new List<object[]>
+            {
+                new object[] { "INCOME STATEMENT", "Gross Sales Revenue (ex-VAT)", Theme.Money(st.GrossSalesRevenue) },
+                new object[] { "INCOME STATEMENT", "Less: Sales Returns & Voids (ex-VAT)", "-" + Theme.Money(st.SalesReturnsAndVoids) },
+                new object[] { "INCOME STATEMENT", "Net Sales Revenue (ex-VAT)", Theme.Money(st.NetSalesRevenue) },
+                new object[] { "INCOME STATEMENT", "Other Income", Theme.Money(st.OtherIncome) },
+                new object[] { "INCOME STATEMENT", "Cost of Goods Sold (COGS)", "-" + Theme.Money(st.CostOfGoodsSold) },
+                new object[] { "INCOME STATEMENT", "Gross Profit", Theme.Money(st.GrossProfit) },
+                new object[] { "INCOME STATEMENT", "Operating Expenses", "-" + Theme.Money(st.OperatingExpenses) },
+                new object[] { "INCOME STATEMENT", "Payroll Expenses", "-" + Theme.Money(st.PayrollExpenses) },
+                new object[] { "INCOME STATEMENT", "Operating Income (EBIT)", Theme.Money(st.OperatingIncome) },
+                new object[] { "INCOME STATEMENT", $"Corporate Income Tax ({st.TaxRatePercent:0.##}%)", "-" + Theme.Money(st.IncomeTaxExpense) },
+                new object[] { "INCOME STATEMENT", "Net Income After Tax", Theme.Money(st.NetIncomeAfterTax) },
+                new object[] { "BALANCE SHEET", "Cash & Bank Balance", Theme.Money(st.CashAndBankBalance) },
+                new object[] { "BALANCE SHEET", "Inventory Asset Value", Theme.Money(st.InventoryAssetValue) },
+                new object[] { "BALANCE SHEET", "Accounts Receivable", Theme.Money(st.AccountsReceivableBalance) },
+                new object[] { "BALANCE SHEET", "Total Assets", Theme.Money(st.TotalAssets) },
+                new object[] { "BALANCE SHEET", "Accounts Payable", Theme.Money(st.AccountsPayableBalance) },
+                new object[] { "BALANCE SHEET", $"Net VAT Payable (Out {Theme.Money(tax.OutputVat)} − In {Theme.Money(tax.EligibleInputVat)} ± Adj {Theme.Money(tax.TaxAdjustments)} − Paid {Theme.Money(tax.VatPaid)})", tax.VatPaid > 0 && st.VatPayableBalance <= 0 ? $"{Theme.Money(0)} (PAID)" : (tax.AvailableVatCredit > 0 ? $"{Theme.Money(0)} (Credit: {Theme.Money(tax.AvailableVatCredit)})" : Theme.Money(st.VatPayableBalance)) },
+                new object[] { "BALANCE SHEET", $"Income Tax Payable (Assessed {Theme.Money(st.IncomeTaxExpense)} − Paid {Theme.Money(st.IncomeTaxPaid)})", st.IncomeTaxPaid > 0 && st.TaxPayableBalance <= 0 ? $"{Theme.Money(0)} (PAID)" : Theme.Money(st.TaxPayableBalance) },
+                new object[] { "BALANCE SHEET", "Total Liabilities", Theme.Money(st.TotalLiabilities) },
+                new object[] { "BALANCE SHEET", "Owner's Equity", Theme.Money(st.OwnersEquity) },
+                new object[] { "CASH FLOW", "Cash Inflow (Sales incl. VAT & AR Collections)", Theme.Money(st.CashFromSalesAndAr) },
+                new object[] { "CASH FLOW", "Cash Paid for Operating Expenses & AP", "-" + Theme.Money(st.CashPaidForExpensesAndAp) },
+                new object[] { "CASH FLOW", "Cash Paid for Payroll", "-" + Theme.Money(st.CashPaidForPayroll) },
+                new object[] { "CASH FLOW", "Cash Paid for Inventory Purchases", "-" + Theme.Money(st.CashPaidForInventoryPurchases) },
+                new object[] { "CASH FLOW", "Cash Paid for Taxes (VAT & Income Tax)", "-" + Theme.Money(st.CashPaidForTaxes) },
+                new object[] { "CASH FLOW", "Net Cash Flow (Period)", Theme.Money(st.NetCashFlowPeriod) }
+            };
+            foreach (var r in rows) _gridStatements.Rows.Add(r);
+        }
+
+        private void BindTaxWorkspace(TaxWorkspaceDto ws)
+        {
+            var s = ws.Summary;
+
+            _lblVatOut.Text = Theme.Money(s.OutputVat);
+            _lblVatOutCap.Text = $"VATable Sales: {Theme.Money(s.TotalVatableSales)}";
+
+            _lblVatIn.Text = Theme.Money(s.EligibleInputVat);
+            _lblVatInCap.Text = $"VATable Purchases: {Theme.Money(s.TotalVatablePurchases)}";
+
+            _lblVatNet.Text = Theme.Money(s.NetVatPayable);
+            _lblVatNet.ForeColor = s.NetVatPayable > 0 ? Theme.Gold : Theme.Success;
+            _lblVatNetCap.Text = s.AvailableVatCredit > 0
+                ? $"Available VAT Credit: {Theme.Money(s.AvailableVatCredit)}"
+                : $"Adjustments: {Theme.Money(s.TaxAdjustments)}";
+
+            if (s.VatPaid > 0 && s.RemainingVatPayable <= 0)
+            {
+                _lblVatDue.Text = "PAID";
+                _lblVatDue.ForeColor = Theme.Success;
+                _lblVatDueCap.Text = $"Paid: {Theme.Money(s.VatPaid)}";
+            }
+            else if (s.AvailableVatCredit > 0)
+            {
+                _lblVatDue.Text = Theme.Money(s.AvailableVatCredit);
+                _lblVatDue.ForeColor = Theme.Success;
+                _lblVatDueCap.Text = "Carry-over VAT Credit";
+            }
+            else
+            {
+                _lblVatDue.Text = Theme.Money(s.RemainingVatPayable);
+                _lblVatDue.ForeColor = s.RemainingVatPayable > 0 ? Theme.Warning : Theme.Text;
+                _lblVatDueCap.Text = $"Paid: {Theme.Money(s.VatPaid)} • Unpaid";
+            }
+
+            _lblVatBanner.Text =
+                $"{s.PeriodLabel} ({s.PeriodMode})  •  {s.VatRegistrationStatus} ({s.EffectiveVatRatePercent:0.##}% VAT)  •  Default: {(s.DefaultIsTaxInclusive ? "VAT-Inclusive" : "VAT-Exclusive")} ({s.DefaultTaxClassification})";
+
+            _gridVatSummary.Rows.Clear();
+            string vatStatusText = s.VatPaid > 0 && s.RemainingVatPayable <= 0
+                ? $"{Theme.Money(0)} (Paid {Theme.Money(s.VatPaid)})"
+                : (s.RemainingVatPayable > 0 ? $"{Theme.Money(s.RemainingVatPayable)} (Unpaid)" : Theme.Money(0));
+            string corpStatusText = s.CorporateTaxPaid > 0 && s.RemainingCorporateTaxPayable <= 0
+                ? $"{Theme.Money(0)} (Paid {Theme.Money(s.CorporateTaxPaid)})"
+                : (s.RemainingCorporateTaxPayable > 0 ? $"{Theme.Money(s.RemainingCorporateTaxPayable)} (Unpaid)" : Theme.Money(0));
+
+            var vatRows = new List<object[]>
+            {
+                new object[] { "OUTPUT VAT", "Total VATable Sales (Net ex-VAT)", Theme.Money(s.TotalVatableSales), "Completed VATable POS & Sales less returns/voids" },
+                new object[] { "OUTPUT VAT", $"Output VAT ({s.EffectiveVatRatePercent:0.##}%)", Theme.Money(s.OutputVat), s.VatRegistrationStatus == VatRegistrationStatuses.NonVat ? "Entity is Non-VAT (0% Output VAT)" : "Collected Output VAT from VATable sales less returns" },
+                new object[] { "OUTPUT VAT", "VAT-Exempt Sales", Theme.Money(s.VatExemptSales), "Sales classified as VAT-Exempt (0% VAT)" },
+                new object[] { "OUTPUT VAT", "Zero-Rated Sales", Theme.Money(s.ZeroRatedSales), "Sales classified as Zero-Rated (0% VAT)" },
+                new object[] { "INPUT VAT", "Total VATable Purchases (Net ex-VAT)", Theme.Money(s.TotalVatablePurchases), "Completed/Received Purchase Orders & Receipts" },
+                new object[] { "INPUT VAT", "Eligible Input VAT", Theme.Money(s.EligibleInputVat), "Creditable Input VAT from VAT-Registered suppliers" },
+                new object[] { "INPUT VAT", "Non-Creditable Purchases", Theme.Money(s.NonCreditablePurchases), "Exempt / Non-VAT supplier purchases (not creditable)" },
+                new object[] { "NET VAT", "Tax Adjustments", Theme.Money(s.TaxAdjustments), "Recorded manual VAT adjustments / credit carry-overs" },
+                new object[] { "NET VAT", "Net VAT Payable", Theme.Money(s.NetVatPayable), "Max(0, Output VAT − Eligible Input VAT + Adjustments)" },
+                new object[] { "NET VAT", "Available VAT Credit", Theme.Money(s.AvailableVatCredit), "Excess Input VAT credit when Raw Net VAT < ₱0.00" },
+                new object[] { "SETTLEMENT", "VAT Paid (Recorded Remittances)", Theme.Money(s.VatPaid), "Sum of Tax Payments & prior VAT remittance entries" },
+                new object[] { "SETTLEMENT", "Remaining VAT Balance", vatStatusText, "Auto-calculation never marks taxes paid until payment is recorded" },
+                new object[] { "INCOME TAX", $"Corporate Income Tax ({s.CorporateTaxRatePercent:0.##}%)", Theme.Money(s.CorporateTaxExpense), $"Applied on positive Operating Income ({Theme.Money(s.OperatingIncome)})" },
+                new object[] { "INCOME TAX", "Remaining Corporate Tax Balance", corpStatusText, $"Assessed {Theme.Money(s.CorporateTaxExpense)} − Paid {Theme.Money(s.CorporateTaxPaid)}" }
+            };
+            foreach (var r in vatRows) _gridVatSummary.Rows.Add(r);
+
+            _gridVatAdjustments.Rows.Clear();
+            foreach (var a in ws.Adjustments)
+            {
+                _gridVatAdjustments.Rows.Add(
+                    a.AdjustmentNumber,
+                    a.AdjustmentDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                    a.TaxPeriod,
+                    a.AdjustmentType,
+                    (a.SignedAmount >= 0 ? "+" : "-") + Theme.Money(Math.Abs(a.SignedAmount)),
+                    a.Reference ?? "—",
+                    a.Reason,
+                    a.RecordedBy ?? "—");
+            }
+
+            BindTaxTransactionsGrid();
+
+            _gridTaxPayments.Rows.Clear();
+            foreach (var p in ws.Payments)
+            {
+                decimal remAfter = Math.Max(0m, p.AmountPayable - p.AmountPaid);
+                _gridTaxPayments.Rows.Add(
+                    p.PaymentNumber,
+                    p.PaymentDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                    p.TaxType,
+                    p.TaxPeriod,
+                    Theme.Money(p.AmountPayable),
+                    Theme.Money(p.AmountPaid),
+                    remAfter <= 0 ? $"{Theme.Money(0)} (Paid)" : Theme.Money(remAfter),
+                    p.PaymentMethod,
+                    p.BirReferenceNumber ?? "—",
+                    p.SupportingDocument ?? "—",
+                    p.RecordedBy ?? "—",
+                    p.Notes ?? "");
+            }
+
+            var cfg = ws.ActiveConfiguration;
+            _cboCfgStatus.SelectedItem = VatRegistrationStatuses.All.Contains(cfg.VatRegistrationStatus)
+                ? cfg.VatRegistrationStatus
+                : VatRegistrationStatuses.VatRegistered;
+            _numCfgVat.Value = Math.Clamp(cfg.VatRatePercent, _numCfgVat.Minimum, _numCfgVat.Maximum);
+            _numCfgCorp.Value = Math.Clamp(cfg.CorporateTaxRatePercent, _numCfgCorp.Minimum, _numCfgCorp.Maximum);
+            _cboCfgDefaultClass.SelectedItem = TaxClassifications.All.Contains(cfg.DefaultTaxClassification)
+                ? cfg.DefaultTaxClassification
+                : TaxClassifications.Vatable;
+            _txtCfgTin.Text = cfg.TinNumber ?? "";
+            _chkCfgInclusive.Checked = cfg.DefaultIsTaxInclusive;
+            _dtCfgEffective.Value = cfg.EffectiveFrom.Year >= 2000 ? cfg.EffectiveFrom.ToLocalTime().Date : DateTime.Today;
+            _txtCfgNotes.Text = "";
+
+            _gridCfgHistory.Rows.Clear();
+            foreach (var h in ws.ConfigurationHistory)
+            {
+                _gridCfgHistory.Rows.Add(
+                    h.EffectiveFrom.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                    h.VatRegistrationStatus,
+                    $"{h.VatRatePercent:0.##}%",
+                    $"{h.CorporateTaxRatePercent:0.##}%",
+                    h.DefaultIsTaxInclusive ? "VAT-Inclusive" : "VAT-Exclusive",
+                    h.DefaultTaxClassification,
+                    h.TinNumber ?? "—",
+                    h.IsActive ? "Active" : "Historical",
+                    h.UpdatedBy ?? "—",
+                    h.Notes ?? "");
+            }
+        }
+
+        private void BindTaxTransactionsGrid()
+        {
+            _gridTaxTxs.Rows.Clear();
+            if (_taxWorkspace == null)
+            {
+                _lblTxCount.Text = "0 transactions";
+                return;
+            }
+
+            string src = _cboTxSource.SelectedItem?.ToString() ?? "All Sources";
+            string q = _txtTxSearch.Text.Trim();
+
+            var filtered = _taxWorkspace.Transactions.Where(t =>
+            {
+                if (src != "All Sources" && !string.Equals(t.SourceModule, src, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (q.Length > 0 &&
+                    !t.DocumentNumber.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                    !t.PartyName.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                    !t.TaxClassification.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                    !t.SourceModule.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return true;
+            }).ToList();
+
+            foreach (var t in filtered)
+            {
+                string vatStr = (t.VatAmount < 0 ? "-" : "") + Theme.Money(Math.Abs(t.VatAmount));
+                _gridTaxTxs.Rows.Add(
+                    t.Date.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                    t.SourceModule,
+                    t.DocumentNumber,
+                    t.PartyName,
+                    t.PartyVatStatus,
+                    t.TaxClassification,
+                    t.PricingMode,
+                    $"{t.EffectiveRatePercent:0.##}%",
+                    Theme.Money(t.NetAmount),
+                    vatStr,
+                    Theme.Money(t.GrossAmount),
+                    t.Status);
+            }
+
+            decimal netVatSum = filtered.Sum(t => t.VatAmount);
+            _lblTxCount.Text = $"{filtered.Count} items • Filtered Net VAT Impact: {Theme.Money(netVatSum)}";
+        }
+
+        private void ConfigureColumns()
+        {
+            _grid.Columns.Clear();
+            if (_mode == ViewMode.Transactions)
+            {
+                _grid.Columns.Add("Date", "Date");
+                _grid.Columns.Add("Type", "Type");
+                _grid.Columns.Add("Category", "Category");
+                _grid.Columns.Add("Ref", "Reference");
+                _grid.Columns.Add("Method", "Method");
+                _grid.Columns.Add("Amount", "Amount");
+                _grid.Columns.Add("Desc", "Description");
+                _grid.Columns.Add("By", "Recorded By");
+            }
+            else if (_mode == ViewMode.Payables || _mode == ViewMode.Receivables)
+            {
+                _grid.Columns.Add("Ref", "Ref #");
+                _grid.Columns.Add("Party", _mode == ViewMode.Payables ? "Supplier" : "Customer");
+                _grid.Columns.Add("Issued", "Issue Date");
+                _grid.Columns.Add("Due", "Due Date");
+                _grid.Columns.Add("Total", "Total");
+                _grid.Columns.Add("Paid", "Paid");
+                _grid.Columns.Add("Balance", "Balance");
+                _grid.Columns.Add("Status", "Status");
+                UiKit.ColorStatusColumn(_grid, "Status");
+                _grid.Columns.Add(UiKit.GridButton("Action", "", 85));
+            }
+            else if (_mode == ViewMode.Payments)
+            {
+                _grid.Columns.Add("PayNo", "Payment #");
+                _grid.Columns.Add("Date", "Date");
+                _grid.Columns.Add("Type", "Type");
+                _grid.Columns.Add("Target", "Target Ref");
+                _grid.Columns.Add("Method", "Method");
+                _grid.Columns.Add("Amount", "Amount");
+                _grid.Columns.Add("Ref", "External Ref");
+                _grid.Columns.Add("By", "Recorded By");
+            }
+        }
+
+        private async void OnGridClick(object? sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "Action") return;
+            var tag = _grid.Rows[e.RowIndex].Tag;
+            if (tag is AccountPayable ap && ap.Status != BalanceStatus.Paid)
+            {
+                using var dlg = new RecordPaymentDialog("AP", ap.AccountPayableId, ap.ReferenceNumber, ap.SupplierName, ap.TotalAmount - ap.PaidAmount);
+                if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+            }
+            else if (tag is AccountReceivable ar && ar.Status != BalanceStatus.Paid)
+            {
+                using var dlg = new RecordPaymentDialog("AR", ar.AccountReceivableId, ar.ReferenceNumber, ar.CustomerName, ar.TotalAmount - ar.PaidAmount);
+                if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+            }
+        }
+
+        private async void OnRecordExpense(object? sender, EventArgs e)
+        {
+            using var dlg = new RecordExpenseDialog();
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnPayTax(object? sender, EventArgs e)
+        {
+            var p = ResolvePeriod();
+            using var dlg = new PayTaxDialog(p.FromLocal, p.ToLocalExclusive, p.Mode, p.Key, p.Label, "Corporate Income Tax");
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnPayVatQuick(object? sender, EventArgs e)
+        {
+            var p = ResolvePeriod();
+            using var dlg = new PayTaxDialog(p.FromLocal, p.ToLocalExclusive, p.Mode, p.Key, p.Label, "Net VAT Payable");
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnRecordAdjustment(object? sender, EventArgs e)
+        {
+            var p = ResolvePeriod();
+            using var dlg = new TaxAdjustmentDialog(p.Key, p.Label);
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnSaveTaxConfiguration(object? sender, EventArgs e)
+        {
+            _btnSaveCfg.Enabled = false;
+            try
+            {
+                await _api.UpdateTaxConfigurationAsync(new UpdateTaxConfigurationRequest
+                {
+                    VatRegistrationStatus = _cboCfgStatus.SelectedItem?.ToString() ?? VatRegistrationStatuses.VatRegistered,
+                    VatRatePercent = _numCfgVat.Value,
+                    CorporateTaxRatePercent = _numCfgCorp.Value,
+                    DefaultIsTaxInclusive = _chkCfgInclusive.Checked,
+                    DefaultTaxClassification = _cboCfgDefaultClass.SelectedItem?.ToString() ?? TaxClassifications.Vatable,
+                    TinNumber = string.IsNullOrWhiteSpace(_txtCfgTin.Text) ? null : _txtCfgTin.Text.Trim(),
+                    EffectiveFrom = _dtCfgEffective.Value.Date == DateTime.Today ? DateTime.UtcNow : _dtCfgEffective.Value.Date.ToUniversalTime(),
+                    Notes = string.IsNullOrWhiteSpace(_txtCfgNotes.Text) ? "Updated via Finance Tax Configuration" : _txtCfgNotes.Text.Trim()
+                });
+                Dialogs.Info(this, "Tax configuration saved. Historical rate history has been preserved.");
+                await LoadAsync();
+            }
+            catch (Exception ex) { Dialogs.Error(this, "Unable to save tax configuration.", ex); }
+            finally { _btnSaveCfg.Enabled = true; }
+        }
+
+        private void OnTaxSettings(object? sender, EventArgs e)
+        {
+            _cboView.SelectedIndex = (int)ViewMode.Statements;
+            _taxTabs.SelectedIndex = 4;
+        }
+
+        private async void OnAddPayable(object? sender, EventArgs e)
+        {
+            using var dlg = new CreateBalanceDialog(true);
+            if (dlg.ShowDialog(this) == DialogResult.OK) { _cboView.SelectedIndex = 1; await LoadAsync(); }
+        }
+
+        private async void OnAddReceivable(object? sender, EventArgs e)
+        {
+            using var dlg = new CreateBalanceDialog(false);
+            if (dlg.ShowDialog(this) == DialogResult.OK) { _cboView.SelectedIndex = 2; await LoadAsync(); }
+        }
+
+        private void DrawCashFlowChart(object? sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = _chartPanel.ClientSize.Width, h = _chartPanel.ClientSize.Height;
+            if (w < 100 || h < 60) return;
+
+            int left = 60, right = 16, top = 8, bottom = 26;
+            int plotW = w - left - right, plotH = h - top - bottom;
+            decimal max = _cashFlow.Count > 0 ? Math.Max(_cashFlow.Max(x => x.Income), _cashFlow.Max(x => x.Expense)) : 0;
+            if (max <= 0) max = 1000m;
+
+            using var gridPen = new Pen(Theme.Border, 1);
+            using var lblBrush = new SolidBrush(Theme.Muted);
+            using var lblFont = Theme.Font(8);
+            using var incBrush = new SolidBrush(Theme.Success);
+            using var expBrush = new SolidBrush(Theme.Danger);
+
+            for (int i = 0; i <= 2; i++)
+            {
+                int y = top + i * plotH / 2;
+                g.DrawLine(gridPen, left, y, w - right, y);
+                decimal v = max * (2 - i) / 2m;
+                g.DrawString(v >= 1000 ? $"₱{v / 1000m:0.#}k" : $"₱{v:0}", lblFont, lblBrush, 4, y - 7);
+            }
+
+            if (_cashFlow.Count == 0) return;
+            float slot = (float)plotW / _cashFlow.Count;
+            float bw = Math.Max(8, Math.Min(24, slot * 0.28f));
+
+            for (int i = 0; i < _cashFlow.Count; i++)
+            {
+                var pt = _cashFlow[i];
+                float cx = left + i * slot + slot / 2f;
+                float ih = (float)(pt.Income / max) * plotH;
+                float eh = (float)(pt.Expense / max) * plotH;
+
+                if (ih > 0) g.FillRectangle(incBrush, cx - bw - 2, top + plotH - ih, bw, ih);
+                if (eh > 0) g.FillRectangle(expBrush, cx + 2, top + plotH - eh, bw, eh);
+
+                string m = CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedMonthName(pt.Month);
+                g.DrawString(m, lblFont, lblBrush, cx - 12, top + plotH + 6);
+            }
+        }
+    }
+}
+

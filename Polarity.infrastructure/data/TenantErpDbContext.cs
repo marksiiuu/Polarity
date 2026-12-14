@@ -40,11 +40,14 @@ namespace Polarity.infrastructure.data
         public DbSet<GoodsReceipt> GoodsReceipts => Set<GoodsReceipt>();
         public DbSet<GoodsReceiptItem> GoodsReceiptItems => Set<GoodsReceiptItem>();
 
-        // Finance
+        // Finance & Tax Calculations
         public DbSet<ExpenseCategory> ExpenseCategories => Set<ExpenseCategory>();
         public DbSet<AccountPayable> AccountsPayable => Set<AccountPayable>();
         public DbSet<AccountReceivable> AccountsReceivable => Set<AccountReceivable>();
         public DbSet<PaymentRecord> PaymentRecords => Set<PaymentRecord>();
+        public DbSet<TaxConfiguration> TaxConfigurations => Set<TaxConfiguration>();
+        public DbSet<TaxAdjustment> TaxAdjustments => Set<TaxAdjustment>();
+        public DbSet<TaxPayment> TaxPayments => Set<TaxPayment>();
 
         // Human Resources
         public DbSet<Department> Departments => Set<Department>();
@@ -152,6 +155,8 @@ namespace Polarity.infrastructure.data
                     entity.Property<decimal>(p).HasPrecision(18, 2);
                 }
                 entity.Property(x => x.TaxRate).HasPrecision(5, 2);
+                entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
+                entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
 
                 entity.HasOne<Customer>()
                   .WithMany()
@@ -285,6 +290,16 @@ namespace Polarity.infrastructure.data
                 entity.HasIndex(x => x.PoNumber).IsUnique();
                 entity.Property(x => x.SupplierName).HasMaxLength(200);
                 entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.BaselineTotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.PriceVarianceAmount).HasPrecision(18, 2);
+                entity.Property(x => x.DelayDiscountPercent).HasPrecision(5, 2);
+                entity.Property(x => x.DelayDiscountAmount).HasPrecision(18, 2);
+                entity.Property(x => x.DelayReason).HasMaxLength(300);
+                entity.Property(x => x.LinkedDeliveryNumber).HasMaxLength(40);
+                entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
+                entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
+                entity.Property(x => x.VatRate).HasPrecision(5, 2);
+                entity.Property(x => x.InputVatAmount).HasPrecision(18, 2);
                 entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
                 entity.Property(x => x.CreatedByUserId).HasMaxLength(450);
                 entity.Property(x => x.CreatedBy).HasMaxLength(200);
@@ -301,6 +316,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ProductName).HasMaxLength(200);
                 entity.Property(x => x.OrderedQuantity).HasPrecision(18, 2);
                 entity.Property(x => x.ReceivedQuantity).HasPrecision(18, 2);
+                entity.Property(x => x.BaselineUnitCost).HasPrecision(18, 2);
                 entity.Property(x => x.UnitCost).HasPrecision(18, 2);
                 entity.Property(x => x.LineTotal).HasPrecision(18, 2);
                 entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
@@ -316,6 +332,14 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.PoNumber).HasMaxLength(40);
                 entity.Property(x => x.SupplierName).HasMaxLength(200);
                 entity.Property(x => x.TotalCost).HasPrecision(18, 2);
+                entity.Property(x => x.IsDelayed).HasDefaultValue(false);
+                entity.Property(x => x.DelayDiscountPercent).HasPrecision(5, 2);
+                entity.Property(x => x.DelayDiscountAmount).HasPrecision(18, 2);
+                entity.Property(x => x.DeliveryNumber).HasMaxLength(40);
+                entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
+                entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
+                entity.Property(x => x.VatRate).HasPrecision(5, 2);
+                entity.Property(x => x.InputVatAmount).HasPrecision(18, 2);
                 entity.Property(x => x.DeliveryNoteNumber).HasMaxLength(80);
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.Property(x => x.ReceivedByUserId).HasMaxLength(450);
@@ -472,12 +496,20 @@ namespace Polarity.infrastructure.data
                 entity.HasKey(x => x.DeliveryOrderId);
                 entity.Property(x => x.DeliveryNumber).HasMaxLength(40).IsRequired();
                 entity.HasIndex(x => x.DeliveryNumber).IsUnique();
+                entity.Property(x => x.DeliveryType).HasMaxLength(30).HasDefaultValue(DeliveryTypes.OutboundCustomer);
                 entity.Property(x => x.SaleNumber).HasMaxLength(40);
+                entity.Property(x => x.PoNumber).HasMaxLength(40);
+                entity.Property(x => x.SupplierName).HasMaxLength(200);
+                entity.Property(x => x.ExpectedTotalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.DelayDiscountPercent).HasPrecision(5, 2);
+                entity.Property(x => x.DelayDiscountAmount).HasPrecision(18, 2);
                 entity.Property(x => x.CustomerName).HasMaxLength(200).IsRequired();
                 entity.Property(x => x.ContactNumber).HasMaxLength(50);
                 entity.Property(x => x.DeliveryAddress).HasMaxLength(400).IsRequired();
                 entity.Property(x => x.OrderDetails).HasMaxLength(1000);
                 entity.Property(x => x.AssignedPersonnel).HasMaxLength(150);
+                entity.Property(x => x.ReceivedBy).HasMaxLength(200);
+                entity.Property(x => x.GoodsReceiptNumber).HasMaxLength(40);
                 entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
                 entity.Property(x => x.ProofOfDelivery).HasMaxLength(500);
                 entity.Property(x => x.Notes).HasMaxLength(500);
@@ -506,6 +538,61 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.DefaultAllowance).HasPrecision(18, 2);
                 entity.Property(x => x.DefaultDeduction).HasPrecision(18, 2);
                 entity.Property(x => x.CorporateTaxRatePercent).HasPrecision(5, 2);
+            });
+
+            builder.Entity<Supplier>(entity =>
+            {
+                entity.HasKey(x => x.SupplierId);
+                entity.Property(x => x.IsVatRegistered).HasDefaultValue(true);
+                entity.Property(x => x.TinNumber).HasMaxLength(40);
+            });
+
+            builder.Entity<TaxConfiguration>(entity =>
+            {
+                entity.HasKey(x => x.TaxConfigurationId);
+                entity.Property(x => x.VatRegistrationStatus).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.VatRatePercent).HasPrecision(5, 2);
+                entity.Property(x => x.CorporateTaxRatePercent).HasPrecision(5, 2);
+                entity.Property(x => x.DefaultTaxClassification).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.TinNumber).HasMaxLength(40);
+                entity.Property(x => x.UpdatedBy).HasMaxLength(200);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasIndex(x => x.EffectiveFrom);
+            });
+
+            builder.Entity<TaxAdjustment>(entity =>
+            {
+                entity.HasKey(x => x.TaxAdjustmentId);
+                entity.Property(x => x.AdjustmentNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.AdjustmentNumber).IsUnique();
+                entity.Property(x => x.TaxPeriod).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.AdjustmentType).HasMaxLength(80).IsRequired();
+                entity.Property(x => x.SignedAmount).HasPrecision(18, 2);
+                entity.Property(x => x.Reason).HasMaxLength(500).IsRequired();
+                entity.Property(x => x.Reference).HasMaxLength(100);
+                entity.Property(x => x.RecordedByUserId).HasMaxLength(450);
+                entity.Property(x => x.RecordedBy).HasMaxLength(200);
+                entity.HasIndex(x => x.AdjustmentDate);
+            });
+
+            builder.Entity<TaxPayment>(entity =>
+            {
+                entity.HasKey(x => x.TaxPaymentId);
+                entity.Property(x => x.PaymentNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.PaymentNumber).IsUnique();
+                entity.Property(x => x.ClientReference).HasMaxLength(64);
+                entity.HasIndex(x => x.ClientReference).IsUnique().HasFilter("[ClientReference] IS NOT NULL");
+                entity.Property(x => x.TaxType).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.TaxPeriod).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.AmountPayable).HasPrecision(18, 2);
+                entity.Property(x => x.AmountPaid).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.BirReferenceNumber).HasMaxLength(120);
+                entity.Property(x => x.SupportingDocument).HasMaxLength(300);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.RecordedByUserId).HasMaxLength(450);
+                entity.Property(x => x.RecordedBy).HasMaxLength(200);
+                entity.HasIndex(x => x.PaymentDate);
             });
 
             builder.Entity<LeaveRequest>(entity =>

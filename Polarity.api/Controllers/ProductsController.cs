@@ -23,6 +23,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet("products")]
+        [Authorize(Policy = Policies.AnyRole)]
         public async Task<IActionResult> GetProducts(int companyId)
         {
             await using var db = await _factory.CreateAsync(companyId);
@@ -31,17 +32,20 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPost("products")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> CreateProduct(int companyId, [FromBody] Product product)
         {
+            if (string.IsNullOrWhiteSpace(product.ProductName))
+                throw new BusinessRuleException("Product name is required.");
+            if (product.UnitPrice < 0 || product.CostPrice < 0)
+                throw new BusinessRuleException("Unit price and cost price cannot be negative.");
+
             await using var db = await _factory.CreateAsync(companyId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             product.HasImage = false;
+            product.ProductName = product.ProductName.Trim();
             if (string.IsNullOrWhiteSpace(product.Barcode)) product.Barcode = null;
-            if (string.IsNullOrWhiteSpace(product.ProductCode) ||
-                product.ProductCode.Equals("AUTO", StringComparison.OrdinalIgnoreCase))
-            {
-                product.ProductCode = await CodeGeneratorService.NextCodeAsync(db, "Product", "PRD");
-            }
+            product.ProductCode = await CodeGeneratorService.NextCodeAsync(db, "Product", "PRD");
 
             db.Products.Add(product);
             await db.SaveChangesAsync();
@@ -55,14 +59,19 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPut("products/{productId:int}")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> UpdateProduct(int companyId, int productId, [FromBody] Product updatedProduct)
         {
+            if (string.IsNullOrWhiteSpace(updatedProduct.ProductName))
+                throw new BusinessRuleException("Product name is required.");
+            if (updatedProduct.UnitPrice < 0 || updatedProduct.CostPrice < 0)
+                throw new BusinessRuleException("Unit price and cost price cannot be negative.");
+
             await using var db = await _factory.CreateAsync(companyId);
             var product = await db.Products.FirstOrDefaultAsync(x => x.ProductId == productId);
             if (product == null) return NotFound("Product not found.");
 
-            product.ProductCode = updatedProduct.ProductCode;
-            product.ProductName = updatedProduct.ProductName;
+            product.ProductName = updatedProduct.ProductName.Trim();
             product.UnitPrice = updatedProduct.UnitPrice;
             product.IsActive = updatedProduct.IsActive;
             product.CategoryId = updatedProduct.CategoryId;
@@ -77,6 +86,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPut("products/{productId:int}/deactivate")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> DeactivateProduct(int companyId, int productId)
         {
             await using var db = await _factory.CreateAsync(companyId);
@@ -89,6 +99,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPut("products/{productId:int}/reactivate")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> ReactivateProduct(int companyId, int productId)
         {
             await using var db = await _factory.CreateAsync(companyId);
@@ -162,7 +173,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPut("products/{productId:int}/image")]
-        [Authorize(Policy = Policies.AnyRole)]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> UploadImage(int companyId, int productId)
         {
             var contentType = Request.ContentType?.Split(';')[0].Trim().ToLowerInvariant() ?? "";
@@ -191,7 +202,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpDelete("products/{productId:int}/image")]
-        [Authorize(Policy = Policies.AnyRole)]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> DeleteImage(int companyId, int productId)
         {
             await using var db = await _factory.CreateAsync(companyId);

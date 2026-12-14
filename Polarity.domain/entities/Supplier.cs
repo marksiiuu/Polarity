@@ -36,7 +36,9 @@ namespace Polarity.domain.entities
 
         public bool IsActive { get; set; } = true;
 
+        public bool IsVatRegistered { get; set; } = true;
 
+        public string? TinNumber { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }

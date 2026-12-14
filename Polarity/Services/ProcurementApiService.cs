@@ -26,8 +26,13 @@ namespace Polarity.Services
         public Task<PurchaseOrder> CreateOrderAsync(CreatePurchaseOrderDto req) =>
             SendAsync<PurchaseOrder>(HttpMethod.Post, Tenant("procurement/orders"), req);
 
-        public Task<PurchaseOrder> ApproveOrderAsync(int poId) =>
-            SendAsync<PurchaseOrder>(HttpMethod.Post, Tenant($"procurement/orders/{poId}/approve"));
+        public Task<ApprovePurchaseOrderResultDto> ApproveOrderAsync(int poId, ApprovePurchaseOrderDto? req = null) =>
+            SendAsync<ApprovePurchaseOrderResultDto>(HttpMethod.Post, Tenant($"procurement/orders/{poId}/approve"),
+                req ?? new ApprovePurchaseOrderDto());
+
+        public Task<ApprovePurchaseOrderResultDto> DispatchOrderDeliveryAsync(int poId, ApprovePurchaseOrderDto? req = null) =>
+            SendAsync<ApprovePurchaseOrderResultDto>(HttpMethod.Post, Tenant($"procurement/orders/{poId}/dispatch-delivery"),
+                req ?? new ApprovePurchaseOrderDto());
 
         public Task<PurchaseOrder> CancelOrderAsync(int poId, string reason) =>
             SendAsync<PurchaseOrder>(HttpMethod.Post, Tenant($"procurement/orders/{poId}/cancel"),

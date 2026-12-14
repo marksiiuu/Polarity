@@ -1,4 +1,5 @@
-﻿using Polarity.domain.entities;
+﻿using Polarity.domain.contracts;
+using Polarity.domain.entities;
 
 namespace Polarity.Services
 {
@@ -58,8 +59,14 @@ namespace Polarity.Services
     public class OperationsApiService : ApiClientBase
     {
         // Deliveries
-        public Task<List<DeliveryOrder>> GetDeliveriesAsync(string? status = null, string? search = null) =>
-            GetAsync<List<DeliveryOrder>>(Tenant("deliveries") + Query(("status", status), ("search", search)));
+        public Task<List<DeliveryOrder>> GetDeliveriesAsync(string? status = null, string? search = null, string? deliveryType = null) =>
+            GetAsync<List<DeliveryOrder>>(Tenant("deliveries") + Query(("status", status), ("search", search), ("deliveryType", deliveryType)));
+
+        public Task<DeliveryDetailDto> GetDeliveryDetailAsync(int deliveryId) =>
+            GetAsync<DeliveryDetailDto>(Tenant($"deliveries/{deliveryId}"));
+
+        public Task<DeliveryReceiveResultDto> ReceivePoDeliveryAsync(int deliveryId, ReceiveGoodsDto req) =>
+            SendAsync<DeliveryReceiveResultDto>(HttpMethod.Post, Tenant($"deliveries/{deliveryId}/receive-po"), req);
 
         public Task<DeliveryOrder> CreateDeliveryAsync(DeliveryOrder order) =>
             SendAsync<DeliveryOrder>(HttpMethod.Post, Tenant("deliveries"), order);

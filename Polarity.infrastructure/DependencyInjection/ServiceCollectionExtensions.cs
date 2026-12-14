@@ -21,6 +21,7 @@ namespace Polarity.infrastructure.DependencyInjection
             services.AddScoped<ITenantDbContextFactory, TenantDbContextFactory>();
             services.AddScoped<ITenantDatabaseResolver, TenantDatabaseResolver>();
             services.AddScoped<TenantModuleService>();
+            services.AddScoped<CloudBackupService>();
 
             return services;
         }

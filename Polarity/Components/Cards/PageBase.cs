@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace Polarity.Ui
@@ -12,6 +12,7 @@ namespace Polarity.Ui
     ///   5. Footer / pagination (optional)
     /// Also provides loading, empty and error states for the content area.
     /// </summary>
+    [System.ComponentModel.DesignerCategory("Code")]
     public class PageBase : UserControl
     {
         private readonly TableLayoutPanel _root;

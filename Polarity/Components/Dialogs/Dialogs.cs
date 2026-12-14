@@ -1,9 +1,10 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace Polarity.Ui
 {
     /// <summary>Themed modal dialog base with a content area and Save/Cancel footer.</summary>
+    [System.ComponentModel.DesignerCategory("Code")]
     public class DialogBase : Form
     {
         protected Panel Body { get; }
@@ -83,6 +84,7 @@ namespace Polarity.Ui
             return dlg.ShowDialog(owner) == DialogResult.OK ? dlg.Value : null;
         }
 
+        [System.ComponentModel.DesignerCategory("Code")]
         private sealed class PromptDialog : DialogBase
         {
             private readonly TextBox _text;

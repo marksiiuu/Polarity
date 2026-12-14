@@ -81,7 +81,9 @@ namespace Polarity.api.Controllers
 
             var receipts = await db.GoodsReceipts.AsNoTracking().Include(x => x.Items)
                 .Where(r => r.PurchaseOrderId == poId).OrderByDescending(r => r.ReceivedDate).ToListAsync();
-            return Ok(new PurchaseOrderDetailDto { Order = po, Receipts = receipts });
+            var delivery = await db.DeliveryOrders.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.PurchaseOrderId == poId);
+            return Ok(new PurchaseOrderDetailDto { Order = po, Receipts = receipts, Delivery = delivery });
         }
 
         [HttpPost("orders")]
@@ -95,10 +97,18 @@ namespace Polarity.api.Controllers
 
         [HttpPost("orders/{poId:int}/approve")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> ApproveOrder(int companyId, int poId)
+        public async Task<IActionResult> ApproveOrder(int companyId, int poId, [FromBody] ApprovePurchaseOrderDto? req = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await new ProcurementService(db).ApprovePurchaseOrderAsync(poId, User.ToActor()));
+            return Ok(await new ProcurementService(db).ApprovePurchaseOrderAsync(poId, User.ToActor(), req));
+        }
+
+        [HttpPost("orders/{poId:int}/dispatch-delivery")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> DispatchDelivery(int companyId, int poId, [FromBody] ApprovePurchaseOrderDto? req = null)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new ProcurementService(db).DispatchDeliveryForApprovedPoAsync(poId, User.ToActor(), req));
         }
 
         [HttpPost("orders/{poId:int}/cancel")]

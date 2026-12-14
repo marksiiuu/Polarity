@@ -1,3 +1,5 @@
+using Polarity.domain.contracts;
+
 namespace Polarity.Services
 {
     public class TenantOverviewDto
@@ -76,6 +78,12 @@ namespace Polarity.Services
 
         public Task<TermsDto> SaveTermsAsync(string title, string content) =>
             SendAsync<TermsDto>(HttpMethod.Put, "admin/terms", new { Title = title, Content = content });
+
+        public Task<CloudBackupStatusDto> GetMasterCloudBackupStatusAsync(bool checkConnection = false) =>
+            GetAsync<CloudBackupStatusDto>($"admin/backup/cloud-status?checkConnection={checkConnection}");
+
+        public Task<CloudBackupSyncResultDto> SyncMasterToCloudAsync() =>
+            SendAsync<CloudBackupSyncResultDto>(HttpMethod.Post, "admin/backup/sync-master", new { });
     }
 }
 

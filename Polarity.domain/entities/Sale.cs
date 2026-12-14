@@ -17,6 +17,23 @@ namespace Polarity.domain.entities
         public static readonly string[] All = { Cash, Card, EWallet };
     }
 
+    public static class TaxClassifications
+    {
+        public const string Vatable = "VATable";
+        public const string VatExempt = "VAT-Exempt";
+        public const string ZeroRated = "Zero-Rated";
+
+        public static readonly string[] All = { Vatable, VatExempt, ZeroRated };
+    }
+
+    public static class VatRegistrationStatuses
+    {
+        public const string VatRegistered = "VAT-Registered";
+        public const string NonVat = "Non-VAT";
+
+        public static readonly string[] All = { VatRegistered, NonVat };
+    }
+
     public class Sale
     {
         public int SaleId { get; set; }
@@ -37,6 +54,8 @@ namespace Polarity.domain.entities
         public decimal TaxRate { get; set; }
         public decimal TaxAmount { get; set; }
         public decimal Total { get; set; }
+        public string TaxClassification { get; set; } = TaxClassifications.Vatable;
+        public bool IsTaxInclusive { get; set; }
 
         public string PaymentMethod { get; set; } = PaymentMethods.Cash;
         public string? PaymentReference { get; set; }

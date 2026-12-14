@@ -31,13 +31,14 @@ namespace Polarity.api.Controllers
         [HttpPost("departments")]
         public async Task<IActionResult> CreateDepartment(int companyId, [FromBody] Department dept)
         {
-            if (string.IsNullOrWhiteSpace(dept.DepartmentCode) || string.IsNullOrWhiteSpace(dept.DepartmentName))
-                throw new BusinessRuleException("Department code and name are required.");
+            if (string.IsNullOrWhiteSpace(dept.DepartmentName))
+                throw new BusinessRuleException("Department name is required.");
 
             await using var db = await _factory.CreateAsync(companyId);
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var entity = new Department
             {
-                DepartmentCode = dept.DepartmentCode.Trim(),
+                DepartmentCode = await CodeGeneratorService.NextCodeAsync(db, "Department", "DEPT"),
                 DepartmentName = dept.DepartmentName.Trim(),
                 Description = dept.Description?.Trim(),
                 IsActive = true
@@ -45,19 +46,19 @@ namespace Polarity.api.Controllers
             db.Departments.Add(entity);
             StockLedger.Audit(db, User.ToActor(), "Department Created", "Department", entity.DepartmentCode, entity.DepartmentName);
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Created($"/tenant/{companyId}/departments/{entity.DepartmentId}", entity);
         }
 
         [HttpPut("departments/{deptId:int}")]
         public async Task<IActionResult> UpdateDepartment(int companyId, int deptId, [FromBody] Department update)
         {
-            if (string.IsNullOrWhiteSpace(update.DepartmentCode) || string.IsNullOrWhiteSpace(update.DepartmentName))
-                throw new BusinessRuleException("Department code and name are required.");
+            if (string.IsNullOrWhiteSpace(update.DepartmentName))
+                throw new BusinessRuleException("Department name is required.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Departments.FindAsync(deptId)
                 ?? throw BusinessRuleException.NotFound("Department not found.");
-            entity.DepartmentCode = update.DepartmentCode.Trim();
             entity.DepartmentName = update.DepartmentName.Trim();
             entity.Description = update.Description?.Trim();
             entity.IsActive = update.IsActive;
@@ -163,7 +164,7 @@ namespace Polarity.api.Controllers
             {
                 EmployeeCode = empCode,
                 FullName = emp.FullName.Trim(),
-                ContactNumber = emp.ContactNumber?.Trim(),
+                ContactNumber = ContactValidator.NormalizeOrThrow(emp.ContactNumber),
                 EmailAddress = emailTrimmed,
                 Address = emp.Address?.Trim(),
                 DepartmentId = emp.DepartmentId,
@@ -225,10 +226,9 @@ namespace Polarity.api.Controllers
                 || entity.DepartmentId != update.DepartmentId
                 || entity.BasicSalary != Math.Round(update.BasicSalary, 2);
 
-            entity.EmployeeCode = update.EmployeeCode.Trim();
             entity.FullName = update.FullName.Trim();
-            entity.ContactNumber = update.ContactNumber?.Trim();
-            entity.EmailAddress = update.EmailAddress?.Trim();
+            entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
+            entity.EmailAddress = emailTrimmed;
             entity.Address = update.Address?.Trim();
             entity.DepartmentId = update.DepartmentId;
             entity.DepartmentName = deptName;

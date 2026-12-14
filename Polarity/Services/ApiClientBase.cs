@@ -147,17 +147,19 @@ namespace Polarity.Services
             try
             {
                 var text = await res.Content.ReadAsStringAsync();
-                if (!string.IsNullOrWhiteSpace(text) && (int)res.StatusCode != 401 && (int)res.StatusCode != 403)
+                if (!string.IsNullOrWhiteSpace(text) && (int)res.StatusCode != 401)
                 {
                     if (text.TrimStart().StartsWith("{"))
                     {
                         using var doc = JsonDocument.Parse(text);
-                        if (doc.RootElement.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String)
+                        if (doc.RootElement.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(d.GetString()))
                             message = d.GetString()!;
-                        else if (doc.RootElement.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String)
+                        else if (doc.RootElement.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(t.GetString()) && (int)res.StatusCode != 403)
                             message = t.GetString()!;
                     }
-                    else
+                    else if ((int)res.StatusCode != 403)
                     {
                         message = text.Trim('"');
                     }

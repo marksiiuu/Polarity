@@ -21,6 +21,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet]
+        [Authorize(Policy = Policies.AnyRole)]
         public async Task<IActionResult> GetInventory(int companyId)
         {
             await using var db = await _factory.CreateAsync(companyId);
@@ -32,12 +33,17 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPost]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> CreateInventory(int companyId, [FromBody] Inventory inventory)
         {
             if (inventory.QuantityOnHand < 0 || inventory.ReorderLevel < 0)
-                return BadRequest("Stock values cannot be negative.");
+                throw new BusinessRuleException("Stock values cannot be negative.");
 
             await using var db = await _factory.CreateAsync(companyId);
+            if (!await db.Products.AnyAsync(p => p.ProductId == inventory.ProductId))
+                throw BusinessRuleException.NotFound("Product not found.");
+            if (await db.Inventories.AnyAsync(i => i.ProductId == inventory.ProductId))
+                throw BusinessRuleException.Conflict("An inventory record already exists for this product.");
             db.Inventories.Add(inventory);
 
             if (inventory.QuantityOnHand != 0)
@@ -58,10 +64,11 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPut("{productId:int}")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> UpdateInventory(int companyId, int productId, [FromBody] Inventory updatedInventory)
         {
             if (updatedInventory.QuantityOnHand < 0 || updatedInventory.ReorderLevel < 0)
-                return BadRequest("Stock values cannot be negative.");
+                throw new BusinessRuleException("Stock values cannot be negative.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var inventory = await db.Inventories.FirstOrDefaultAsync(x => x.ProductId == productId);

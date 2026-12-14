@@ -20,6 +20,12 @@ namespace Polarity.domain.contracts
         /// <summary>Tax rate in percent (e.g. 12 for 12% VAT).</summary>
         public decimal TaxRate { get; set; }
 
+        /// <summary>True when item prices already include VAT; tax is extracted instead of added on top.</summary>
+        public bool IsTaxInclusive { get; set; }
+
+        /// <summary>VAT classification: VATable, VAT-Exempt, or Zero-Rated.</summary>
+        public string TaxClassification { get; set; } = TaxClassifications.Vatable;
+
         public string PaymentMethod { get; set; } = PaymentMethods.Cash;
         public string? PaymentReference { get; set; }
         public decimal AmountReceived { get; set; }
@@ -64,6 +70,9 @@ namespace Polarity.domain.contracts
         public string PaymentMethod { get; set; } = string.Empty;
         public string Status { get; set; } = string.Empty;
         public string CashierName { get; set; } = string.Empty;
+        public string TaxClassification { get; set; } = TaxClassifications.Vatable;
+        public decimal TaxAmount { get; set; }
+        public bool IsTaxInclusive { get; set; }
     }
 
     public class SaleDetailDto

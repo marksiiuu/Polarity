@@ -25,7 +25,8 @@ namespace Polarity.Services
                 new ExpenseCategory { CategoryName = name, Description = desc });
 
         public Task<FinancialTransaction> RecordExpenseAsync(RecordExpenseDto req) =>
-            SendAsync<FinancialTransaction>(HttpMethod.Post, Tenant("finance/expenses"), req);
+            SendAsync<FinancialTransaction>(HttpMethod.Post, Tenant("finance/expenses") + Query(
+                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes)), req);
 
         public Task<List<AccountPayable>> GetPayablesAsync() =>
             GetAsync<List<AccountPayable>>(Tenant("finance/payables"));
@@ -51,7 +52,36 @@ namespace Polarity.Services
         public Task<FinancialStatementsDto> GetStatementsAsync(DateTime? fromLocal = null, DateTime? toLocal = null) =>
             GetAsync<FinancialStatementsDto>(Tenant("finance/statements") + Query(
                 ("from", fromLocal?.ToUniversalTime()),
-                ("to", toLocal?.ToUniversalTime())));
+                ("to", toLocal?.ToUniversalTime()),
+                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes)));
+
+        public Task<TaxSettingsDto> GetTaxSettingsAsync() =>
+            GetAsync<TaxSettingsDto>(Tenant("finance/tax-settings"));
+
+        public Task<TaxSettingsDto> UpdateTaxSettingsAsync(decimal corporateTaxRatePercent) =>
+            SendAsync<TaxSettingsDto>(HttpMethod.Put, Tenant("finance/tax-settings"),
+                new TaxSettingsDto { CorporateTaxRatePercent = corporateTaxRatePercent });
+
+        public Task<TaxWorkspaceDto> GetTaxWorkspaceAsync(
+            DateTime fromLocal, DateTime toLocal, string periodMode, string periodKey, string periodLabel) =>
+            GetAsync<TaxWorkspaceDto>(Tenant("finance/tax/workspace") + Query(
+                ("from", fromLocal.ToUniversalTime()),
+                ("to", toLocal.ToUniversalTime()),
+                ("periodMode", periodMode),
+                ("periodKey", periodKey),
+                ("periodLabel", periodLabel),
+                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes)));
+
+        public Task<TaxConfiguration> UpdateTaxConfigurationAsync(UpdateTaxConfigurationRequest req) =>
+            SendAsync<TaxConfiguration>(HttpMethod.Put, Tenant("finance/tax/configuration"), req);
+
+        public Task<TaxAdjustment> RecordTaxAdjustmentAsync(CreateTaxAdjustmentDto req) =>
+            SendAsync<TaxAdjustment>(HttpMethod.Post, Tenant("finance/tax/adjustments") + Query(
+                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes)), req);
+
+        public Task<TaxPayment> RecordTaxPaymentAsync(CreateTaxPaymentDto req) =>
+            SendAsync<TaxPayment>(HttpMethod.Post, Tenant("finance/tax/payments") + Query(
+                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes)), req);
     }
 }
 

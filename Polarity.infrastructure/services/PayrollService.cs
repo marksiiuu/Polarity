@@ -21,9 +21,17 @@ namespace Polarity.infrastructure.services
             if (end < start)
                 throw new BusinessRuleException("End date cannot be earlier than start date.");
 
+            int spanDays = (end - start).Days + 1;
+            if (spanDays != 14)
+                throw new BusinessRuleException("Payroll periods must be biweekly (14 calendar days: End Date must be 13 days after Start Date).");
+
             string code = $"PAY-{start:yyyyMMdd}-{end:MMdd}";
             if (await _db.PayrollPeriods.AnyAsync(p => p.PeriodCode == code))
                 throw BusinessRuleException.Conflict($"Payroll period '{code}' already exists.");
+
+            bool overlaps = await _db.PayrollPeriods.AnyAsync(p => start <= p.EndDate.Date && end >= p.StartDate.Date);
+            if (overlaps)
+                throw BusinessRuleException.Conflict($"This biweekly period ({start:yyyy-MM-dd} to {end:yyyy-MM-dd}) overlaps an existing payroll period.");
 
             var employees = await _db.Employees.Where(e => e.IsActive).OrderBy(e => e.FullName).ToListAsync();
             if (employees.Count == 0)
@@ -48,17 +56,17 @@ namespace Polarity.infrastructure.services
                 decimal daysWorked = empAtt.Count(a => a.Status == "Present") + empAtt.Count(a => a.Status == "Half-Day") * 0.5m;
                 if (empAtt.Count == 0)
                 {
-                    // Default to semi-monthly / period working days if no attendance rows logged yet
-                    daysWorked = Math.Max(1, (decimal)(end - start).TotalDays + 1);
+                    // Biweekly default: 10 workdays (two 5-day weeks) when no attendance logs exist yet
+                    daysWorked = 10m;
                 }
                 decimal otHours = empAtt.Sum(a => a.OvertimeHours);
 
-                // Semi-monthly / proportional basic salary (22 working days/month standard)
+                // Standard biweekly base (26 pay periods/year) or attendance-prorated daily rate (22 workdays/month)
                 decimal dailyRate = emp.BasicSalary / 22m;
                 decimal hourlyRate = dailyRate / 8m;
                 decimal otPay = Math.Round(otHours * hourlyRate * 1.25m, 2);
                 decimal basicForPeriod = empAtt.Count == 0
-                    ? Math.Round(emp.BasicSalary / 2m, 2) // semi-monthly default
+                    ? Math.Round(emp.BasicSalary * 12m / 26m, 2)
                     : Math.Round(daysWorked * dailyRate, 2);
 
                 decimal allowances = Math.Round(emp.DefaultAllowance, 2);

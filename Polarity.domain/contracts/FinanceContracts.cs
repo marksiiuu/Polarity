@@ -34,6 +34,9 @@ namespace Polarity.domain.contracts
         public string PaymentMethod { get; set; } = "Cash";
         public string? Reference { get; set; }
         public string Description { get; set; } = string.Empty;
+
+        /// <summary>Optional billing month tag (yyyy-MM) for monthly Tax / VAT payments.</summary>
+        public string? TaxPeriod { get; set; }
     }
 
     public class CreatePayableDto
@@ -63,10 +66,16 @@ namespace Polarity.domain.contracts
         public string? Notes { get; set; }
     }
 
+    public class TaxSettingsDto
+    {
+        public decimal CorporateTaxRatePercent { get; set; } = 20m;
+    }
+
     public class FinancialStatementsDto
     {
         public DateTime PeriodStart { get; set; }
         public DateTime PeriodEnd { get; set; }
+        public string PeriodLabel { get; set; } = string.Empty;
         public decimal TaxRatePercent { get; set; }
 
         // Income Statement
@@ -83,14 +92,20 @@ namespace Polarity.domain.contracts
         public decimal IncomeTaxExpense { get; set; }
         public decimal NetIncomeAfterTax => OperatingIncome - IncomeTaxExpense;
 
-        // Balance Sheet (as of PeriodEnd)
+        // Tax Summary & Balance Sheet (as of PeriodEnd)
+        public decimal OutputVatCollected { get; set; }
+        public decimal EligibleInputVat { get; set; }
+        public decimal TaxAdjustments { get; set; }
+        public decimal VatPaid { get; set; }
+        public decimal VatPayableBalance => Math.Max(0m, Math.Max(0m, OutputVatCollected - EligibleInputVat + TaxAdjustments) - VatPaid);
+        public decimal IncomeTaxPaid { get; set; }
         public decimal CashAndBankBalance { get; set; }
         public decimal InventoryAssetValue { get; set; }
         public decimal AccountsReceivableBalance { get; set; }
         public decimal TotalAssets => CashAndBankBalance + InventoryAssetValue + AccountsReceivableBalance;
         public decimal AccountsPayableBalance { get; set; }
         public decimal TaxPayableBalance { get; set; }
-        public decimal TotalLiabilities => AccountsPayableBalance + TaxPayableBalance;
+        public decimal TotalLiabilities => AccountsPayableBalance + VatPayableBalance + TaxPayableBalance;
         public decimal OwnersEquity => TotalAssets - TotalLiabilities;
 
         // Cash Flow Statement
@@ -98,7 +113,105 @@ namespace Polarity.domain.contracts
         public decimal CashPaidForExpensesAndAp { get; set; }
         public decimal CashPaidForPayroll { get; set; }
         public decimal CashPaidForInventoryPurchases { get; set; }
-        public decimal NetCashFlowPeriod => CashFromSalesAndAr - CashPaidForExpensesAndAp - CashPaidForPayroll - CashPaidForInventoryPurchases;
+        public decimal CashPaidForTaxes { get; set; }
+        public decimal NetCashFlowPeriod => CashFromSalesAndAr - CashPaidForExpensesAndAp - CashPaidForPayroll - CashPaidForInventoryPurchases - CashPaidForTaxes;
+    }
+
+    public class UpdateTaxConfigurationRequest
+    {
+        public string VatRegistrationStatus { get; set; } = Polarity.domain.entities.VatRegistrationStatuses.VatRegistered;
+        public decimal VatRatePercent { get; set; } = 12m;
+        public decimal CorporateTaxRatePercent { get; set; } = 20m;
+        public bool DefaultIsTaxInclusive { get; set; } = true;
+        public string DefaultTaxClassification { get; set; } = Polarity.domain.entities.TaxClassifications.Vatable;
+        public string? TinNumber { get; set; }
+        public DateTime EffectiveFrom { get; set; } = DateTime.UtcNow;
+        public string? Notes { get; set; }
+    }
+
+    public class TaxSummaryDto
+    {
+        public DateTime PeriodStart { get; set; }
+        public DateTime PeriodEnd { get; set; }
+        public string PeriodMode { get; set; } = "Monthly";
+        public string PeriodKey { get; set; } = string.Empty;
+        public string PeriodLabel { get; set; } = string.Empty;
+
+        public string VatRegistrationStatus { get; set; } = Polarity.domain.entities.VatRegistrationStatuses.VatRegistered;
+        public decimal EffectiveVatRatePercent { get; set; }
+        public decimal CorporateTaxRatePercent { get; set; }
+        public bool DefaultIsTaxInclusive { get; set; }
+        public string DefaultTaxClassification { get; set; } = Polarity.domain.entities.TaxClassifications.Vatable;
+
+        public decimal TotalVatableSales { get; set; }
+        public decimal OutputVat { get; set; }
+        public decimal TotalVatablePurchases { get; set; }
+        public decimal EligibleInputVat { get; set; }
+        public decimal NonCreditablePurchases { get; set; }
+        public decimal VatExemptSales { get; set; }
+        public decimal ZeroRatedSales { get; set; }
+        public decimal TaxAdjustments { get; set; }
+
+        public decimal RawNetVat => OutputVat - EligibleInputVat + TaxAdjustments;
+        public decimal NetVatPayable => Math.Max(0m, RawNetVat);
+        public decimal AvailableVatCredit => RawNetVat < 0m ? Math.Abs(RawNetVat) : 0m;
+
+        public decimal VatPaid { get; set; }
+        public decimal RemainingVatPayable => Math.Max(0m, NetVatPayable - VatPaid);
+
+        public decimal OperatingIncome { get; set; }
+        public decimal CorporateTaxExpense { get; set; }
+        public decimal CorporateTaxPaid { get; set; }
+        public decimal RemainingCorporateTaxPayable => Math.Max(0m, CorporateTaxExpense - CorporateTaxPaid);
+    }
+
+    public class TaxTransactionItemDto
+    {
+        public DateTime Date { get; set; }
+        public string SourceModule { get; set; } = string.Empty;
+        public string DocumentNumber { get; set; } = string.Empty;
+        public string PartyName { get; set; } = string.Empty;
+        public string PartyVatStatus { get; set; } = string.Empty;
+        public string TaxClassification { get; set; } = string.Empty;
+        public string PricingMode { get; set; } = string.Empty;
+        public decimal EffectiveRatePercent { get; set; }
+        public decimal NetAmount { get; set; }
+        public decimal VatAmount { get; set; }
+        public decimal GrossAmount { get; set; }
+        public string Status { get; set; } = string.Empty;
+    }
+
+    public class CreateTaxAdjustmentDto
+    {
+        public string TaxPeriod { get; set; } = string.Empty;
+        public DateTime AdjustmentDate { get; set; } = DateTime.UtcNow;
+        public string AdjustmentType { get; set; } = string.Empty;
+        public decimal SignedAmount { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string? Reference { get; set; }
+    }
+
+    public class CreateTaxPaymentDto
+    {
+        public string ClientReference { get; set; } = string.Empty;
+        public string TaxType { get; set; } = string.Empty;
+        public string TaxPeriod { get; set; } = string.Empty;
+        public decimal AmountPaid { get; set; }
+        public DateTime PaymentDate { get; set; } = DateTime.UtcNow;
+        public string PaymentMethod { get; set; } = "Cash";
+        public string? BirReferenceNumber { get; set; }
+        public string? SupportingDocument { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    public class TaxWorkspaceDto
+    {
+        public TaxSummaryDto Summary { get; set; } = new();
+        public List<TaxTransactionItemDto> Transactions { get; set; } = new();
+        public List<Polarity.domain.entities.TaxAdjustment> Adjustments { get; set; } = new();
+        public List<Polarity.domain.entities.TaxPayment> Payments { get; set; } = new();
+        public Polarity.domain.entities.TaxConfiguration ActiveConfiguration { get; set; } = new();
+        public List<Polarity.domain.entities.TaxConfiguration> ConfigurationHistory { get; set; } = new();
     }
 }
 

@@ -52,6 +52,13 @@ namespace Polarity.api.Controllers
             return Ok(await q.OrderBy(x => x.ProductName).ToListAsync());
         }
 
+        [HttpGet("pos/tax-config")]
+        public async Task<IActionResult> GetPosTaxConfig(int companyId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new FinanceService(db).GetEffectiveTaxConfigurationAsync());
+        }
+
         [HttpPost("sales")]
         public async Task<IActionResult> CreateSale(int companyId, [FromBody] CreateSaleRequest request)
         {

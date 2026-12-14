@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using Polarity.domain.contracts;
 
 namespace Polarity.Services
 {
@@ -25,6 +26,15 @@ namespace Polarity.Services
 
         public Task<JsonElement> ExportBackupAsync() =>
             GetAsync<JsonElement>(Tenant("backup/export"));
+
+        public Task<CloudBackupStatusDto> GetCloudBackupStatusAsync(bool checkConnection = false) =>
+            GetAsync<CloudBackupStatusDto>(Tenant($"backup/cloud-status?checkConnection={checkConnection}"));
+
+        public Task<CloudBackupSyncResultDto> SyncToCloudBackupAsync() =>
+            SendAsync<CloudBackupSyncResultDto>(HttpMethod.Post, Tenant("backup/sync-to-cloud"), new { });
+
+        public Task<CloudBackupSyncResultDto> RestoreFromCloudBackupAsync() =>
+            SendAsync<CloudBackupSyncResultDto>(HttpMethod.Post, Tenant("backup/restore-from-cloud"), new { });
     }
 }
 

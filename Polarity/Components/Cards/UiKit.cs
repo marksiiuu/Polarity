@@ -90,6 +90,35 @@ namespace Polarity.Ui
         public static TextBox SearchBox(string placeholder, int width = 340) =>
             TextBox("⌕  " + placeholder, width);
 
+        public static TextBox ContactBox(string placeholder = "09XXXXXXXXX (11 digits)", int width = 260)
+        {
+            var tb = TextBox(placeholder, width);
+            tb.MaxLength = 11;
+            tb.KeyPress += (_, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+                    e.Handled = true;
+            };
+            tb.TextChanged += (_, _) =>
+            {
+                string digits = new(tb.Text.Where(char.IsDigit).Take(11).ToArray());
+                if (tb.Text != digits)
+                {
+                    int pos = Math.Min(tb.SelectionStart, digits.Length);
+                    tb.Text = digits;
+                    tb.SelectionStart = pos;
+                }
+            };
+            return tb;
+        }
+
+        public static bool IsValidContact(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return true;
+            string t = value.Trim();
+            return t.Length == 11 && t.All(char.IsDigit);
+        }
+
         public static ComboBox Combo(int width = 180)
         {
             return new ComboBox
@@ -105,9 +134,9 @@ namespace Polarity.Ui
         }
 
         public static NumericUpDown Number(decimal min = 0, decimal max = 100_000_000m,
-            int decimals = 2, int width = 160)
+            int decimals = 2, int width = 160, decimal? defaultValue = null)
         {
-            return new NumericUpDown
+            var n = new NumericUpDown
             {
                 Minimum = min,
                 Maximum = max,
@@ -119,6 +148,26 @@ namespace Polarity.Ui
                 ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle,
                 Margin = new Padding(0, 0, 10, 0)
+            };
+            if (defaultValue.HasValue)
+                n.Value = Math.Clamp(defaultValue.Value, min, max);
+            EnableEasyEdit(n);
+            return n;
+        }
+
+        public static void EnableEasyEdit(NumericUpDown n)
+        {
+            bool selectOnMouseUp = false;
+            n.Enter += (_, _) =>
+            {
+                n.Select(0, n.Text.Length);
+                selectOnMouseUp = Control.MouseButtons == MouseButtons.Left;
+            };
+            n.MouseUp += (_, _) =>
+            {
+                if (!selectOnMouseUp) return;
+                selectOnMouseUp = false;
+                n.Select(0, n.Text.Length);
             };
         }
 

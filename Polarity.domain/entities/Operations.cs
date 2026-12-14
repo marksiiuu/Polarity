@@ -9,18 +9,37 @@ namespace Polarity.domain.entities
         public static readonly string[] All = { Pending, InTransit, Delivered, Cancelled };
     }
 
+    public static class DeliveryTypes
+    {
+        public const string OutboundCustomer = "Outbound Customer";
+        public const string InboundProcurement = "Inbound Procurement";
+        public static readonly string[] All = { OutboundCustomer, InboundProcurement };
+    }
+
     public class DeliveryOrder
     {
         public int DeliveryOrderId { get; set; }
         public string DeliveryNumber { get; set; } = string.Empty;
+        public string DeliveryType { get; set; } = DeliveryTypes.OutboundCustomer;
         public int? SaleId { get; set; }
         public string? SaleNumber { get; set; }
+        public int? PurchaseOrderId { get; set; }
+        public string? PoNumber { get; set; }
+        public int? SupplierId { get; set; }
+        public string? SupplierName { get; set; }
+        public decimal? ExpectedTotalAmount { get; set; }
+        public bool IsDelayed { get; set; }
+        public decimal DelayDiscountPercent { get; set; }
+        public decimal DelayDiscountAmount { get; set; }
         public int? CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public string? ContactNumber { get; set; }
         public string DeliveryAddress { get; set; } = string.Empty;
         public string? OrderDetails { get; set; }
         public string? AssignedPersonnel { get; set; }
+        public string? ReceivedBy { get; set; }
+        public int? GoodsReceiptId { get; set; }
+        public string? GoodsReceiptNumber { get; set; }
         public DateTime ScheduledDate { get; set; } = DateTime.UtcNow.AddDays(1);
         public DateTime? DeliveredDate { get; set; }
         public string Status { get; set; } = DeliveryStatus.Pending;

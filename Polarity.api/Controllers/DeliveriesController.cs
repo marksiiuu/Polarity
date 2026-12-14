@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Polarity.api.Security;
+using Polarity.domain.contracts;
 using Polarity.domain.entities;
 using Polarity.infrastructure.services;
 
@@ -24,19 +25,58 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> GetDeliveries(int companyId, [FromQuery] string? status, [FromQuery] string? search)
+        public async Task<IActionResult> GetDeliveries(
+            int companyId, [FromQuery] string? status, [FromQuery] string? search, [FromQuery] string? deliveryType = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var q = db.DeliveryOrders.AsNoTracking().AsQueryable();
             if (!string.IsNullOrWhiteSpace(status)) q = q.Where(d => d.Status == status);
+            if (!string.IsNullOrWhiteSpace(deliveryType)) q = q.Where(d => d.DeliveryType == deliveryType);
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var t = search.Trim();
                 q = q.Where(d => d.DeliveryNumber.Contains(t) || d.CustomerName.Contains(t) ||
+                                 (d.SupplierName != null && d.SupplierName.Contains(t)) ||
+                                 (d.PoNumber != null && d.PoNumber.Contains(t)) ||
                                  (d.AssignedPersonnel != null && d.AssignedPersonnel.Contains(t)) ||
+                                 (d.ReceivedBy != null && d.ReceivedBy.Contains(t)) ||
                                  (d.SaleNumber != null && d.SaleNumber.Contains(t)));
             }
             return Ok(await q.OrderByDescending(d => d.CreatedAt).Take(500).ToListAsync());
+        }
+
+        [HttpGet("{deliveryId:int}")]
+        public async Task<IActionResult> GetDeliveryDetail(int companyId, int deliveryId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var delivery = await db.DeliveryOrders.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.DeliveryOrderId == deliveryId)
+                ?? throw BusinessRuleException.NotFound("Delivery order not found.");
+
+            PurchaseOrderDetailDto? poDetail = null;
+            if (delivery.PurchaseOrderId.HasValue)
+            {
+                var po = await db.PurchaseOrders.AsNoTracking().Include(x => x.Items)
+                    .FirstOrDefaultAsync(p => p.PurchaseOrderId == delivery.PurchaseOrderId.Value);
+                if (po != null)
+                {
+                    var receipts = await db.GoodsReceipts.AsNoTracking().Include(x => x.Items)
+                        .Where(r => r.PurchaseOrderId == po.PurchaseOrderId)
+                        .OrderByDescending(r => r.ReceivedDate)
+                        .ToListAsync();
+                    poDetail = new PurchaseOrderDetailDto { Order = po, Receipts = receipts, Delivery = delivery };
+                }
+            }
+            return Ok(new DeliveryDetailDto { Delivery = delivery, PurchaseOrderDetail = poDetail });
+        }
+
+        [HttpPost("{deliveryId:int}/receive-po")]
+        public async Task<IActionResult> ReceivePurchaseOrderDelivery(
+            int companyId, int deliveryId, [FromBody] ReceiveGoodsDto req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var res = await new ProcurementService(db).ReceiveFromDeliveryAsync(deliveryId, req, User.ToActor());
+            return Ok(res);
         }
 
         [HttpPost]
@@ -53,7 +93,7 @@ namespace Polarity.api.Controllers
                 SaleNumber = req.SaleNumber?.Trim(),
                 CustomerId = req.CustomerId,
                 CustomerName = req.CustomerName.Trim(),
-                ContactNumber = req.ContactNumber?.Trim(),
+                ContactNumber = ContactValidator.NormalizeOrThrow(req.ContactNumber),
                 DeliveryAddress = req.DeliveryAddress.Trim(),
                 OrderDetails = req.OrderDetails?.Trim(),
                 AssignedPersonnel = req.AssignedPersonnel?.Trim(),
