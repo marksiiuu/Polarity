@@ -286,7 +286,7 @@ namespace Polarity.Ui
             ShowLoading("Loading POS catalogue…");
             try
             {
-                var pTask = _salesApi.GetPosProductsAsync();
+                var pTask = _salesApi.GetPosProductsAsync(Session.ActiveBranchId);
                 var cTask = _catalogApi.GetCategoriesAsync();
                 var custTask = _salesApi.GetCustomersAsync();
                 await Task.WhenAll(pTask, cTask, custTask);
@@ -614,6 +614,12 @@ namespace Polarity.Ui
                 : taxable + Math.Round(taxable * taxRate / 100m, 2, MidpointRounding.AwayFromZero);
 
             string method = _cboPayment.SelectedItem?.ToString() ?? PaymentMethods.Cash;
+            var custId = (_cboCustomer.SelectedItem as CustOpt)?.Id;
+            if (method == PaymentMethods.Credit && custId == null)
+            {
+                Dialogs.Warn(this, "Please select a customer before completing a Credit sale.");
+                return;
+            }
             if (method == PaymentMethods.Cash && _numReceived.Value < total)
             {
                 Dialogs.Warn(this, $"Amount received ({Theme.Money(_numReceived.Value)}) is less than total ({Theme.Money(total)}).");
@@ -625,11 +631,11 @@ namespace Polarity.Ui
 
             try
             {
-                var custId = (_cboCustomer.SelectedItem as CustOpt)?.Id;
                 var request = new CreateSaleRequest
                 {
                     ClientReference = _currentClientRef,
                     CustomerId = custId,
+                    BranchId = Session.ActiveBranchId,
                     Items = _cart.Select(l => new CreateSaleItemRequest
                     {
                         ProductId = l.Product.ProductId,
@@ -641,7 +647,7 @@ namespace Polarity.Ui
                     TaxClassification = cls,
                     PaymentMethod = method,
                     PaymentReference = _txtPayRef.Visible ? _txtPayRef.Text.Trim() : null,
-                    AmountReceived = method == PaymentMethods.Cash ? _numReceived.Value : total
+                    AmountReceived = method == PaymentMethods.Credit ? 0m : (method == PaymentMethods.Cash ? _numReceived.Value : total)
                 };
 
                 var sale = await _salesApi.CreateSaleAsync(request);

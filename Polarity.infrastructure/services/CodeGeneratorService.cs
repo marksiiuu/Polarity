@@ -61,6 +61,8 @@ namespace Polarity.infrastructure.services
                 "Product" => await db.Products.Select(p => p.ProductCode).ToListAsync(),
                 "Supplier" => await db.Suppliers.Select(s => s.SupplierCode).ToListAsync(),
                 "Employee" => await db.Employees.Select(e => e.EmployeeCode).ToListAsync(),
+                "Branch" => await db.Branches.Select(b => b.BranchCode).ToListAsync(),
+                "Department" => await db.Departments.Select(d => d.DepartmentCode).ToListAsync(),
                 _ => new List<string>()
             };
 
@@ -84,6 +86,8 @@ namespace Polarity.infrastructure.services
                 "Product" => db.Products.AnyAsync(p => p.ProductCode == code),
                 "Supplier" => db.Suppliers.AnyAsync(s => s.SupplierCode == code),
                 "Employee" => db.Employees.AnyAsync(e => e.EmployeeCode == code),
+                "Branch" => db.Branches.AnyAsync(b => b.BranchCode == code),
+                "Department" => db.Departments.AnyAsync(d => d.DepartmentCode == code),
                 _ => Task.FromResult(false)
             };
     }

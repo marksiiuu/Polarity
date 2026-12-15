@@ -3,10 +3,19 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Polarity.api.Security;
 using Polarity.domain.entities;
+using Polarity.infrastructure.data;
 using Polarity.infrastructure.services;
 
 namespace Polarity.api.Controllers
 {
+    public record TerminateEmployeeRequest(
+        string EventType,
+        DateTime SeparationDate,
+        string TerminationReason,
+        string Explanation,
+        string? ApprovedBy = null,
+        string? SupportingDocumentName = null);
+
     [ApiController]
     [Route("tenant/{companyId:int}")]
     [Authorize(Policy = Policies.TenantAccess)]
@@ -14,10 +23,12 @@ namespace Polarity.api.Controllers
     public class EmployeesController : ControllerBase
     {
         private readonly ITenantDbContextFactory _factory;
+        private readonly MasterErpDbContext _masterDb;
 
-        public EmployeesController(ITenantDbContextFactory factory)
+        public EmployeesController(ITenantDbContextFactory factory, MasterErpDbContext masterDb)
         {
             _factory = factory;
+            _masterDb = masterDb;
         }
 
         // ---------------- Departments ----------------
@@ -112,11 +123,16 @@ namespace Polarity.api.Controllers
                 setting = new CompensationSetting();
                 db.CompensationSettings.Add(setting);
             }
+            var actor = User.ToActor();
+            var oldSnap = AuditTrailService.Snapshot(new { setting.DefaultBasicSalary, setting.DefaultAllowance, setting.DefaultDeduction, setting.CorporateTaxRatePercent });
             setting.DefaultBasicSalary = Math.Round(req.DefaultBasicSalary, 2);
             setting.DefaultAllowance = Math.Round(req.DefaultAllowance, 2);
             setting.DefaultDeduction = Math.Round(req.DefaultDeduction, 2);
             setting.CorporateTaxRatePercent = Math.Round(req.CorporateTaxRatePercent, 2);
             setting.UpdatedAt = DateTime.UtcNow;
+            AuditTrailService.Record(db, actor, "Compensation Defaults Updated", "CompensationSetting", "Default",
+                $"Basic ₱{setting.DefaultBasicSalary:N2} • Allow ₱{setting.DefaultAllowance:N2} • Ded ₱{setting.DefaultDeduction:N2} • Tax {setting.CorporateTaxRatePercent:0.##}%",
+                module: "HR & Attendance", oldValues: oldSnap, newValues: AuditTrailService.Snapshot(setting));
             await db.SaveChangesAsync();
             return Ok(setting);
         }
@@ -160,6 +176,13 @@ namespace Polarity.api.Controllers
             if (!string.IsNullOrWhiteSpace(emailTrimmed) && !emailTrimmed.EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
                 throw new BusinessRuleException("Employee email must use the @polarity.com domain.");
 
+            string? branchName = emp.BranchName;
+            if (emp.BranchId.HasValue)
+            {
+                var br = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.BranchId == emp.BranchId.Value);
+                if (br != null) branchName = br.BranchName;
+            }
+
             var entity = new Employee
             {
                 EmployeeCode = empCode,
@@ -169,9 +192,17 @@ namespace Polarity.api.Controllers
                 Address = emp.Address?.Trim(),
                 DepartmentId = emp.DepartmentId,
                 DepartmentName = deptName,
+                BranchId = emp.BranchId,
+                BranchName = branchName,
                 Position = posTrimmed,
+                EmploymentType = string.IsNullOrWhiteSpace(emp.EmploymentType) ? "Regular" : emp.EmploymentType.Trim(),
                 EmploymentStatus = string.IsNullOrWhiteSpace(emp.EmploymentStatus) ? EmploymentStatus.Active : emp.EmploymentStatus,
                 DateHired = emp.DateHired.ToUniversalTime(),
+                RecordedBy = actor.Name,
+                SssNumber = emp.SssNumber?.Trim(),
+                PhilHealthNumber = emp.PhilHealthNumber?.Trim(),
+                PagIbigNumber = emp.PagIbigNumber?.Trim(),
+                TinNumber = emp.TinNumber?.Trim(),
                 BasicSalary = Math.Round(emp.BasicSalary, 2),
                 DefaultAllowance = Math.Round(emp.DefaultAllowance, 2),
                 DefaultDeduction = Math.Round(emp.DefaultDeduction, 2),
@@ -188,12 +219,15 @@ namespace Polarity.api.Controllers
                 EventType = "Hired",
                 DepartmentName = entity.DepartmentName,
                 Position = entity.Position,
+                BranchName = entity.BranchName,
                 BasicSalary = entity.BasicSalary,
-                Notes = "Initial employment record",
+                Notes = $"Hired ({entity.EmploymentType})",
+                ProcessedBy = actor.Name,
                 RecordedBy = actor.Name
             });
-            StockLedger.Audit(db, actor, "Employee Created", "Employee", entity.EmployeeId.ToString(),
-                $"{entity.EmployeeCode} • {entity.FullName} ({entity.Position})");
+            AuditTrailService.Record(db, actor, "Employee Created", "Employee", entity.EmployeeId.ToString(),
+                $"{entity.EmployeeCode} • {entity.FullName} ({entity.Position})",
+                module: "HR", transactionReference: entity.EmployeeCode, branchId: entity.BranchId);
 
             await db.SaveChangesAsync();
             await tx.CommitAsync();
@@ -221,10 +255,28 @@ namespace Polarity.api.Controllers
                 var dept = await db.Departments.FindAsync(update.DepartmentId.Value);
                 if (dept != null) deptName = dept.DepartmentName;
             }
+            string? branchName = update.BranchName;
+            if (update.BranchId.HasValue)
+            {
+                var br = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.BranchId == update.BranchId.Value);
+                if (br != null) branchName = br.BranchName;
+            }
 
-            bool roleOrSalaryChanged = entity.Position != update.Position.Trim()
-                || entity.DepartmentId != update.DepartmentId
-                || entity.BasicSalary != Math.Round(update.BasicSalary, 2);
+            string? prevDept = entity.DepartmentName;
+            string prevPos = entity.Position;
+            string? prevBranch = entity.BranchName;
+            decimal prevSalary = entity.BasicSalary;
+
+            string newPos = update.Position.Trim();
+            decimal newSalary = Math.Round(update.BasicSalary, 2);
+
+            bool posChanged = prevPos != newPos;
+            bool deptChanged = entity.DepartmentId != update.DepartmentId;
+            bool branchChanged = entity.BranchId != update.BranchId;
+            bool salaryChanged = prevSalary != newSalary;
+            bool anyHistoryChange = posChanged || deptChanged || branchChanged || salaryChanged;
+
+            string oldSnap = AuditTrailService.Snapshot(new { entity.Position, entity.DepartmentName, entity.BranchName, entity.BasicSalary, entity.EmploymentType, entity.EmploymentStatus });
 
             entity.FullName = update.FullName.Trim();
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
@@ -232,31 +284,169 @@ namespace Polarity.api.Controllers
             entity.Address = update.Address?.Trim();
             entity.DepartmentId = update.DepartmentId;
             entity.DepartmentName = deptName;
-            entity.Position = update.Position.Trim();
+            entity.BranchId = update.BranchId;
+            entity.BranchName = branchName;
+            entity.Position = newPos;
+            if (!string.IsNullOrWhiteSpace(update.EmploymentType))
+                entity.EmploymentType = update.EmploymentType.Trim();
             entity.EmploymentStatus = update.EmploymentStatus;
             entity.DateHired = update.DateHired.ToUniversalTime();
-            entity.BasicSalary = Math.Round(update.BasicSalary, 2);
+            entity.SssNumber = update.SssNumber?.Trim();
+            entity.PhilHealthNumber = update.PhilHealthNumber?.Trim();
+            entity.PagIbigNumber = update.PagIbigNumber?.Trim();
+            entity.TinNumber = update.TinNumber?.Trim();
+            entity.BasicSalary = newSalary;
             entity.DefaultAllowance = Math.Round(update.DefaultAllowance, 2);
             entity.DefaultDeduction = Math.Round(update.DefaultDeduction, 2);
 
             var actor = User.ToActor();
-            if (roleOrSalaryChanged)
+            if (anyHistoryChange)
             {
+                string evtType = (salaryChanged && newSalary > prevSalary && posChanged) ? "Promotion"
+                    : (salaryChanged && newSalary < prevSalary && posChanged) ? "Demotion"
+                    : deptChanged ? "Department Transfer"
+                    : branchChanged ? "Branch Transfer"
+                    : posChanged ? "Position Change"
+                    : "Salary Adjustment";
+
                 db.EmploymentHistories.Add(new EmploymentHistory
                 {
                     EmployeeId = entity.EmployeeId,
                     EventDate = DateTime.UtcNow,
-                    EventType = "Position / Salary Update",
+                    EventType = evtType,
+                    PreviousDepartmentName = prevDept,
                     DepartmentName = entity.DepartmentName,
+                    PreviousPosition = prevPos,
                     Position = entity.Position,
+                    PreviousBranchName = prevBranch,
+                    BranchName = entity.BranchName,
+                    PreviousBasicSalary = prevSalary,
                     BasicSalary = entity.BasicSalary,
+                    Notes = update.TerminationReason,
+                    ProcessedBy = actor.Name,
                     RecordedBy = actor.Name
                 });
             }
 
-            StockLedger.Audit(db, actor, "Employee Updated", "Employee", empId.ToString(), $"{entity.EmployeeCode} • {entity.FullName}");
+            AuditTrailService.Record(db, actor, "Employee Updated", "Employee", empId.ToString(),
+                $"{entity.EmployeeCode} • {entity.FullName}",
+                module: "HR", transactionReference: entity.EmployeeCode,
+                oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { entity.Position, entity.DepartmentName, entity.BranchName, entity.BasicSalary, entity.EmploymentType, entity.EmploymentStatus }),
+                branchId: entity.BranchId);
             await db.SaveChangesAsync();
             return Ok(entity);
+        }
+
+        [HttpPost("employees/{empId:int}/terminate")]
+        public async Task<IActionResult> TerminateEmployee(int companyId, int empId, [FromBody] TerminateEmployeeRequest req)
+        {
+            if (string.IsNullOrWhiteSpace(req.TerminationReason) || string.IsNullOrWhiteSpace(req.Explanation))
+                throw new BusinessRuleException("Termination/separation reason and explanation are required.");
+
+            string evtType = string.Equals(req.EventType, "Resignation", StringComparison.OrdinalIgnoreCase)
+                ? "Resignation"
+                : "Termination";
+
+            await using var db = await _factory.CreateAsync(companyId);
+            var entity = await db.Employees.FindAsync(empId)
+                ?? throw BusinessRuleException.NotFound("Employee not found.");
+
+            if (entity.EmploymentStatus == EmploymentStatus.Terminated && !entity.IsActive)
+                throw BusinessRuleException.Conflict($"Employee '{entity.FullName}' is already separated/terminated.");
+
+            var actor = User.ToActor();
+            string prevStatus = entity.EmploymentStatus;
+            DateTime sepDateUtc = (req.SeparationDate == default ? DateTime.UtcNow : req.SeparationDate).ToUniversalTime();
+
+            entity.IsActive = false;
+            entity.EmploymentStatus = EmploymentStatus.Terminated;
+            entity.SeparationDate = sepDateUtc;
+            entity.TerminationReason = req.TerminationReason.Trim();
+
+            db.EmploymentHistories.Add(new EmploymentHistory
+            {
+                EmployeeId = entity.EmployeeId,
+                EventDate = sepDateUtc,
+                EventType = evtType,
+                PreviousDepartmentName = entity.DepartmentName,
+                DepartmentName = entity.DepartmentName,
+                PreviousPosition = entity.Position,
+                Position = entity.Position,
+                PreviousBranchName = entity.BranchName,
+                BranchName = entity.BranchName,
+                PreviousBasicSalary = entity.BasicSalary,
+                BasicSalary = entity.BasicSalary,
+                TerminationReason = req.TerminationReason.Trim(),
+                Explanation = req.Explanation.Trim(),
+                ProcessedBy = actor.Name,
+                ApprovedBy = string.IsNullOrWhiteSpace(req.ApprovedBy) ? actor.Name : req.ApprovedBy.Trim(),
+                ApprovedAt = DateTime.UtcNow,
+                SupportingDocumentName = req.SupportingDocumentName?.Trim(),
+                Notes = $"{evtType}: {req.TerminationReason.Trim()}",
+                RecordedBy = actor.Name
+            });
+
+            AuditTrailService.Record(db, actor, $"Employee {evtType}", "Employee", empId.ToString(),
+                $"{entity.EmployeeCode} • {entity.FullName} • Reason: {entity.TerminationReason}",
+                module: "HR", transactionReference: entity.EmployeeCode,
+                oldValues: AuditTrailService.Snapshot(new { Status = prevStatus, IsActive = true }),
+                newValues: AuditTrailService.Snapshot(new { Status = EmploymentStatus.Terminated, IsActive = false, Reason = entity.TerminationReason }),
+                reason: req.Explanation.Trim(), branchId: entity.BranchId);
+
+            await db.SaveChangesAsync();
+
+            var linkedUsers = await _masterDb.Users
+                .Where(u => u.CompanyId == companyId && u.EmployeeId == empId && u.IsActive)
+                .ToListAsync();
+            if (linkedUsers.Count > 0)
+            {
+                foreach (var lu in linkedUsers) lu.IsActive = false;
+                await _masterDb.SaveChangesAsync();
+            }
+
+            return Ok(entity);
+        }
+
+        [HttpGet("employees/lifecycle-history")]
+        public async Task<IActionResult> GetLifecycleHistory(
+            int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] string? eventType)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var q =
+                from h in db.EmploymentHistories.AsNoTracking()
+                join e in db.Employees.AsNoTracking() on h.EmployeeId equals e.EmployeeId
+                select new
+                {
+                    h.EmploymentHistoryId,
+                    h.EmployeeId,
+                    e.EmployeeCode,
+                    EmployeeName = e.FullName,
+                    h.EventDate,
+                    h.EventType,
+                    h.PreviousPosition,
+                    h.Position,
+                    h.PreviousDepartmentName,
+                    h.DepartmentName,
+                    h.PreviousBranchName,
+                    h.BranchName,
+                    h.PreviousBasicSalary,
+                    h.BasicSalary,
+                    h.TerminationReason,
+                    h.Explanation,
+                    h.ProcessedBy,
+                    h.ApprovedBy,
+                    h.ApprovedAt,
+                    h.SupportingDocumentName,
+                    h.RecordedBy,
+                    h.Notes
+                };
+
+            if (from.HasValue) q = q.Where(x => x.EventDate >= from.Value.ToUniversalTime());
+            if (to.HasValue) q = q.Where(x => x.EventDate < to.Value.ToUniversalTime());
+            if (!string.IsNullOrWhiteSpace(eventType)) q = q.Where(x => x.EventType == eventType.Trim());
+
+            return Ok(await q.OrderByDescending(x => x.EventDate).Take(500).ToListAsync());
         }
 
         [HttpPut("employees/{empId:int}/toggle-active")]
@@ -373,6 +563,7 @@ namespace Polarity.api.Controllers
                 ? req.DaysCount
                 : (decimal)(req.EndDate.Date - req.StartDate.Date).TotalDays + 1m;
 
+            var actor = User.ToActor();
             var entity = new LeaveRequest
             {
                 EmployeeId = emp.EmployeeId,
@@ -385,32 +576,65 @@ namespace Polarity.api.Controllers
                 DaysCount = days,
                 Reason = req.Reason?.Trim() ?? string.Empty,
                 Status = LeaveStatus.Pending,
+                BranchId = actor.BranchId,
+                SubmittedAt = DateTime.UtcNow,
+                DueAt = DateTime.UtcNow.AddHours(48),
                 CreatedAt = DateTime.UtcNow
             };
+            await using var tx = await db.Database.BeginTransactionAsync();
             db.LeaveRequests.Add(entity);
-            StockLedger.Audit(db, User.ToActor(), "Leave Requested", "LeaveRequest", emp.EmployeeId.ToString(),
-                $"{emp.FullName} • {entity.LeaveType} ({entity.StartDate:yyyy-MM-dd} to {entity.EndDate:yyyy-MM-dd}, {entity.DaysCount}d)");
             await db.SaveChangesAsync();
+
+            await new ApprovalService().EnsureSubmittedAsync(
+                db, "Leave & Attendance", "LeaveRequest", entity.LeaveRequestId.ToString(),
+                $"LR-{entity.LeaveRequestId:D4}", $"{emp.FullName} • {entity.LeaveType} ({entity.DaysCount:0.##}d)",
+                actor, totalStages: 1, responsibleRole: "Manager", dueAt: entity.DueAt, branchId: entity.BranchId, remarks: entity.Reason);
+
+            AuditTrailService.Record(db, actor, "Leave Requested", "LeaveRequest", entity.LeaveRequestId.ToString(),
+                $"{emp.FullName} • {entity.LeaveType} ({entity.StartDate:yyyy-MM-dd} to {entity.EndDate:yyyy-MM-dd}, {entity.DaysCount}d)",
+                module: "Leave & Attendance", transactionReference: $"LR-{entity.LeaveRequestId:D4}");
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Created($"/tenant/{companyId}/hr/leaves/{entity.LeaveRequestId}", entity);
         }
 
         [HttpPost("hr/leaves/{leaveId:int}/approve")]
-        public async Task<IActionResult> ApproveLeaveRequest(int companyId, int leaveId)
+        public async Task<IActionResult> ApproveLeaveRequest(int companyId, int leaveId, [FromBody] Polarity.domain.contracts.ApprovalDecisionRequest? req = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.LeaveRequests.FindAsync(leaveId)
                 ?? throw BusinessRuleException.NotFound("Leave request not found.");
-            if (entity.Status != LeaveStatus.Pending)
+            if (entity.Status != LeaveStatus.Pending && entity.Status != LeaveStatus.Returned)
                 throw new BusinessRuleException("Only pending leave requests can be approved.");
 
+            if ((entity.EndDate.Date - entity.StartDate.Date).TotalDays > 365)
+                throw new BusinessRuleException("Leave span cannot exceed 365 days.");
+
             var actor = User.ToActor();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            await new ApprovalService().RecordDecisionAsync(
+                db, "Leave & Attendance", "LeaveRequest", leaveId.ToString(),
+                $"LR-{leaveId:D4}", $"{entity.EmployeeName} • {entity.LeaveType}",
+                "Approve", req?.Remarks, actor, requireRemarksOnRejectOrReturn: false,
+                requestedByNameFallback: entity.EmployeeName,
+                submittedAtFallback: entity.SubmittedAt ?? entity.CreatedAt,
+                branchId: entity.BranchId);
+
             entity.Status = LeaveStatus.Approved;
             entity.ApprovedBy = actor.Name;
+            entity.ReviewerRemarks = string.IsNullOrWhiteSpace(req?.Remarks) ? null : req.Remarks.Trim();
+            entity.ReviewedAt = DateTime.UtcNow;
 
-            for (var d = entity.StartDate.Date; d <= entity.EndDate.Date; d = d.AddDays(1))
+            var start = entity.StartDate.Date;
+            var end = entity.EndDate.Date;
+            var existingDates = (await db.AttendanceRecords.AsNoTracking()
+                .Where(a => a.EmployeeId == entity.EmployeeId && a.WorkDate >= start && a.WorkDate <= end)
+                .Select(a => a.WorkDate)
+                .ToListAsync()).ToHashSet();
+
+            for (var d = start; d <= end; d = d.AddDays(1))
             {
-                var existing = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == entity.EmployeeId && a.WorkDate == d);
-                if (existing == null)
+                if (!existingDates.Contains(d))
                 {
                     db.AttendanceRecords.Add(new AttendanceRecord
                     {
@@ -425,27 +649,36 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            StockLedger.Audit(db, actor, "Leave Approved", "LeaveRequest", leaveId.ToString(),
-                $"{entity.EmployeeName} • {entity.LeaveType}");
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Ok(entity);
         }
 
         [HttpPost("hr/leaves/{leaveId:int}/reject")]
-        public async Task<IActionResult> RejectLeaveRequest(int companyId, int leaveId)
+        public async Task<IActionResult> RejectLeaveRequest(int companyId, int leaveId, [FromBody] Polarity.domain.contracts.ApprovalDecisionRequest? req = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.LeaveRequests.FindAsync(leaveId)
                 ?? throw BusinessRuleException.NotFound("Leave request not found.");
-            if (entity.Status != LeaveStatus.Pending)
+            if (entity.Status != LeaveStatus.Pending && entity.Status != LeaveStatus.Returned)
                 throw new BusinessRuleException("Only pending leave requests can be rejected.");
 
             var actor = User.ToActor();
+            string reason = string.IsNullOrWhiteSpace(req?.Remarks) ? "Rejected by manager" : req.Remarks.Trim();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            await new ApprovalService().RecordDecisionAsync(
+                db, "Leave & Attendance", "LeaveRequest", leaveId.ToString(),
+                $"LR-{leaveId:D4}", $"{entity.EmployeeName} • {entity.LeaveType}",
+                "Reject", reason, actor, requireRemarksOnRejectOrReturn: true,
+                requestedByNameFallback: entity.EmployeeName,
+                submittedAtFallback: entity.SubmittedAt ?? entity.CreatedAt,
+                branchId: entity.BranchId);
+
             entity.Status = LeaveStatus.Rejected;
-            entity.ApprovedBy = actor.Name;
-            StockLedger.Audit(db, actor, "Leave Rejected", "LeaveRequest", leaveId.ToString(),
-                $"{entity.EmployeeName} • {entity.LeaveType}");
+            entity.ReviewerRemarks = reason;
+            entity.ReviewedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Ok(entity);
         }
     }

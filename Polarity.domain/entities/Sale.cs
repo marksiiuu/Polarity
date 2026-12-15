@@ -13,8 +13,10 @@ namespace Polarity.domain.entities
         public const string Cash = "Cash";
         public const string Card = "Card";
         public const string EWallet = "E-wallet";
+        public const string BankTransfer = "Bank Transfer";
+        public const string Credit = "Credit";
 
-        public static readonly string[] All = { Cash, Card, EWallet };
+        public static readonly string[] All = { Cash, Card, EWallet, BankTransfer, Credit };
     }
 
     public static class TaxClassifications
@@ -75,6 +77,7 @@ namespace Polarity.domain.entities
         public string? VoidReason { get; set; }
 
         public string? Notes { get; set; }
+        public int? BranchId { get; set; }
 
         public List<SaleItem> Items { get; set; } = new();
     }

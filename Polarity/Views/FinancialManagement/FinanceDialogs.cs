@@ -15,11 +15,12 @@ namespace Polarity.Ui
         private readonly NumericUpDown _numAmount = UiKit.Number(0.01m, 100000000m, 2, 190, 1000m);
         private readonly ComboBox _cboMethod = UiKit.Combo(190);
         private readonly DateTimePicker _dtDate = UiKit.DatePicker(190);
-        private readonly TextBox _txtRef = UiKit.TextBox("OR / Receipt # (optional)", 190);
+        private readonly TextBox _refText = UiKit.TextBox("OR / Receipt # (optional)", 190);
         private readonly TextBox _txtDesc = UiKit.TextBox("Description of expense", 400);
+        private readonly CheckBox _chkShared = new() { Text = "Shared Head-Office Overhead (allocate across branches)", Checked = false, ForeColor = Theme.Gold, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
         private readonly Button _btnSave;
 
-        public RecordExpenseDialog() : base("Record Expense", 470, 440)
+        public RecordExpenseDialog() : base("Record Expense", 470, 485)
         {
             _cboMethod.Items.AddRange(PaymentMethods.All);
             _cboMethod.SelectedIndex = 0;
@@ -33,11 +34,13 @@ namespace Polarity.Ui
 
             var row2 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
             row2.Controls.Add(UiKit.Field("Date", _dtDate, 190));
-            row2.Controls.Add(UiKit.Field("Reference #", _txtRef, 190));
+            row2.Controls.Add(UiKit.Field("Reference #", _refText, 190));
 
             stack.Controls.Add(row1);
             stack.Controls.Add(row2);
             stack.Controls.Add(UiKit.Field("Description *", _txtDesc, 400));
+            if (Session.IsModuleEnabled(ErpModules.Branches))
+                stack.Controls.Add(_chkShared);
 
             Body.Controls.Add(stack);
 
@@ -46,16 +49,16 @@ namespace Polarity.Ui
 
             Load += async (_, _) =>
             {
-                _cboCategory.Items.AddRange(new object[] { "Utilities", "Rent", "Logistics & Delivery", "Office Supplies", "Equipment Maintenance", "Marketing", "Tax Payment", "VAT Payment", "Other" });
+                _cboCategory.Items.AddRange(new object[] { "Rent", "Utilities", "Transportation", "Maintenance", "Office Supplies", "Taxes", "Other Operating Expenses" });
                 try
                 {
                     var custom = await _api.GetExpenseCategoriesAsync();
-                    foreach (var c in custom)
+                    foreach (var c in custom.Where(x => x.IsActive && !string.Equals(x.CategoryType, "Income", StringComparison.OrdinalIgnoreCase)))
                         if (!_cboCategory.Items.Contains(c.CategoryName))
                             _cboCategory.Items.Add(c.CategoryName);
                 }
                 catch { }
-                _cboCategory.SelectedIndex = 0;
+                if (_cboCategory.Items.Count > 0) _cboCategory.SelectedIndex = 0;
             };
         }
 
@@ -72,12 +75,14 @@ namespace Polarity.Ui
                 await _api.RecordExpenseAsync(new RecordExpenseDto
                 {
                     ClientReference = _clientRef,
-                    Category = _cboCategory.SelectedItem?.ToString() ?? "Other",
+                    Category = _cboCategory.SelectedItem?.ToString() ?? "Other Operating Expenses",
                     Amount = _numAmount.Value,
                     PaymentMethod = _cboMethod.SelectedItem?.ToString() ?? PaymentMethods.Cash,
                     TransactionDate = _dtDate.Value,
-                    Reference = _txtRef.Text.Trim(),
-                    Description = _txtDesc.Text.Trim()
+                    Reference = _refText.Text.Trim(),
+                    Description = _txtDesc.Text.Trim(),
+                    BranchId = Session.ActiveBranchId,
+                    IsSharedOverhead = _chkShared.Checked
                 });
                 DialogResult = DialogResult.OK;
             }
@@ -94,13 +99,21 @@ namespace Polarity.Ui
         private readonly TextBox _txtParty = UiKit.TextBox("", 400);
         private readonly NumericUpDown _numAmount = UiKit.Number(0.01m, 100000000m, 2, 190, 1000m);
         private readonly DateTimePicker _dtDue = UiKit.DatePicker(190);
+        private readonly ComboBox _cboTerms = UiKit.Combo(190);
         private readonly TextBox _txtNotes = UiKit.TextBox("Optional notes / invoice #", 400);
         private readonly Button _btnSave;
 
         public CreateBalanceDialog(bool isPayable)
-            : base(isPayable ? "New Account Payable" : "New Account Receivable", 470, 380)
+            : base(isPayable ? "New Account Payable" : "New Account Receivable", 470, 440)
         {
             _isPayable = isPayable;
+            _cboTerms.Items.AddRange(new object[] { "Net 30", "Net 15", "Net 45", "Net 60", "COD (Same Day)" });
+            _cboTerms.SelectedIndex = 0;
+            _cboTerms.SelectedIndexChanged += (_, _) =>
+            {
+                int days = _cboTerms.SelectedIndex switch { 1 => 15, 2 => 45, 3 => 60, 4 => 0, _ => 30 };
+                _dtDue.Value = DateTime.Today.AddDays(days);
+            };
             _dtDue.Value = DateTime.Today.AddDays(30);
 
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
@@ -108,9 +121,10 @@ namespace Polarity.Ui
 
             var row = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
             row.Controls.Add(UiKit.Field("Total Amount (₱) *", _numAmount, 190));
-            row.Controls.Add(UiKit.Field("Due Date", _dtDue, 190));
+            row.Controls.Add(UiKit.Field("Payment Terms", _cboTerms, 190));
 
             stack.Controls.Add(row);
+            stack.Controls.Add(UiKit.Field("Due Date *", _dtDue, 190));
             stack.Controls.Add(UiKit.Field("Notes", _txtNotes, 400));
             Body.Controls.Add(stack);
 
@@ -128,10 +142,11 @@ namespace Polarity.Ui
             _btnSave.Enabled = false;
             try
             {
+                string terms = _cboTerms.SelectedItem?.ToString() ?? "Net 30";
                 if (_isPayable)
-                    await _api.CreatePayableAsync(new CreatePayableDto { SupplierName = _txtParty.Text.Trim(), TotalAmount = _numAmount.Value, DueDate = _dtDue.Value, Notes = _txtNotes.Text.Trim() });
+                    await _api.CreatePayableAsync(new CreatePayableDto { SupplierName = _txtParty.Text.Trim(), TotalAmount = _numAmount.Value, PaymentTerms = terms, BranchId = Session.ActiveBranchId, DueDate = _dtDue.Value, Notes = _txtNotes.Text.Trim() });
                 else
-                    await _api.CreateReceivableAsync(new CreateReceivableDto { CustomerName = _txtParty.Text.Trim(), TotalAmount = _numAmount.Value, DueDate = _dtDue.Value, Notes = _txtNotes.Text.Trim() });
+                    await _api.CreateReceivableAsync(new CreateReceivableDto { CustomerName = _txtParty.Text.Trim(), TotalAmount = _numAmount.Value, PaymentTerms = terms, BranchId = Session.ActiveBranchId, DueDate = _dtDue.Value, Notes = _txtNotes.Text.Trim() });
                 DialogResult = DialogResult.OK;
             }
             catch (Exception ex) { Dialogs.Error(this, "Unable to save record.", ex); }
@@ -617,6 +632,224 @@ namespace Polarity.Ui
             }
             catch (Exception ex) { Dialogs.Error(this, "Unable to update tax settings.", ex); }
             finally { _btnSave.Enabled = true; }
+        }
+    }
+
+    [System.ComponentModel.DesignerCategory("Code")]
+    public class RecordIncomeDialog : DialogBase
+    {
+        private readonly FinanceApiService _api = new();
+        private readonly string _clientRef = Guid.NewGuid().ToString("N");
+        private readonly ComboBox _cboCategory = UiKit.Combo(400);
+        private readonly NumericUpDown _numAmount = UiKit.Number(0.01m, 100000000m, 2, 190, 1000m);
+        private readonly ComboBox _cboMethod = UiKit.Combo(190);
+        private readonly DateTimePicker _dtDate = UiKit.DatePicker(190);
+        private readonly TextBox _txtRef = UiKit.TextBox("OR / Ref # (optional)", 190);
+        private readonly TextBox _txtDesc = UiKit.TextBox("Income description", 400);
+        private readonly Button _btnSave;
+
+        public RecordIncomeDialog() : base("Record Other / Service Income", 470, 445)
+        {
+            _cboMethod.Items.AddRange(PaymentMethods.All);
+            _cboMethod.SelectedIndex = 0;
+
+            var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            stack.Controls.Add(UiKit.Field("Income Category *", _cboCategory, 400));
+
+            var row1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            row1.Controls.Add(UiKit.Field("Amount (₱) *", _numAmount, 190));
+            row1.Controls.Add(UiKit.Field("Payment Method", _cboMethod, 190));
+
+            var row2 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            row2.Controls.Add(UiKit.Field("Date", _dtDate, 190));
+            row2.Controls.Add(UiKit.Field("Reference #", _txtRef, 190));
+
+            stack.Controls.Add(row1);
+            stack.Controls.Add(row2);
+            stack.Controls.Add(UiKit.Field("Description *", _txtDesc, 400));
+            Body.Controls.Add(stack);
+
+            _btnSave = AddFooterButton("Save Income", ButtonKind.Primary, OnSave, 140);
+            AddFooterButton("Cancel", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
+
+            Load += async (_, _) =>
+            {
+                _cboCategory.Items.AddRange(new object[] { "Service Revenue", "Other Income", "Interest Income" });
+                try
+                {
+                    var cats = await _api.GetExpenseCategoriesAsync();
+                    foreach (var c in cats.Where(x => x.IsActive && string.Equals(x.CategoryType, "Income", StringComparison.OrdinalIgnoreCase) && x.CategoryName != "Sales Revenue"))
+                        if (!_cboCategory.Items.Contains(c.CategoryName))
+                            _cboCategory.Items.Add(c.CategoryName);
+                }
+                catch { }
+                if (_cboCategory.Items.Count > 0) _cboCategory.SelectedIndex = 0;
+            };
+        }
+
+        private async void OnSave(object? sender, EventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_txtDesc.Text))
+            {
+                Dialogs.Warn(this, "Description is required.");
+                return;
+            }
+            _btnSave.Enabled = false;
+            try
+            {
+                await _api.RecordIncomeAsync(new RecordIncomeDto
+                {
+                    ClientReference = _clientRef,
+                    Category = _cboCategory.SelectedItem?.ToString() ?? "Other Income",
+                    Amount = _numAmount.Value,
+                    PaymentMethod = _cboMethod.SelectedItem?.ToString() ?? PaymentMethods.Cash,
+                    TransactionDate = _dtDate.Value,
+                    Reference = _txtRef.Text.Trim(),
+                    Description = _txtDesc.Text.Trim(),
+                    BranchId = Session.ActiveBranchId
+                });
+                DialogResult = DialogResult.OK;
+            }
+            catch (Exception ex) { Dialogs.Error(this, "Unable to record income.", ex); }
+            finally { _btnSave.Enabled = true; }
+        }
+    }
+
+    [System.ComponentModel.DesignerCategory("Code")]
+    public class ManageCategoriesDialog : DialogBase
+    {
+        private readonly FinanceApiService _api = new();
+        private readonly DataGridView _grid = UiKit.Grid();
+        private readonly TextBox _txtName = UiKit.TextBox("New category name", 185);
+        private readonly ComboBox _cboType = UiKit.Combo(105);
+        private readonly CheckBox _chkOp = new() { Text = "Operating", Checked = true, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(8, 28, 8, 0) };
+        private readonly TextBox _txtDesc = UiKit.TextBox("Description (optional)", 165);
+
+        public ManageCategoriesDialog() : base("Financial Categories (Income & Expense)", 760, 520)
+        {
+            _cboType.Items.AddRange(new object[] { "Expense", "Income" });
+            _cboType.SelectedIndex = 0;
+
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 68, WrapContents = false };
+            top.Controls.Add(UiKit.Field("Category Name", _txtName, 185));
+            top.Controls.Add(UiKit.Field("Type", _cboType, 105));
+            top.Controls.Add(_chkOp);
+            top.Controls.Add(UiKit.Field("Description", _txtDesc, 165));
+            var btnAdd = UiKit.Button("+ Add", ButtonKind.Primary, 95, OnAdd);
+            btnAdd.Margin = new Padding(6, 22, 0, 0);
+            top.Controls.Add(btnAdd);
+
+            _grid.Columns.Add("Type", "Type");
+            _grid.Columns.Add("Name", "Category Name");
+            _grid.Columns.Add("Op", "Operating?");
+            _grid.Columns.Add("Sys", "System?");
+            _grid.Columns.Add("Status", "Status");
+            _grid.Columns.Add("Desc", "Description");
+            _grid.Columns.Add(UiKit.GridButton("Toggle", "Toggle", 82));
+            _grid.CellContentClick += OnGridClick;
+
+            Body.Controls.Add(_grid);
+            Body.Controls.Add(top);
+            AddFooterButton("Close", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.OK);
+
+            Load += async (_, _) => await RefreshAsync();
+        }
+
+        private async Task RefreshAsync()
+        {
+            var list = await _api.GetExpenseCategoriesAsync();
+            _grid.Rows.Clear();
+            foreach (var c in list)
+            {
+                int idx = _grid.Rows.Add(c.CategoryType, c.CategoryName, c.IsOperating ? "Yes" : "No", c.IsSystem ? "System" : "Custom", c.IsActive ? "Active" : "Inactive", c.Description ?? "", c.IsSystem ? "Locked" : (c.IsActive ? "Disable" : "Enable"));
+                _grid.Rows[idx].Tag = c;
+            }
+        }
+
+        private async void OnAdd(object? sender, EventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_txtName.Text)) { Dialogs.Warn(this, "Enter category name."); return; }
+            try
+            {
+                await _api.AddExpenseCategoryAsync(_txtName.Text.Trim(), _txtDesc.Text.Trim(), _cboType.SelectedItem?.ToString() ?? "Expense", _chkOp.Checked);
+                _txtName.Clear(); _txtDesc.Clear();
+                await RefreshAsync();
+            }
+            catch (Exception ex) { Dialogs.Error(this, "Unable to add category.", ex); }
+        }
+
+        private async void OnGridClick(object? sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "Toggle") return;
+            if (_grid.Rows[e.RowIndex].Tag is not ExpenseCategory cat || cat.IsSystem) return;
+            try
+            {
+                await _api.ToggleExpenseCategoryActiveAsync(cat.ExpenseCategoryId);
+                await RefreshAsync();
+            }
+            catch (Exception ex) { Dialogs.Error(this, "Unable to toggle category.", ex); }
+        }
+    }
+
+    [System.ComponentModel.DesignerCategory("Code")]
+    public class BranchAllocationsDialog : DialogBase
+    {
+        private readonly FinanceApiService _api = new();
+        private readonly DataGridView _grid = UiKit.Grid();
+        private readonly Button _save;
+        private List<BranchExpenseAllocationRule> _rules = new();
+
+        public BranchAllocationsDialog() : base("Shared Head-Office Overhead Allocation Rules", 560, 420)
+        {
+            var note = UiKit.Label("Set percentage weights per branch for allocating shared head-office expenses (must total 100%).", 9f, Theme.Muted);
+            note.Dock = DockStyle.Top;
+            note.Height = 32;
+
+            _grid.ReadOnly = false;
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Branch", HeaderText = "Branch", ReadOnly = true });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Pct", HeaderText = "Allocation % (Editable)", ReadOnly = false });
+
+            Body.Controls.Add(_grid);
+            Body.Controls.Add(note);
+
+            _save = AddFooterButton("Save Allocation Rules", ButtonKind.Primary, OnSave, 180);
+            AddFooterButton("Cancel", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
+
+            Load += async (_, _) =>
+            {
+                _rules = await _api.GetBranchAllocationsAsync();
+                _grid.Rows.Clear();
+                foreach (var r in _rules)
+                {
+                    int idx = _grid.Rows.Add(r.BranchName, r.AllocationPercent.ToString("0.##"));
+                    _grid.Rows[idx].Tag = r.BranchId;
+                }
+            };
+        }
+
+        private async void OnSave(object? sender, EventArgs e)
+        {
+            var input = new UpdateBranchAllocationsDto();
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                if (row.Tag is not int bId) continue;
+                if (!decimal.TryParse(row.Cells["Pct"].Value?.ToString(), out decimal pct) || pct < 0)
+                {
+                    Dialogs.Warn(this, "All percentages must be valid non-negative numbers.");
+                    return;
+                }
+                input.Rules.Add(new BranchAllocationWeightInput { BranchId = bId, AllocationPercent = pct });
+            }
+
+            _save.Enabled = false;
+            try
+            {
+                await _api.UpdateBranchAllocationsAsync(input);
+                Dialogs.Info(this, "Branch expense allocation weights updated.");
+                DialogResult = DialogResult.OK;
+            }
+            catch (Exception ex) { Dialogs.Error(this, "Unable to save allocations.", ex); }
+            finally { _save.Enabled = true; }
         }
     }
 }

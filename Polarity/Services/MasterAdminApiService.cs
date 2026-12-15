@@ -83,7 +83,30 @@ namespace Polarity.Services
             GetAsync<CloudBackupStatusDto>($"admin/backup/cloud-status?checkConnection={checkConnection}");
 
         public Task<CloudBackupSyncResultDto> SyncMasterToCloudAsync() =>
-            SendAsync<CloudBackupSyncResultDto>(HttpMethod.Post, "admin/backup/sync-master", new { });
+            SendLongAsync<CloudBackupSyncResultDto>(HttpMethod.Post, "admin/backup/sync-master", new { });
+
+        public Task<MasterBiDto> GetMasterBiAsync() =>
+            GetAsync<MasterBiDto>("admin/bi");
+
+        public Task<List<Polarity.domain.entities.MasterAuditLog>> GetMasterAuditLogsAsync(
+            DateTime? from = null, DateTime? to = null, string? search = null, int take = 250) =>
+            GetAsync<List<Polarity.domain.entities.MasterAuditLog>>("admin/audit-logs" + Query(
+                ("from", from?.ToUniversalTime()),
+                ("to", to?.ToUniversalTime()),
+                ("search", search),
+                ("take", take)));
+
+        public Task<TenantDbHealthDto> TestTenantDbAsync(int companyId) =>
+            GetAsync<TenantDbHealthDto>($"test-tenant/{companyId}");
+    }
+
+    public class TenantDbHealthDto
+    {
+        public int CompanyId { get; set; }
+        public bool Healthy { get; set; }
+        public int ProductCount { get; set; }
+        public int BranchCount { get; set; }
+        public int SalesCount { get; set; }
     }
 }
 

@@ -21,7 +21,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet("pos/products")]
-        public async Task<IActionResult> GetPosProducts(int companyId, [FromQuery] string? search, [FromQuery] int? categoryId)
+        public async Task<IActionResult> GetPosProducts(int companyId, [FromQuery] string? search, [FromQuery] int? categoryId, [FromQuery] int? branchId)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var q =
@@ -39,7 +39,9 @@ namespace Polarity.api.Controllers
                     CategoryName = c != null ? c.CategoryName : null,
                     UnitPrice = p.UnitPrice,
                     HasImage = p.HasImage,
-                    QuantityOnHand = db.Inventories.Where(i => i.ProductId == p.ProductId).Sum(i => (decimal?)i.QuantityOnHand) ?? 0
+                    QuantityOnHand = branchId.HasValue && db.BranchInventories.Any(bi => bi.ProductId == p.ProductId)
+                        ? (db.BranchInventories.Where(bi => bi.BranchId == branchId.Value && bi.ProductId == p.ProductId).Select(bi => (decimal?)bi.QuantityOnHand).FirstOrDefault() ?? 0m)
+                        : (db.Inventories.Where(i => i.ProductId == p.ProductId).Sum(i => (decimal?)i.QuantityOnHand) ?? 0m)
                 };
 
             if (categoryId.HasValue) q = q.Where(x => x.CategoryId == categoryId);
@@ -70,11 +72,11 @@ namespace Polarity.api.Controllers
         [HttpGet("sales")]
         public async Task<IActionResult> ListSales(
             int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
-            [FromQuery] string? status, [FromQuery] string? search, [FromQuery] int? take)
+            [FromQuery] string? status, [FromQuery] string? search, [FromQuery] int? take, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var list = await new SalesService(db).ListSalesAsync(
-                from?.ToUniversalTime(), to?.ToUniversalTime(), status, search, take ?? 500);
+                from?.ToUniversalTime(), to?.ToUniversalTime(), status, search, take ?? 500, branchId);
             return Ok(list);
         }
 

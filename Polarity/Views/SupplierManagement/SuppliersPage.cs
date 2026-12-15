@@ -16,10 +16,17 @@ namespace Polarity.Ui
         public SuppliersPage()
             : base("Supplier Management", "Manage IT equipment suppliers and vendor contacts.")
         {
-            AddActions(
-                UiKit.Button("+ Add Supplier", ButtonKind.Primary, 145, OnAdd),
-                UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
-            );
+            if (Session.IsManagerOrAbove)
+            {
+                AddActions(
+                    UiKit.Button("+ Add Supplier", ButtonKind.Primary, 145, OnAdd),
+                    UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
+                );
+            }
+            else
+            {
+                AddActions(UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync()));
+            }
 
             _txtSearch = UiKit.SearchBox("Search supplier code, name, or contact…", 320);
             _txtSearch.TextChanged += (_, _) => ApplyFilter();
@@ -34,8 +41,11 @@ namespace Polarity.Ui
             _grid.Columns.Add("Vat", "VAT Status");
             _grid.Columns.Add("Status", "Status");
             UiKit.ColorStatusColumn(_grid, "Status");
-            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 76));
-            _grid.Columns.Add(UiKit.GridButton("Archive", "", 105));
+            if (Session.IsManagerOrAbove)
+            {
+                _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 76));
+                _grid.Columns.Add(UiKit.GridButton("Archive", "", 105));
+            }
             _grid.CellContentClick += OnGridClick;
 
             SetContent(_grid);
@@ -65,16 +75,25 @@ namespace Polarity.Ui
                 s.SupplierCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 (s.ContactPerson?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
 
-            _pager.SetRows(filtered.Select(s => new object[]
+            _pager.SetRows(filtered.Select(s =>
             {
-                s.SupplierCode, s.SupplierName, s.ContactPerson ?? "—",
-                s.ContactNumber ?? "—", s.EmailAddress ?? "—",
-                s.IsVatRegistered ? "VAT-Registered" : "Non-VAT",
-                s.IsActive ? "Active" : "Archived",
-                "Edit", s.IsActive ? "Archive" : "Restore"
+                var row = new List<object>
+                {
+                    s.SupplierCode, s.SupplierName, s.ContactPerson ?? "—",
+                    s.ContactNumber ?? "—", s.EmailAddress ?? "—",
+                    s.IsVatRegistered ? "VAT-Registered" : "Non-VAT",
+                    s.IsActive ? "Active" : "Archived"
+                };
+                if (Session.IsManagerOrAbove)
+                {
+                    row.Add("Edit");
+                    row.Add(s.IsActive ? "Archive" : "Restore");
+                }
+                return row.ToArray();
             }).ToList(), filtered.Select(s => (object?)s).ToList());
 
-            if (_items.Count == 0) ShowEmpty("No suppliers yet. Click '+ Add Supplier' to add one.");
+            if (_items.Count == 0) ShowEmpty("No suppliers yet.");
+            else if (filtered.Count == 0) ShowEmpty("No suppliers match your search.");
             else HideState();
         }
 

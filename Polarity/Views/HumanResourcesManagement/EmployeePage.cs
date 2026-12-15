@@ -47,25 +47,28 @@ namespace Polarity.Ui
             _grid = UiKit.Grid();
             _grid.Columns.Add("Code", "Employee ID");
             _grid.Columns.Add("Name", "Full Name");
+            _grid.Columns.Add("Branch", "Branch");
             _grid.Columns.Add("Dept", "Department");
             _grid.Columns.Add("Pos", "Position");
             _grid.Columns.Add("Phone", "Contact");
             _grid.Columns.Add("Salary", "Basic Salary");
             _grid.Columns.Add("Status", "Status");
 
-            _grid.Columns["Code"]!.FillWeight = 70;
-            _grid.Columns["Name"]!.FillWeight = 115;
-            _grid.Columns["Dept"]!.FillWeight = 85;
-            _grid.Columns["Pos"]!.FillWeight = 120;
-            _grid.Columns["Phone"]!.FillWeight = 80;
-            _grid.Columns["Salary"]!.FillWeight = 80;
-            _grid.Columns["Status"]!.FillWeight = 65;
+            _grid.Columns["Code"]!.FillWeight = 65;
+            _grid.Columns["Name"]!.FillWeight = 105;
+            _grid.Columns["Branch"]!.FillWeight = 75;
+            _grid.Columns["Dept"]!.FillWeight = 80;
+            _grid.Columns["Pos"]!.FillWeight = 110;
+            _grid.Columns["Phone"]!.FillWeight = 75;
+            _grid.Columns["Salary"]!.FillWeight = 75;
+            _grid.Columns["Status"]!.FillWeight = 68;
 
             UiKit.ColorStatusColumn(_grid, "Status");
 
-            _grid.Columns.Add(UiKit.GridButton("View", "Profile", 80));
-            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 70));
-            _grid.Columns.Add(UiKit.GridButton("Toggle", "", 116));
+            _grid.Columns.Add(UiKit.GridButton("View", "Profile", 70));
+            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 60));
+            _grid.Columns.Add(UiKit.GridButton("Separate", "Separate", 78));
+            _grid.Columns.Add(UiKit.GridButton("Toggle", "", 95));
             _grid.CellContentClick += OnGridClick;
 
             SetContent(_grid);
@@ -117,9 +120,10 @@ namespace Polarity.Ui
 
             _pager.SetRows(filtered.Select(e => new object[]
             {
-                e.EmployeeCode, e.FullName, e.DepartmentName ?? "—", e.Position,
+                e.EmployeeCode, e.FullName, e.BranchName ?? "Head Office", e.DepartmentName ?? "—", e.Position,
                 e.ContactNumber ?? "—", Theme.Money(e.BasicSalary), e.EmploymentStatus,
-                "Profile", "Edit", e.IsActive ? "Deactivate" : "Reactivate"
+                "Profile", "Edit", e.EmploymentStatus == EmploymentStatus.Terminated ? "Separated" : "Separate",
+                e.IsActive ? "Deactivate" : "Reactivate"
             }).ToList(), filtered.Select(e => (object?)e).ToList());
 
             if (_employees.Count == 0) ShowEmpty("No employees yet. Click '+ Add Employee' to add one.");
@@ -139,6 +143,16 @@ namespace Polarity.Ui
             else if (col == "Edit")
             {
                 using var dlg = new EmployeeFormDialog(emp);
+                if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+            }
+            else if (col == "Separate")
+            {
+                if (emp.EmploymentStatus == EmploymentStatus.Terminated)
+                {
+                    Dialogs.Info(this, $"{emp.FullName} is already marked Terminated (archived).");
+                    return;
+                }
+                using var dlg = new TerminateEmployeeDialog(emp);
                 if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
             }
             else if (col == "Toggle")

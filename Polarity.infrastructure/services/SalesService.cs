@@ -47,6 +47,9 @@ namespace Polarity.infrastructure.services
                 throw new BusinessRuleException(
                     $"Payment method must be one of: {string.Join(", ", PaymentMethods.All)}.");
 
+            if (request.PaymentMethod == PaymentMethods.Credit && !request.CustomerId.HasValue)
+                throw new BusinessRuleException("A customer must be selected when using Credit payment terms.");
+
             if (request.DiscountAmount < 0)
                 throw new BusinessRuleException("Discount cannot be negative.");
 
@@ -91,25 +94,29 @@ namespace Polarity.infrastructure.services
             }
 
             string? customerName = request.CustomerName?.Trim();
+            Customer? selectedCustomer = null;
             if (request.CustomerId.HasValue)
             {
-                var customer = await _db.Customers
+                selectedCustomer = await _db.Customers
                     .FirstOrDefaultAsync(c => c.CustomerId == request.CustomerId.Value)
                     ?? throw BusinessRuleException.NotFound("Customer not found.");
-                customerName = customer.CustomerName;
+                if (!selectedCustomer.IsActive)
+                    throw new BusinessRuleException($"Customer '{selectedCustomer.CustomerName}' is inactive.");
+                customerName = selectedCustomer.CustomerName;
             }
 
             // Prices always come from the database, never from the client.
             var items = lines.Select(l =>
             {
                 var p = products[l.ProductId];
+                decimal effectiveCost = p.AverageCost > 0 ? p.AverageCost : p.CostPrice;
                 return new SaleItem
                 {
                     ProductId = p.ProductId,
                     ProductCode = p.ProductCode,
                     ProductName = p.ProductName,
                     UnitPrice = p.UnitPrice,
-                    UnitCost = p.CostPrice,
+                    UnitCost = effectiveCost,
                     Quantity = l.Quantity,
                     LineTotal = Math.Round(p.UnitPrice * l.Quantity, 2)
                 };
@@ -155,6 +162,24 @@ namespace Polarity.infrastructure.services
                 change = 0;
             }
 
+            if (request.PaymentMethod == PaymentMethods.Credit && selectedCustomer != null)
+            {
+                if (selectedCustomer.CreditHold)
+                    throw new BusinessRuleException($"Customer '{selectedCustomer.CustomerName}' is on Credit Hold and cannot make credit purchases.");
+
+                if (selectedCustomer.CreditLimit > 0)
+                {
+                    decimal openAr = await _db.AccountsReceivable.AsNoTracking()
+                        .Where(a => a.CustomerId == selectedCustomer.CustomerId && a.Status != BalanceStatus.Paid)
+                        .SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0m;
+                    if (openAr + total > selectedCustomer.CreditLimit)
+                        throw new BusinessRuleException(
+                            $"Credit limit exceeded for '{selectedCustomer.CustomerName}'. Limit: ₱{selectedCustomer.CreditLimit:N2}, Open AR: ₱{openAr:N2}, Sale Total: ₱{total:N2}.");
+                }
+            }
+
+            int? effectiveBranchId = request.BranchId ?? actor.BranchId;
+
             var sale = new Sale
             {
                 SaleNumber = "TMP-" + Guid.NewGuid().ToString("N")[..20],
@@ -162,6 +187,7 @@ namespace Polarity.infrastructure.services
                 SaleDate = DateTime.UtcNow,
                 CustomerId = request.CustomerId,
                 CustomerName = string.IsNullOrWhiteSpace(customerName) ? null : customerName,
+                BranchId = effectiveBranchId,
                 Subtotal = subtotal,
                 DiscountAmount = discount,
                 TaxRate = effectiveTaxRate,
@@ -171,7 +197,7 @@ namespace Polarity.infrastructure.services
                 IsTaxInclusive = request.IsTaxInclusive,
                 PaymentMethod = request.PaymentMethod,
                 PaymentReference = request.PaymentReference?.Trim(),
-                AmountReceived = received,
+                AmountReceived = request.PaymentMethod == PaymentMethods.Credit ? 0m : received,
                 ChangeAmount = change,
                 Status = SaleStatus.Completed,
                 CashierUserId = actor.UserId,
@@ -192,26 +218,55 @@ namespace Polarity.infrastructure.services
                 {
                     await StockLedger.ChangeStockAsync(
                         _db, item.ProductId, -item.Quantity, StockMovementTypes.Sale, actor,
-                        "Sale", sale.SaleId, sale.SaleNumber);
+                        "Sale", sale.SaleId, sale.SaleNumber,
+                        unitCost: item.UnitCost, costAfter: item.UnitCost, branchId: effectiveBranchId);
+                }
+
+                if (sale.PaymentMethod == PaymentMethods.Credit && selectedCustomer != null)
+                {
+                    int termsDays = selectedCustomer.PaymentTermsDays > 0 ? selectedCustomer.PaymentTermsDays : 30;
+                    var ar = new AccountReceivable
+                    {
+                        ReferenceNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
+                        CustomerId = selectedCustomer.CustomerId,
+                        CustomerName = selectedCustomer.CustomerName,
+                        SaleId = sale.SaleId,
+                        BranchId = effectiveBranchId,
+                        IssueDate = sale.SaleDate,
+                        DueDate = sale.SaleDate.AddDays(termsDays),
+                        PaymentTerms = $"Net {termsDays}",
+                        TotalAmount = sale.Total,
+                        PaidAmount = 0m,
+                        Status = BalanceStatus.Unpaid,
+                        Notes = $"Credit sale {sale.SaleNumber}"
+                    };
+                    _db.AccountsReceivable.Add(ar);
+                    await _db.SaveChangesAsync();
+                    ar.ReferenceNumber = $"AR-{ar.IssueDate:yyyyMMdd}-{ar.AccountReceivableId:D5}";
                 }
 
                 _db.FinancialTransactions.Add(new FinancialTransaction
                 {
                     TransactionDate = sale.SaleDate,
                     TransactionType = FinancialTransactionTypes.Income,
-                    Category = "Sales",
+                    Category = "Sales Revenue",
                     Amount = sale.Total,
                     PaymentMethod = sale.PaymentMethod,
                     SourceType = SourceSale,
                     SourceId = sale.SaleId,
                     Reference = sale.SaleNumber,
                     Description = $"POS sale {sale.SaleNumber}",
+                    BranchId = effectiveBranchId,
                     CreatedByUserId = actor.UserId,
                     CreatedBy = actor.Name
                 });
 
-                StockLedger.Audit(_db, actor, "Sale Completed", "Sale", sale.SaleId.ToString(),
-                    $"{sale.SaleNumber} • {sale.Items.Count} line(s) • Total {sale.Total:N2} • {sale.PaymentMethod}");
+                AuditTrailService.Record(_db, actor, "Sale Completed", "Sale", sale.SaleId.ToString(),
+                    $"{sale.SaleNumber} • {sale.Items.Count} line(s) • Total {sale.Total:N2} • {sale.PaymentMethod}",
+                    module: "POS",
+                    transactionReference: sale.SaleNumber,
+                    newValues: AuditTrailService.Snapshot(new { sale.SaleNumber, sale.Total, sale.TaxAmount, sale.PaymentMethod, sale.CustomerName }),
+                    branchId: effectiveBranchId);
 
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -231,6 +286,7 @@ namespace Polarity.infrastructure.services
             catch
             {
                 await tx.RollbackAsync();
+                _db.ChangeTracker.Clear();
                 throw;
             }
         }
@@ -256,11 +312,25 @@ namespace Polarity.infrastructure.services
                     throw BusinessRuleException.Conflict(
                         "Sales with processed returns cannot be voided. Use a return instead.");
 
+                var linkedAr = await _db.AccountsReceivable.FirstOrDefaultAsync(a => a.SaleId == sale.SaleId);
+                if (linkedAr != null)
+                {
+                    if (linkedAr.PaidAmount > 0m)
+                        throw BusinessRuleException.Conflict($"Cannot void credit sale {sale.SaleNumber}: ₱{linkedAr.PaidAmount:N2} has already been collected on {linkedAr.ReferenceNumber}.");
+                    linkedAr.TotalAmount = 0m;
+                    linkedAr.Status = BalanceStatus.Paid;
+                    linkedAr.Notes = string.IsNullOrWhiteSpace(linkedAr.Notes)
+                        ? $"Voided: {request.Reason.Trim()}"
+                        : $"{linkedAr.Notes} [Voided: {request.Reason.Trim()}]";
+                }
+
+                int? branchId = sale.BranchId ?? actor.BranchId;
                 foreach (var item in sale.Items)
                 {
                     await StockLedger.ChangeStockAsync(
                         _db, item.ProductId, item.Quantity, StockMovementTypes.SaleVoid, actor,
-                        "Sale", sale.SaleId, sale.SaleNumber, request.Reason.Trim());
+                        "Sale", sale.SaleId, sale.SaleNumber, request.Reason.Trim(),
+                        unitCost: item.UnitCost, costAfter: item.UnitCost, branchId: branchId);
                 }
 
                 sale.Status = SaleStatus.Voided;
@@ -279,12 +349,19 @@ namespace Polarity.infrastructure.services
                     SourceId = sale.SaleId,
                     Reference = sale.SaleNumber,
                     Description = $"Void of {sale.SaleNumber}: {sale.VoidReason}",
+                    BranchId = branchId,
                     CreatedByUserId = actor.UserId,
                     CreatedBy = actor.Name
                 });
 
-                StockLedger.Audit(_db, actor, "Sale Voided", "Sale", sale.SaleId.ToString(),
-                    $"{sale.SaleNumber} • Total {sale.Total:N2} • Reason: {sale.VoidReason}");
+                AuditTrailService.Record(_db, actor, "Sale Voided", "Sale", sale.SaleId.ToString(),
+                    $"{sale.SaleNumber} • Total {sale.Total:N2} • Reason: {sale.VoidReason}",
+                    module: "POS",
+                    transactionReference: sale.SaleNumber,
+                    oldValues: AuditTrailService.Snapshot(new { Status = SaleStatus.Completed, sale.Total }),
+                    newValues: AuditTrailService.Snapshot(new { Status = SaleStatus.Voided }),
+                    reason: sale.VoidReason,
+                    branchId: branchId);
 
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -293,6 +370,7 @@ namespace Polarity.infrastructure.services
             catch
             {
                 await tx.RollbackAsync();
+                _db.ChangeTracker.Clear();
                 throw;
             }
         }
@@ -378,11 +456,14 @@ namespace Polarity.infrastructure.services
 
                 ret.ReturnNumber = $"RET-{ret.ReturnDate:yyyyMMdd}-{ret.SaleReturnId:D6}";
 
+                int? retBranchId = sale.BranchId ?? actor.BranchId;
                 foreach (var ri in ret.Items.Where(i => i.Restocked))
                 {
+                    var saleItem = sale.Items.FirstOrDefault(i => i.SaleItemId == ri.SaleItemId);
                     await StockLedger.ChangeStockAsync(
                         _db, ri.ProductId, ri.Quantity, StockMovementTypes.SaleReturn, actor,
-                        "SaleReturn", ret.SaleReturnId, ret.ReturnNumber, $"Return for {sale.SaleNumber}");
+                        "SaleReturn", ret.SaleReturnId, ret.ReturnNumber, $"Return for {sale.SaleNumber}",
+                        unitCost: saleItem?.UnitCost, costAfter: saleItem?.UnitCost, branchId: retBranchId);
                 }
 
                 _db.FinancialTransactions.Add(new FinancialTransaction
@@ -396,12 +477,18 @@ namespace Polarity.infrastructure.services
                     SourceId = ret.SaleReturnId,
                     Reference = ret.ReturnNumber,
                     Description = $"Refund for {sale.SaleNumber}: {ret.Reason}",
+                    BranchId = retBranchId,
                     CreatedByUserId = actor.UserId,
                     CreatedBy = actor.Name
                 });
 
-                StockLedger.Audit(_db, actor, "Sale Returned", "Sale", sale.SaleId.ToString(),
-                    $"{ret.ReturnNumber} for {sale.SaleNumber} • Refund {ret.RefundAmount:N2} • Reason: {ret.Reason}");
+                AuditTrailService.Record(_db, actor, "Sale Returned", "Sale", sale.SaleId.ToString(),
+                    $"{ret.ReturnNumber} for {sale.SaleNumber} • Refund {ret.RefundAmount:N2} • Reason: {ret.Reason}",
+                    module: "Sales",
+                    transactionReference: ret.ReturnNumber,
+                    newValues: AuditTrailService.Snapshot(new { ret.ReturnNumber, ret.RefundAmount, sale.Status }),
+                    reason: ret.Reason,
+                    branchId: retBranchId);
 
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -410,6 +497,7 @@ namespace Polarity.infrastructure.services
             catch
             {
                 await tx.RollbackAsync();
+                _db.ChangeTracker.Clear();
                 throw;
             }
         }
@@ -417,13 +505,14 @@ namespace Polarity.infrastructure.services
         // ------------------------------------------------------------------ QUERIES
 
         public async Task<List<SaleSummaryDto>> ListSalesAsync(
-            DateTime? fromUtc, DateTime? toUtc, string? status, string? search, int take)
+            DateTime? fromUtc, DateTime? toUtc, string? status, string? search, int take, int? branchId = null)
         {
             var q = _db.Sales.AsNoTracking().AsQueryable();
 
             if (fromUtc.HasValue) q = q.Where(s => s.SaleDate >= fromUtc.Value);
             if (toUtc.HasValue) q = q.Where(s => s.SaleDate < toUtc.Value);
             if (!string.IsNullOrWhiteSpace(status)) q = q.Where(s => s.Status == status);
+            if (branchId.HasValue) q = q.Where(s => s.BranchId == branchId.Value);
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var term = search.Trim();

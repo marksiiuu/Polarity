@@ -4,9 +4,11 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Polarity.api.DTOs;
 using Polarity.domain.entities;
+using Polarity.infrastructure.data;
 using Polarity.infrastructure.services;
 
 namespace Polarity.api.Controllers
@@ -20,15 +22,18 @@ namespace Polarity.api.Controllers
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly IConfiguration _configuration;
         private readonly TenantModuleService _moduleService;
+        private readonly MasterErpDbContext _masterDb;
 
         public AuthController(
             UserManager<ApplicationUser> userManager,
             IConfiguration configuration,
-            TenantModuleService moduleService)
+            TenantModuleService moduleService,
+            MasterErpDbContext masterDb)
         {
             _userManager = userManager;
             _configuration = configuration;
             _moduleService = moduleService;
+            _masterDb = masterDb;
         }
 
         [HttpPost("login")]
@@ -37,7 +42,7 @@ namespace Polarity.api.Controllers
             if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
                 return BadRequest("Email and password are required.");
 
-            var user = await _userManager.FindByEmailAsync(request.Email);
+            var user = await _userManager.FindByEmailAsync(request.Email.Trim());
             if (user == null || !user.IsActive)
                 return Unauthorized();
 
@@ -45,11 +50,26 @@ namespace Polarity.api.Controllers
             if (!passwordValid)
                 return Unauthorized();
 
+            string? companyName = null;
+            if (user.CompanyId.HasValue)
+            {
+                var company = await _masterDb.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.CompanyId == user.CompanyId.Value);
+                if (company == null || !company.IsActive)
+                    throw new BusinessRuleException("Your company account is currently inactive. Please contact the Super Admin.", 403);
+                companyName = company.CompanyName;
+
+                var activeSub = await _masterDb.TenantSubscriptions.AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.CompanyId == user.CompanyId.Value);
+                if (activeSub != null && (activeSub.Status == "Suspended" || activeSub.Status == "Cancelled"))
+                    throw new BusinessRuleException($"Your subscription is {activeSub.Status}. Please contact the Super Admin.", 403);
+            }
+
             string? jwtKey = _configuration["Jwt:Key"];
             if (string.IsNullOrWhiteSpace(jwtKey))
                 return Problem("JWT key is not configured.");
 
             var roles = await _userManager.GetRolesAsync(user);
+            var userClaims = await _userManager.GetClaimsAsync(user);
             var enabledModules = user.CompanyId.HasValue
                 ? await _moduleService.GetEnabledModulesAsync(user.CompanyId.Value)
                 : ErpModules.AllModules;
@@ -63,6 +83,12 @@ namespace Polarity.api.Controllers
 
             if (user.CompanyId.HasValue)
                 claims.Add(new Claim("CompanyId", user.CompanyId.Value.ToString()));
+
+            string? branchClaim = userClaims.FirstOrDefault(c => c.Type == "Branch")?.Value;
+            if (!string.IsNullOrWhiteSpace(branchClaim))
+                claims.Add(new Claim("Branch", branchClaim));
+            foreach (var extraClaim in userClaims.Where(c => c.Type is "BranchId" or "CanReleaseFinance"))
+                claims.Add(new Claim(extraClaim.Type, extraClaim.Value));
 
             foreach (var role in roles)
                 claims.Add(new Claim(ClaimTypes.Role, role));
@@ -80,6 +106,9 @@ namespace Polarity.api.Controllers
 
             string tokenString = new JwtSecurityTokenHandler().WriteToken(token);
 
+            int? branchIdVal = int.TryParse(userClaims.FirstOrDefault(c => c.Type == "BranchId")?.Value, out int bId) ? bId : null;
+            bool canReleaseFinance = userClaims.Any(c => c.Type == "CanReleaseFinance" && c.Value.Equals("true", StringComparison.OrdinalIgnoreCase));
+
             return Ok(new
             {
                 token = tokenString,
@@ -88,6 +117,10 @@ namespace Polarity.api.Controllers
                 fullName = user.FullName,
                 email = user.Email,
                 companyId = user.CompanyId,
+                companyName,
+                branch = branchClaim,
+                branchId = branchIdVal,
+                canReleaseFinance,
                 roles,
                 mustChangePassword = user.MustChangePassword,
                 enabledModules

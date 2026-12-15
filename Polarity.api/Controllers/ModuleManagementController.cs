@@ -39,7 +39,7 @@ namespace Polarity.api.Controllers
                 {
                     bool isCore = ErpModules.CoreModules.Contains(key);
                     var row = modules.FirstOrDefault(m => m.CompanyId == c.CompanyId && m.ModuleKey == key);
-                    return new TenantModuleInfoDto(key, isCore, isCore || (row?.IsEnabled ?? true));
+                    return new TenantModuleInfoDto(key, isCore, isCore || (row?.IsEnabled ?? false));
                 }).ToList();
 
                 return new CompanyModulesDto(c.CompanyId, c.CompanyCode, c.CompanyName, c.EnterpriseTier, list);
@@ -54,7 +54,14 @@ namespace Polarity.api.Controllers
             if (!ErpModules.AllModules.Contains(req.ModuleKey))
                 throw new BusinessRuleException("Unknown module key.");
 
+            var prev = await _moduleService.IsModuleEnabledAsync(companyId, req.ModuleKey);
             await _moduleService.SetModuleEnabledAsync(companyId, req.ModuleKey, req.IsEnabled);
+            AuditTrailService.RecordMaster(
+                _masterDb, User.ToActor(), "Tenant Module Updated", "Master Admin", "TenantModule",
+                companyId.ToString(), req.ModuleKey,
+                oldValues: AuditTrailService.Snapshot(new { req.ModuleKey, IsEnabled = prev }),
+                newValues: AuditTrailService.Snapshot(new { req.ModuleKey, req.IsEnabled }));
+            await _masterDb.SaveChangesAsync();
             return NoContent();
         }
     }

@@ -14,6 +14,14 @@ namespace Polarity.infrastructure.services
             _masterDb = masterDb;
         }
 
+        public static void InvalidateCache(int? companyId = null)
+        {
+            if (companyId.HasValue)
+                _cache.TryRemove(companyId.Value, out _);
+            else
+                _cache.Clear();
+        }
+
         public async Task<TenantDatabaseInfo> GetDatabaseInfoAsync(int companyId)
         {
             if (_cache.TryGetValue(companyId, out var cached))
@@ -21,12 +29,23 @@ namespace Polarity.infrastructure.services
 
             var tenantDatabase = await _masterDb.CompanyDatabases
                 .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.IsActive);
+                .Include(x => x.Company)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.IsActive && x.Company != null && x.Company.IsActive);
 
             if (tenantDatabase == null)
             {
                 throw new InvalidOperationException(
                     $"No active tenant database found for CompanyId {companyId}.");
+            }
+
+            var sub = await _masterDb.TenantSubscriptions
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.CompanyId == companyId);
+            if (sub != null && (sub.Status.Equals("Suspended", StringComparison.OrdinalIgnoreCase) ||
+                                sub.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new BusinessRuleException(
+                    $"Access denied: this company's subscription is '{sub.Status}'. Contact Super Admin.", 403);
             }
 
             var info = new TenantDatabaseInfo

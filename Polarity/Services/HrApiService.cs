@@ -26,6 +26,19 @@ namespace Polarity.Services
         public Task<Employee> ToggleEmployeeActiveAsync(int id) =>
             SendAsync<Employee>(HttpMethod.Put, Tenant($"employees/{id}/toggle-active"));
 
+        public Task<Employee> TerminateEmployeeAsync(
+            int id, string eventType, DateTime separationDate, string reason, string explanation,
+            string? approvedBy = null, string? supportingDoc = null) =>
+            SendAsync<Employee>(HttpMethod.Post, Tenant($"employees/{id}/terminate"), new
+            {
+                EventType = eventType,
+                SeparationDate = separationDate,
+                TerminationReason = reason,
+                Explanation = explanation,
+                ApprovedBy = approvedBy,
+                SupportingDocumentName = supportingDoc
+            });
+
         public Task<List<EmploymentHistory>> GetEmployeeHistoryAsync(int id) =>
             GetAsync<List<EmploymentHistory>>(Tenant($"employees/{id}/history"));
 

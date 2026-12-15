@@ -11,8 +11,8 @@ namespace Polarity.Services
         public async Task<List<Product>> GetProductsAsync() =>
             await GetAsync<List<Product>>(Tenant("products")) ?? new List<Product>();
 
-        public async Task<List<Inventory>> GetInventoryAsync() =>
-            await GetAsync<List<Inventory>>(Tenant("inventory")) ?? new List<Inventory>();
+        public async Task<List<Inventory>> GetInventoryAsync(int? branchId = null) =>
+            await GetAsync<List<Inventory>>(Tenant("inventory") + Query(("branchId", branchId))) ?? new List<Inventory>();
 
         public Task<Product?> AddProductAsync(Product product) =>
             SendAsync<Product?>(HttpMethod.Post, Tenant("products"), product);

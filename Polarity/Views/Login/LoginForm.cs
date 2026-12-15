@@ -324,11 +324,11 @@ namespace Polarity
             try
             {
                 AuthApiService authService = new AuthApiService();
-                LoginResponse? result = await authService.LoginAsync(email, password);
+                var (result, loginError) = await authService.LoginWithDetailsAsync(email, password);
 
                 if (result == null)
                 {
-                    MessageBox.Show("Invalid email or password.", "Login Failed",
+                    MessageBox.Show(loginError ?? "Invalid email or password.", "Login Failed",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }

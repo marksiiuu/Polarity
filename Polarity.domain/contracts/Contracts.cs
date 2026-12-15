@@ -30,6 +30,7 @@ namespace Polarity.domain.contracts
         public string? PaymentReference { get; set; }
         public decimal AmountReceived { get; set; }
         public string? Notes { get; set; }
+        public int? BranchId { get; set; }
     }
 
     public class CreateSaleItemRequest
@@ -101,6 +102,7 @@ namespace Polarity.domain.contracts
         /// <summary>Signed change: positive adds stock, negative removes stock.</summary>
         public decimal QuantityChange { get; set; }
         public string Reason { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
     }
 
     // ---------------- Dashboard ----------------
@@ -126,6 +128,11 @@ namespace Polarity.domain.contracts
         public decimal? MonthlyExpenses { get; set; }
         public decimal? LatestPayrollTotal { get; set; }
         public int? ActiveBranches { get; set; }
+        public int? PendingApprovals { get; set; }
+        public int? OverdueApprovals { get; set; }
+        public int? ApprovedApprovals { get; set; }
+        public decimal? GrossProfitThisMonth { get; set; }
+        public decimal? NetProfitThisMonth { get; set; }
 
         public List<MonthlySalesPoint> MonthlySales { get; set; } = new();
         public List<TopProductPoint> TopProducts { get; set; } = new();
@@ -172,6 +179,161 @@ namespace Polarity.domain.contracts
         public string ProductName { get; set; } = string.Empty;
         public decimal QuantityOnHand { get; set; }
         public decimal ReorderLevel { get; set; }
+    }
+
+    // ---------------- Audit Trail & Approvals ----------------
+
+    public class AuditLogItemDto
+    {
+        public long AuditLogId { get; set; }
+        public DateTime Timestamp { get; set; }
+        public string? UserId { get; set; }
+        public string? UserName { get; set; }
+        public string Action { get; set; } = string.Empty;
+        public string Module { get; set; } = string.Empty;
+        public string EntityType { get; set; } = string.Empty;
+        public string? EntityId { get; set; }
+        public string? TransactionReference { get; set; }
+        public string? OldValues { get; set; }
+        public string? NewValues { get; set; }
+        public string? Reason { get; set; }
+        public int? BranchId { get; set; }
+        public string? BranchName { get; set; }
+        public string? Details { get; set; }
+    }
+
+    public class StockMovementTimelineItemDto
+    {
+        public long StockMovementId { get; set; }
+        public DateTime MovementDate { get; set; }
+        public string MovementType { get; set; } = string.Empty;
+        public int ProductId { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public decimal Quantity { get; set; }
+        public decimal QuantityAfter { get; set; }
+        public string? ReferenceNumber { get; set; }
+        public string? PerformedBy { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    public class TransactionTimelineDto
+    {
+        public string EntityType { get; set; } = string.Empty;
+        public string EntityId { get; set; } = string.Empty;
+        public string? TransactionReference { get; set; }
+        public List<AuditLogItemDto> AuditEntries { get; set; } = new();
+        public List<ApprovalHistoryItemDto> ApprovalHistory { get; set; } = new();
+        public List<StockMovementTimelineItemDto> StockMovements { get; set; } = new();
+    }
+
+    public class ApprovalDecisionRequest
+    {
+        public string Action { get; set; } = "Approve"; // Approve, Reject, Return
+        public string? Remarks { get; set; }
+    }
+
+    public class ApprovalHistoryItemDto
+    {
+        public long ApprovalHistoryId { get; set; }
+        public int Stage { get; set; }
+        public string Action { get; set; } = string.Empty;
+        public string ApproverName { get; set; } = string.Empty;
+        public string ApproverRole { get; set; } = string.Empty;
+        public string PreviousStatus { get; set; } = string.Empty;
+        public string NewStatus { get; set; } = string.Empty;
+        public string? Remarks { get; set; }
+        public DateTime Timestamp { get; set; }
+        public decimal DurationHours { get; set; }
+    }
+
+    public class ApprovalRequestItemDto
+    {
+        public int ApprovalRequestId { get; set; }
+        public string Module { get; set; } = string.Empty;
+        public string EntityType { get; set; } = string.Empty;
+        public string EntityId { get; set; } = string.Empty;
+        public string TransactionReference { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public int CurrentStage { get; set; }
+        public int TotalStages { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string CurrentResponsibleRole { get; set; } = string.Empty;
+        public string RequestedBy { get; set; } = string.Empty;
+        public DateTime SubmittedAt { get; set; }
+        public DateTime? DueAt { get; set; }
+        public bool IsOverdue { get; set; }
+        public decimal PendingHours { get; set; }
+        public string? LastActionBy { get; set; }
+        public DateTime? LastActionAt { get; set; }
+        public string? Remarks { get; set; }
+        public int? BranchId { get; set; }
+        public List<ApprovalHistoryItemDto> History { get; set; } = new();
+    }
+
+    public class ApprovalBreakdownDto
+    {
+        public string Key { get; set; } = string.Empty;
+        public int Total { get; set; }
+        public int Approved { get; set; }
+        public int Pending { get; set; }
+        public int RejectedOrReturned { get; set; }
+        public decimal AvgDurationHours { get; set; }
+    }
+
+    public class ApprovalSummaryDto
+    {
+        public int TotalSubmitted { get; set; }
+        public int Pending { get; set; }
+        public int Approved { get; set; }
+        public int Rejected { get; set; }
+        public int Returned { get; set; }
+        public int Cancelled { get; set; }
+        public int OverdueCount { get; set; }
+        public decimal AverageApprovalHours { get; set; }
+        public List<ApprovalBreakdownDto> ByModule { get; set; } = new();
+        public List<ApprovalBreakdownDto> ByApprover { get; set; } = new();
+    }
+
+    // ---------------- Master BI ----------------
+
+    public class MasterBiDto
+    {
+        public int TotalTenants { get; set; }
+        public int ActiveTenants { get; set; }
+        public int TrialTenants { get; set; }
+        public int PastDueTenants { get; set; }
+        public int SuspendedOrCancelledTenants { get; set; }
+        public decimal MonthlyRecurringRevenue { get; set; }
+        public decimal AnnualRunRate { get; set; }
+        public int TotalUsers { get; set; }
+        public int TotalSeatCapacity { get; set; }
+        public decimal SeatUtilizationPercent { get; set; }
+        public List<MasterPlanMetricDto> PlanBreakdown { get; set; } = new();
+        public List<MasterTenantHealthDto> TenantMetrics { get; set; } = new();
+    }
+
+    public class MasterPlanMetricDto
+    {
+        public string PlanName { get; set; } = string.Empty;
+        public int TenantCount { get; set; }
+        public decimal Mrr { get; set; }
+        public int ActiveUsers { get; set; }
+    }
+
+    public class MasterTenantHealthDto
+    {
+        public int CompanyId { get; set; }
+        public string CompanyCode { get; set; } = string.Empty;
+        public string CompanyName { get; set; } = string.Empty;
+        public string PlanName { get; set; } = string.Empty;
+        public string BillingCycle { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public decimal MonthlyPrice { get; set; }
+        public int UserCount { get; set; }
+        public int MaxUsers { get; set; }
+        public int EnabledModuleCount { get; set; }
+        public DateTime RenewalDate { get; set; }
+        public bool IsActive { get; set; }
     }
 }
 

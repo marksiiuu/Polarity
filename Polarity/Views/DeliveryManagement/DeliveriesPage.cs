@@ -37,7 +37,7 @@ namespace Polarity.Ui
             );
 
             _cboType = UiKit.Combo(175);
-            _cboType.Items.AddRange(new object[] { "All Types", DeliveryTypes.InboundProcurement, DeliveryTypes.OutboundCustomer });
+            _cboType.Items.AddRange(new object[] { "All Types", DeliveryTypes.InboundProcurement, DeliveryTypes.BranchTransfer, DeliveryTypes.OutboundCustomer });
             _cboType.SelectedIndex = 0;
             _cboType.SelectedIndexChanged += async (_, _) => await LoadAsync();
 
@@ -76,7 +76,7 @@ namespace Polarity.Ui
             {
                 string? status = _cboStatus.SelectedIndex <= 0 ? null : _cboStatus.SelectedItem?.ToString();
                 string? deliveryType = _cboType.SelectedIndex <= 0 ? null : _cboType.SelectedItem?.ToString();
-                var delivTask = _api.GetDeliveriesAsync(status, _txtSearch.Text.Trim(), deliveryType);
+                var delivTask = _api.GetDeliveriesAsync(status, _txtSearch.Text.Trim(), deliveryType, Session.ActiveBranchId);
                 var empTask = LoadEmployeesSafeAsync();
                 var custTask = LoadCustomersSafeAsync();
                 await Task.WhenAll(delivTask, empTask, custTask);
@@ -93,14 +93,19 @@ namespace Polarity.Ui
                 _pager.SetRows(list.Select(d =>
                 {
                     bool isInbound = d.DeliveryType == DeliveryTypes.InboundProcurement;
-                    string typeLabel = isInbound ? "Inbound PO" : "Outbound";
-                    string refNum = isInbound ? (d.PoNumber ?? "—") : (d.SaleNumber ?? "—");
-                    string party = isInbound ? (d.SupplierName ?? d.CustomerName) : d.CustomerName;
+                    bool isTransfer = d.DeliveryType == DeliveryTypes.BranchTransfer;
+                    string typeLabel = isInbound ? "Inbound PO" : (isTransfer ? "Branch Transfer" : "Outbound");
+                    string refNum = isInbound
+                        ? (d.PoNumber ?? "—")
+                        : (isTransfer ? $"{d.TransferProductName} x{d.TransferQuantity:0.##}" : (d.SaleNumber ?? "—"));
+                    string party = isTransfer
+                        ? $"{d.SupplierName ?? "Main"} -> {d.CustomerName}"
+                        : (isInbound ? (d.SupplierName ?? d.CustomerName) : d.CustomerName);
                     string delayTxt = d.IsDelayed
                         ? (d.DelayDiscountAmount > 0m ? $"Delayed (-{Theme.Money(d.DelayDiscountAmount)})" : "Delayed")
                         : "On Schedule";
                     string recBy = d.ReceivedBy ?? d.ProofOfDelivery ?? "—";
-                    string act = isInbound
+                    string act = (isInbound || isTransfer)
                         ? (d.Status is DeliveryStatus.Pending or DeliveryStatus.InTransit ? "Receive" : "View")
                         : "Update";
                     return new object[]
@@ -143,6 +148,12 @@ namespace Polarity.Ui
             if (d.DeliveryType == DeliveryTypes.InboundProcurement)
             {
                 using var dlg = new ReceivePoDeliveryDialog(d, _employees);
+                if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+                return;
+            }
+            if (d.DeliveryType == DeliveryTypes.BranchTransfer)
+            {
+                using var dlg = new ReceiveBranchTransferDialog(d, _employees);
                 if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
                 return;
             }
@@ -572,6 +583,73 @@ namespace Polarity.Ui
                     DialogResult = DialogResult.OK;
                 }
                 catch (Exception ex) { Dialogs.Error(this, "Unable to receive delivery into inventory.", ex); }
+                finally { _btnReceive.Enabled = true; }
+            }
+        }
+
+        [System.ComponentModel.DesignerCategory("Code")]
+        private sealed class ReceiveBranchTransferDialog : DialogBase
+        {
+            private readonly OperationsApiService _api = new();
+            private readonly DeliveryOrder _delivery;
+            private readonly ComboBox _cboReceiver = UiKit.Combo(400);
+            private readonly TextBox _txtProof = UiKit.TextBox("Proof / receiving note", 400);
+            private readonly Button _btnReceive;
+
+            public ReceiveBranchTransferDialog(DeliveryOrder delivery, List<Employee> employees)
+                : base($"Branch Transfer — {delivery.DeliveryNumber}", 490, 410)
+            {
+                _delivery = delivery;
+                bool canReceive = delivery.Status is DeliveryStatus.Pending or DeliveryStatus.InTransit;
+
+                var info = UiKit.Label(
+                    $"Item: {delivery.TransferProductName ?? delivery.OrderDetails}  (Qty: {delivery.TransferQuantity?.ToString("0.##") ?? "—"})\r\n" +
+                    $"From: {delivery.SupplierName ?? "Main Branch"}\r\n" +
+                    $"To Branch: {delivery.CustomerName}\r\n" +
+                    $"Driver: {delivery.AssignedPersonnel ?? "Unassigned"}   |   Status: {delivery.Status}",
+                    9.5f, Theme.Text, false);
+                info.MaximumSize = new Size(420, 0);
+                info.AutoSize = true;
+
+                _cboReceiver.Items.Add(Session.Current.FullName);
+                foreach (var emp in employees)
+                {
+                    if (!string.Equals(emp.FullName, Session.Current.FullName, StringComparison.OrdinalIgnoreCase))
+                        _cboReceiver.Items.Add(emp.FullName);
+                }
+                _cboReceiver.SelectedIndex = 0;
+                _cboReceiver.Enabled = canReceive;
+
+                _txtProof.Text = delivery.ProofOfDelivery ?? "";
+                _txtProof.Enabled = canReceive;
+
+                var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+                stack.Controls.Add(info);
+                stack.Controls.Add(UiKit.Field("Received By *", _cboReceiver, 400));
+                stack.Controls.Add(UiKit.Field("Proof / Receiving Notes", _txtProof, 400));
+                Body.Controls.Add(stack);
+
+                _btnReceive = AddFooterButton("Confirm Branch Receipt", ButtonKind.Primary, OnConfirm, 195);
+                _btnReceive.Visible = canReceive;
+                AddFooterButton("Close", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
+            }
+
+            private async void OnConfirm(object? sender, EventArgs e)
+            {
+                _btnReceive.Enabled = false;
+                try
+                {
+                    var receiver = _cboReceiver.SelectedItem?.ToString() ?? Session.Current.FullName;
+                    var res = await _api.ReceiveBranchTransferAsync(_delivery.DeliveryOrderId, new ReceiveBranchTransferDto
+                    {
+                        ReceivedBy = receiver,
+                        ProofOfDelivery = _txtProof.Text.Trim(),
+                        Notes = _txtProof.Text.Trim()
+                    });
+                    Dialogs.Info(this, $"Received {res.TransferProductName} x{res.TransferQuantity:0.##} into {res.CustomerName}.");
+                    DialogResult = DialogResult.OK;
+                }
+                catch (Exception ex) { Dialogs.Error(this, "Unable to receive branch transfer.", ex); }
                 finally { _btnReceive.Enabled = true; }
             }
         }

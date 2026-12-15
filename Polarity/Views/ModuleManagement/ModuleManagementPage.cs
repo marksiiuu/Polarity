@@ -76,6 +76,9 @@ namespace Polarity.Ui
             var (companyId, mod) = item;
             if (mod.IsCore)
             {
+                _grid.CancelEdit();
+                _grid.Rows[e.RowIndex].Cells["Enabled"].Value = true;
+                _grid.EndEdit();
                 Dialogs.Warn(this, "Core modules cannot be disabled.");
                 return;
             }

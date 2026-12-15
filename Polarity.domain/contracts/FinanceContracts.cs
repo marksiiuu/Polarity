@@ -4,11 +4,18 @@ namespace Polarity.domain.contracts
     {
         public decimal TotalIncome { get; set; }
         public decimal TotalExpenses { get; set; }
-        public decimal NetCashFlow => TotalIncome - TotalExpenses;
+        public decimal NetCashFlow => CashInflow - CashOutflow;
+        public decimal TotalRevenue { get; set; }
+        public decimal CostOfGoodsSold { get; set; }
+        public decimal GrossProfit => TotalRevenue - CostOfGoodsSold;
+        public decimal NetProfit { get; set; }
+        public decimal CashInflow { get; set; }
+        public decimal CashOutflow { get; set; }
         public decimal OutstandingPayables { get; set; }
         public decimal OutstandingReceivables { get; set; }
         public List<CashFlowPoint> MonthlyCashFlow { get; set; } = new();
         public List<CategoryTotal> ExpenseBreakdown { get; set; } = new();
+        public List<CategoryTotal> IncomeBreakdown { get; set; } = new();
     }
 
     public class CashFlowPoint
@@ -34,9 +41,23 @@ namespace Polarity.domain.contracts
         public string PaymentMethod { get; set; } = "Cash";
         public string? Reference { get; set; }
         public string Description { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
+        public bool IsSharedOverhead { get; set; }
 
         /// <summary>Optional billing month tag (yyyy-MM) for monthly Tax / VAT payments.</summary>
         public string? TaxPeriod { get; set; }
+    }
+
+    public class RecordIncomeDto
+    {
+        public string ClientReference { get; set; } = string.Empty;
+        public DateTime TransactionDate { get; set; } = DateTime.UtcNow;
+        public string Category { get; set; } = "Service Revenue"; // Sales Revenue, Service Revenue, Other Income, Interest Income
+        public decimal Amount { get; set; }
+        public string PaymentMethod { get; set; } = "Cash";
+        public string? Reference { get; set; }
+        public string Description { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
     }
 
     public class CreatePayableDto
@@ -44,6 +65,8 @@ namespace Polarity.domain.contracts
         public int? SupplierId { get; set; }
         public string SupplierName { get; set; } = string.Empty;
         public DateTime DueDate { get; set; } = DateTime.UtcNow.AddDays(30);
+        public string? PaymentTerms { get; set; }
+        public int? BranchId { get; set; }
         public decimal TotalAmount { get; set; }
         public string? Notes { get; set; }
     }
@@ -53,6 +76,8 @@ namespace Polarity.domain.contracts
         public int? CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public DateTime DueDate { get; set; } = DateTime.UtcNow.AddDays(30);
+        public string? PaymentTerms { get; set; }
+        public int? BranchId { get; set; }
         public decimal TotalAmount { get; set; }
         public string? Notes { get; set; }
     }
@@ -212,6 +237,106 @@ namespace Polarity.domain.contracts
         public List<Polarity.domain.entities.TaxPayment> Payments { get; set; } = new();
         public Polarity.domain.entities.TaxConfiguration ActiveConfiguration { get; set; } = new();
         public List<Polarity.domain.entities.TaxConfiguration> ConfigurationHistory { get; set; } = new();
+    }
+
+    // ---------------- Product Costing, Aging & Branch Profitability ----------------
+
+    public class ProductProfitabilityDto
+    {
+        public int ProductId { get; set; }
+        public string ProductCode { get; set; } = string.Empty;
+        public string ProductName { get; set; } = string.Empty;
+        public string CostingMethod { get; set; } = "WeightedAverage";
+        public decimal CurrentInventoryCost { get; set; }
+        public decimal LastPurchaseCost { get; set; }
+        public decimal SellingPrice { get; set; }
+        public decimal QuantityOnHand { get; set; }
+        public decimal UnitsSold { get; set; }
+        public decimal TotalSalesRevenue { get; set; }
+        public decimal TotalCogs { get; set; }
+        public decimal GrossProfit => TotalSalesRevenue - TotalCogs;
+        public decimal ProfitPerUnit => SellingPrice - CurrentInventoryCost;
+        public decimal ProfitMarginPercent => SellingPrice > 0 ? Math.Round(ProfitPerUnit * 100m / SellingPrice, 2) : 0m;
+        public decimal MarkupPercent => CurrentInventoryCost > 0 ? Math.Round(ProfitPerUnit * 100m / CurrentInventoryCost, 2) : 0m;
+    }
+
+    public class AgingItemDto
+    {
+        public int Id { get; set; }
+        public string TargetType { get; set; } = "AR"; // AR or AP
+        public string ReferenceNumber { get; set; } = string.Empty;
+        public string PartyName { get; set; } = string.Empty;
+        public DateTime IssueDate { get; set; }
+        public DateTime DueDate { get; set; }
+        public string? PaymentTerms { get; set; }
+        public decimal TotalAmount { get; set; }
+        public decimal PaidAmount { get; set; }
+        public decimal Balance => Math.Max(0m, TotalAmount - PaidAmount);
+        public int DaysOverdue { get; set; }
+        public string AgingBucket { get; set; } = "Current";
+        public string Status { get; set; } = string.Empty;
+    }
+
+    public class ArApAgingSummaryDto
+    {
+        public decimal Current { get; set; }
+        public decimal Days1To30 { get; set; }
+        public decimal Days31To60 { get; set; }
+        public decimal Days61To90 { get; set; }
+        public decimal Days90Plus { get; set; }
+        public decimal TotalOutstanding => Current + Days1To30 + Days31To60 + Days61To90 + Days90Plus;
+        public int OverdueCount { get; set; }
+        public List<AgingItemDto> Items { get; set; } = new();
+    }
+
+    public class BranchProfitabilityDto
+    {
+        public int? BranchId { get; set; }
+        public string BranchCode { get; set; } = string.Empty;
+        public string BranchName { get; set; } = string.Empty;
+        public decimal SalesRevenue { get; set; }
+        public decimal OtherIncome { get; set; }
+        public decimal TotalRevenue => SalesRevenue + OtherIncome;
+        public decimal CostOfGoodsSold { get; set; }
+        public decimal GrossProfit => TotalRevenue - CostOfGoodsSold;
+        public decimal OperatingExpenses { get; set; }
+        public decimal PayrollExpenses { get; set; }
+        public decimal AllocatedSharedExpenses { get; set; }
+        public decimal TotalExpenses => OperatingExpenses + PayrollExpenses + AllocatedSharedExpenses;
+        public decimal NetProfit => GrossProfit - TotalExpenses;
+        public decimal ProfitMarginPercent => TotalRevenue > 0 ? Math.Round(NetProfit * 100m / TotalRevenue, 2) : 0m;
+        public int SalesCount { get; set; }
+    }
+
+    public class UpdateBranchAllocationsDto
+    {
+        public List<BranchAllocationWeightInput> Rules { get; set; } = new();
+    }
+
+    public class BranchAllocationWeightInput
+    {
+        public int BranchId { get; set; }
+        public decimal AllocationPercent { get; set; }
+    }
+
+    // ---------------- Payroll Release & Statutory Contributions ----------------
+
+    public class ReleasePayrollDto
+    {
+        public string PaymentMethod { get; set; } = "Bank Transfer";
+        public string ReleaseReference { get; set; } = string.Empty;
+        public DateTime? ReleaseDate { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    public class CreateEmployeeLoanDto
+    {
+        public int EmployeeId { get; set; }
+        public string LoanType { get; set; } = "Cash Advance";
+        public decimal PrincipalAmount { get; set; }
+        public decimal InstallmentAmount { get; set; }
+        public DateTime? GrantedDate { get; set; }
+        public string? Notes { get; set; }
     }
 }
 

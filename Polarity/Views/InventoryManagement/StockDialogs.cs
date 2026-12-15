@@ -66,7 +66,7 @@ namespace Polarity.Ui
             _btnSave.Enabled = false;
             try
             {
-                await _catalog.AdjustStockAsync(_product.ProductId, delta, _txtReason.Text.Trim());
+                await _catalog.AdjustStockAsync(_product.ProductId, delta, _txtReason.Text.Trim(), Session.ActiveBranchId);
                 DialogResult = DialogResult.OK;
             }
             catch (Exception ex)
@@ -175,7 +175,7 @@ namespace Polarity.Ui
             {
                 try
                 {
-                    var rows = await _catalog.GetMovementsAsync(productId);
+                    var rows = await _catalog.GetMovementsAsync(productId, branchId: Session.ActiveBranchId);
                     _grid.Rows.Clear();
                     foreach (var r in rows)
                     {

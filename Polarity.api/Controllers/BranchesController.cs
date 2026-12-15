@@ -7,6 +7,17 @@ using Polarity.infrastructure.services;
 
 namespace Polarity.api.Controllers
 {
+    public record TransferBranchStockRequest(
+        int FromBranchId,
+        int ToBranchId,
+        int ProductId,
+        decimal Quantity,
+        string? Notes,
+        bool ViaDelivery = false,
+        string? AssignedPersonnel = null,
+        DateTime? ScheduledDate = null,
+        int? PurchaseRequestId = null);
+
     [ApiController]
     [Route("tenant/{companyId:int}/branches")]
     [Authorize(Policy = Policies.TenantAccess)]
@@ -14,10 +25,12 @@ namespace Polarity.api.Controllers
     public class BranchesController : ControllerBase
     {
         private readonly ITenantDbContextFactory _factory;
+        private readonly TenantModuleService _moduleService;
 
-        public BranchesController(ITenantDbContextFactory factory)
+        public BranchesController(ITenantDbContextFactory factory, TenantModuleService moduleService)
         {
             _factory = factory;
+            _moduleService = moduleService;
         }
 
         [HttpGet]
@@ -25,7 +38,10 @@ namespace Polarity.api.Controllers
         public async Task<IActionResult> GetBranches(int companyId)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await db.Branches.AsNoTracking().OrderBy(b => b.BranchName).ToListAsync());
+            return Ok(await db.Branches.AsNoTracking()
+                .OrderByDescending(b => b.IsHeadOffice)
+                .ThenBy(b => b.BranchId)
+                .ToListAsync());
         }
 
         [HttpPost]
@@ -43,10 +59,14 @@ namespace Polarity.api.Controllers
                 BranchName = branch.BranchName.Trim(),
                 Address = branch.Address?.Trim(),
                 ContactNumber = ContactValidator.NormalizeOrThrow(branch.ContactNumber),
+                ManagerName = branch.ManagerName?.Trim(),
+                IsHeadOffice = branch.IsHeadOffice,
                 IsActive = true
             };
+            await new BranchTransferService(db).EnsureSingleMainBranchOnSaveAsync(entity, isCreate: true);
             db.Branches.Add(entity);
-            StockLedger.Audit(db, User.ToActor(), "Branch Created", "Branch", entity.BranchCode, entity.BranchName);
+            AuditTrailService.Record(db, User.ToActor(), "Branch Created", "Branch", entity.BranchCode, entity.BranchName,
+                module: "Branches", transactionReference: entity.BranchCode, branchId: entity.BranchId);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Created($"/tenant/{companyId}/branches/{entity.BranchId}", entity);
@@ -62,13 +82,222 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Branches.FindAsync(branchId)
                 ?? throw BusinessRuleException.NotFound("Branch not found.");
+            var oldSnap = AuditTrailService.Snapshot(new { entity.BranchName, entity.Address, entity.ContactNumber, entity.ManagerName, entity.IsHeadOffice, entity.IsActive });
             entity.BranchName = update.BranchName.Trim();
             entity.Address = update.Address?.Trim();
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
+            entity.ManagerName = update.ManagerName?.Trim();
+            entity.IsHeadOffice = update.IsHeadOffice;
             entity.IsActive = update.IsActive;
-            StockLedger.Audit(db, User.ToActor(), "Branch Updated", "Branch", branchId.ToString(), entity.BranchName);
+            await new BranchTransferService(db).EnsureSingleMainBranchOnSaveAsync(entity, isCreate: false);
+            AuditTrailService.Record(db, User.ToActor(), "Branch Updated", "Branch", branchId.ToString(), entity.BranchName,
+                module: "Branches", transactionReference: entity.BranchCode, oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { entity.BranchName, entity.Address, entity.ContactNumber, entity.ManagerName, entity.IsHeadOffice, entity.IsActive }),
+                branchId: branchId);
             await db.SaveChangesAsync();
             return Ok(entity);
+        }
+
+        [HttpGet("stock")]
+        [Authorize(Policy = Policies.AnyRole)]
+        public async Task<IActionResult> GetBranchStock(int companyId, [FromQuery] int? branchId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var q =
+                from bi in db.BranchInventories.AsNoTracking()
+                join b in db.Branches.AsNoTracking() on bi.BranchId equals b.BranchId
+                join p in db.Products.AsNoTracking() on bi.ProductId equals p.ProductId
+                select new
+                {
+                    bi.BranchInventoryId,
+                    bi.BranchId,
+                    b.BranchCode,
+                    b.BranchName,
+                    bi.ProductId,
+                    p.ProductCode,
+                    p.ProductName,
+                    bi.QuantityOnHand,
+                    bi.ReorderLevel,
+                    AverageCost = bi.AverageCost > 0 ? bi.AverageCost : (p.AverageCost > 0 ? p.AverageCost : p.CostPrice),
+                    p.UnitPrice,
+                    bi.LastUpdatedAt
+                };
+            if (branchId.HasValue) q = q.Where(x => x.BranchId == branchId.Value);
+            return Ok(await q.OrderBy(x => x.BranchName).ThenBy(x => x.ProductName).ToListAsync());
+        }
+
+        [HttpGet("available-stock")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> GetAvailableSourceStock(int companyId, [FromQuery] int fromBranchId, [FromQuery] int productId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            decimal available = await new BranchTransferService(db).GetAvailableSourceStockAsync(fromBranchId, productId);
+            return Ok(new { FromBranchId = fromBranchId, ProductId = productId, AvailableQuantity = available });
+        }
+
+        [HttpPost("transfer-stock")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> TransferStock(int companyId, [FromBody] TransferBranchStockRequest req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var svc = new BranchTransferService(db);
+            var actor = User.ToActor();
+
+            if (req.ViaDelivery)
+            {
+                var delivery = await svc.DispatchTransferDeliveryAsync(
+                    req.FromBranchId,
+                    req.ToBranchId,
+                    req.ProductId,
+                    req.Quantity,
+                    req.AssignedPersonnel,
+                    req.ScheduledDate,
+                    req.Notes,
+                    actor,
+                    req.PurchaseRequestId);
+                return Ok(new
+                {
+                    ViaDelivery = true,
+                    delivery.DeliveryOrderId,
+                    delivery.DeliveryNumber,
+                    Message = $"Dispatched Branch Transfer delivery {delivery.DeliveryNumber} ({delivery.TransferProductName} x{delivery.TransferQuantity:0.##}) to {delivery.CustomerName}."
+                });
+            }
+
+            return Ok(await svc.ExecuteInstantTransferAsync(
+                req.FromBranchId, req.ToBranchId, req.ProductId, req.Quantity, req.Notes, actor));
+        }
+
+        [HttpPost("supply-from-supplier")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        [RequiresModule(ErpModules.Procurement)]
+        public async Task<IActionResult> SupplyFromSupplier(int companyId, [FromBody] Polarity.domain.contracts.SupplyBranchFromSupplierDto req)
+        {
+            if (req.Quantity <= 0)
+                throw new BusinessRuleException("Supply quantity must be greater than zero.");
+            if (req.UnitCost < 0 || req.AdditionalAcquisitionCost < 0)
+                throw new BusinessRuleException("Costs cannot be negative.");
+
+            await using var db = await _factory.CreateAsync(companyId);
+            var toBranch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.BranchId == req.ToBranchId)
+                ?? throw BusinessRuleException.NotFound("Target branch not found.");
+            if (!toBranch.IsActive)
+                throw new BusinessRuleException($"Target branch '{toBranch.BranchName}' is inactive.");
+
+            var actor = User.ToActor();
+            var proc = new ProcurementService(db);
+
+            var po = await proc.CreatePurchaseOrderAsync(new Polarity.domain.contracts.CreatePurchaseOrderDto
+            {
+                SupplierId = req.SupplierId,
+                BranchId = toBranch.BranchId,
+                ExpectedDeliveryDate = req.ExpectedDeliveryDate ?? DateTime.UtcNow.AddDays(req.ReceiveImmediately ? 0 : 3),
+                TaxClassification = req.TaxClassification,
+                IsTaxInclusive = req.IsTaxInclusive,
+                VatRate = req.VatRate,
+                Notes = string.IsNullOrWhiteSpace(req.Notes)
+                    ? $"Direct branch supply for {toBranch.BranchCode} — {toBranch.BranchName}"
+                    : req.Notes.Trim(),
+                Items = new List<Polarity.domain.contracts.PurchaseLineInput>
+                {
+                    new()
+                    {
+                        ProductId = req.ProductId,
+                        Quantity = req.Quantity,
+                        UnitCost = req.UnitCost,
+                        AdditionalAcquisitionCost = req.AdditionalAcquisitionCost
+                    }
+                }
+            }, actor);
+
+            var appr = await proc.ApprovePurchaseOrderAsync(po.PurchaseOrderId, actor, new Polarity.domain.contracts.ApprovePurchaseOrderDto
+            {
+                RevisedExpectedDeliveryDate = req.ExpectedDeliveryDate ?? DateTime.UtcNow.AddDays(req.ReceiveImmediately ? 0 : 3),
+                AssignedPersonnel = req.AssignedPersonnel
+            });
+
+            GoodsReceipt? receipt = null;
+            if (req.ReceiveImmediately && po.Items.Count > 0)
+            {
+                var (gr, _) = await proc.ReceiveGoodsAsync(po.PurchaseOrderId, new Polarity.domain.contracts.ReceiveGoodsDto
+                {
+                    ClientReference = $"BRSUP-{po.PurchaseOrderId}-{Guid.NewGuid():N}"[..36],
+                    ReceivedBy = actor.Name,
+                    BranchId = toBranch.BranchId,
+                    Notes = $"Received at {toBranch.BranchCode} — {toBranch.BranchName}",
+                    Items = po.Items.Select(i => new Polarity.domain.contracts.ReceiveLineInput
+                    {
+                        PurchaseOrderItemId = i.PurchaseOrderItemId,
+                        QuantityReceived = i.OrderedQuantity
+                    }).ToList()
+                }, actor);
+                receipt = gr;
+
+                if (req.CreatePayable && await _moduleService.IsModuleEnabledAsync(companyId, ErpModules.Finance))
+                {
+                    await new FinanceService(db).CreatePayableAsync(new Polarity.domain.contracts.CreatePayableDto
+                    {
+                        SupplierId = po.SupplierId,
+                        SupplierName = po.SupplierName,
+                        DueDate = DateTime.UtcNow.Date.AddDays(30),
+                        PaymentTerms = string.IsNullOrWhiteSpace(req.PaymentTerms) ? "Net 30" : req.PaymentTerms.Trim(),
+                        TotalAmount = po.TotalAmount,
+                        BranchId = toBranch.BranchId,
+                        Notes = $"PO {po.PoNumber} / GR {gr.ReceiptNumber} for {toBranch.BranchCode}"
+                    }, actor);
+                }
+            }
+
+            string summaryMsg = receipt != null
+                ? $"Supplied x{req.Quantity:0.##} into {toBranch.BranchCode} — {toBranch.BranchName} (PO {po.PoNumber}, Receipt {receipt.ReceiptNumber})."
+                : $"Approved PO {po.PoNumber} and scheduled inbound delivery {appr.Delivery.DeliveryNumber} for {toBranch.BranchCode} — {toBranch.BranchName}.";
+
+            return Ok(new Polarity.domain.contracts.SupplyBranchResultDto
+            {
+                Order = appr.Order,
+                Delivery = appr.Delivery,
+                Receipt = receipt,
+                Message = summaryMsg
+            });
+        }
+
+        [HttpGet("summary")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> GetBranchOperationalSummary(int companyId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var branches = await db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
+            var sales = await db.Sales.AsNoTracking().Where(s => s.Status != SaleStatus.Voided && s.BranchId != null)
+                .GroupBy(s => s.BranchId!.Value)
+                .Select(g => new { BranchId = g.Key, Count = g.Count(), Total = g.Sum(x => x.Total - x.RefundedAmount) })
+                .ToDictionaryAsync(x => x.BranchId);
+            var emps = await db.Employees.AsNoTracking().Where(e => e.IsActive && e.BranchId != null)
+                .GroupBy(e => e.BranchId!.Value)
+                .Select(g => new { BranchId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.BranchId);
+            var stock = await db.BranchInventories.AsNoTracking()
+                .GroupBy(i => i.BranchId)
+                .Select(g => new { BranchId = g.Key, Units = g.Sum(x => x.QuantityOnHand) })
+                .ToDictionaryAsync(x => x.BranchId);
+            var dels = await db.DeliveryOrders.AsNoTracking().Where(d => d.BranchId != null)
+                .GroupBy(d => d.BranchId!.Value)
+                .Select(g => new { BranchId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.BranchId);
+
+            return Ok(branches.Select(b => new
+            {
+                b.BranchId,
+                b.BranchCode,
+                b.BranchName,
+                b.ManagerName,
+                b.IsHeadOffice,
+                b.IsActive,
+                SalesCount = sales.TryGetValue(b.BranchId, out var s) ? s.Count : 0,
+                SalesTotal = sales.TryGetValue(b.BranchId, out s) ? s.Total : 0m,
+                EmployeeCount = emps.TryGetValue(b.BranchId, out var e) ? e.Count : 0,
+                StockUnits = stock.TryGetValue(b.BranchId, out var st) ? st.Units : 0m,
+                DeliveryCount = dels.TryGetValue(b.BranchId, out var d) ? d.Count : 0
+            }));
         }
     }
 }

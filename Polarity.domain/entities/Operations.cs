@@ -13,7 +13,8 @@ namespace Polarity.domain.entities
     {
         public const string OutboundCustomer = "Outbound Customer";
         public const string InboundProcurement = "Inbound Procurement";
-        public static readonly string[] All = { OutboundCustomer, InboundProcurement };
+        public const string BranchTransfer = "Branch Transfer";
+        public static readonly string[] All = { OutboundCustomer, InboundProcurement, BranchTransfer };
     }
 
     public class DeliveryOrder
@@ -45,6 +46,13 @@ namespace Polarity.domain.entities
         public string Status { get; set; } = DeliveryStatus.Pending;
         public string? ProofOfDelivery { get; set; }
         public string? Notes { get; set; }
+        public int? BranchId { get; set; }
+        public int? SourceBranchId { get; set; }
+        public int? TargetBranchId { get; set; }
+        public int? PurchaseRequestId { get; set; }
+        public int? TransferProductId { get; set; }
+        public string? TransferProductName { get; set; }
+        public decimal? TransferQuantity { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 
@@ -55,8 +63,21 @@ namespace Polarity.domain.entities
         public string BranchName { get; set; } = string.Empty;
         public string? Address { get; set; }
         public string? ContactNumber { get; set; }
+        public string? ManagerName { get; set; }
+        public bool IsHeadOffice { get; set; }
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    public class BranchInventory
+    {
+        public int BranchInventoryId { get; set; }
+        public int BranchId { get; set; }
+        public int ProductId { get; set; }
+        public decimal QuantityOnHand { get; set; }
+        public decimal ReorderLevel { get; set; }
+        public decimal AverageCost { get; set; }
+        public DateTime LastUpdatedAt { get; set; } = DateTime.UtcNow;
     }
 }
 

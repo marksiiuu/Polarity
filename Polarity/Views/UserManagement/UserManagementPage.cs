@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using Polarity.domain.contracts;
 using Polarity.domain.entities;
 using Polarity.Services;
 
@@ -13,11 +14,16 @@ namespace Polarity.Ui
         private ViewMode _mode = ViewMode.EmployeeAccounts;
 
         private ComboBox _cboView = null!;
+        private ComboBox _cboLogModule = null!;
+        private DateTimePicker _dtFrom = null!;
+        private DateTimePicker _dtTo = null!;
+        private Button _btnApplyLogs = null!;
         private TextBox _txtSearch = null!;
         private DataGridView _grid = null!;
         private GridPager _pager = null!;
         private List<EmployeeAccountStatusDto> _empAccounts = new();
         private List<UserAccountDto> _users = new();
+        private List<AuditLogItemDto> _auditLogs = new();
 
         public UserManagementPage()
             : base("User Management", "Manage employee system accounts, roles, password resets, and activity logs.")
@@ -27,25 +33,53 @@ namespace Polarity.Ui
                 UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
             );
 
-            _cboView = UiKit.Combo(210);
+            _cboView = UiKit.Combo(200);
             _cboView.Items.AddRange(new object[] { "Employee Accounts", "All System Accounts", "User Activity Logs" });
             _cboView.SelectedIndex = 0;
             _cboView.SelectedIndexChanged += async (_, _) =>
             {
                 _mode = (ViewMode)_cboView.SelectedIndex;
+                UpdateFilterBarVisibility();
                 await LoadAsync();
             };
 
-            _txtSearch = UiKit.SearchBox("Search employee, email, role, department…", 300);
+            _cboLogModule = UiKit.Combo(155);
+            _cboLogModule.Items.AddRange(new object[]
+            {
+                "All Modules", "Sales & POS", "Inventory", "Customers", "Suppliers",
+                "Procurement", "Deliveries", "Finance & Tax", "Payroll", "HR & Attendance",
+                "Branch Management", "User Management", "Approval Workflow"
+            });
+            _cboLogModule.SelectedIndex = 0;
+            _cboLogModule.SelectedIndexChanged += async (_, _) => { if (_mode == ViewMode.ActivityLogs) await LoadAsync(); };
+
+            _dtFrom = UiKit.DatePicker(110);
+            _dtFrom.Value = DateTime.Today.AddDays(-30);
+            _dtTo = UiKit.DatePicker(110);
+            _dtTo.Value = DateTime.Today;
+            _btnApplyLogs = UiKit.Button("Apply", ButtonKind.Secondary, 82, async (_, _) => await LoadAsync());
+
+            _txtSearch = UiKit.SearchBox("Search user, ref #, action, details…", 250);
             _txtSearch.TextChanged += (_, _) => ApplyFilter();
-            AddFilters(_cboView, _txtSearch);
+            AddFilters(_cboView, _txtSearch, _cboLogModule, _dtFrom, _dtTo, _btnApplyLogs);
+            UpdateFilterBarVisibility();
 
             _grid = UiKit.Grid();
             _grid.CellContentClick += OnGridClick;
+            _grid.CellDoubleClick += OnGridDoubleClick;
             SetContent(_grid);
 
             _pager = new GridPager(_grid);
             SetFooter(_pager);
+        }
+
+        private void UpdateFilterBarVisibility()
+        {
+            bool isLogs = _mode == ViewMode.ActivityLogs;
+            _cboLogModule.Visible = isLogs;
+            _dtFrom.Visible = isLogs;
+            _dtTo.Visible = isLogs;
+            _btnApplyLogs.Visible = isLogs;
         }
 
         public override async Task LoadAsync()
@@ -58,17 +92,20 @@ namespace Polarity.Ui
                     _grid.Columns.Clear();
                     _grid.Columns.Add("Time", "Timestamp");
                     _grid.Columns.Add("User", "User");
+                    _grid.Columns.Add("Module", "Module");
                     _grid.Columns.Add("Action", "Action");
-                    _grid.Columns.Add("Entity", "Entity");
-                    _grid.Columns.Add("Details", "Details");
+                    _grid.Columns.Add("Ref", "Ref #");
+                    _grid.Columns.Add("Branch", "Branch");
+                    _grid.Columns.Add("Details", "Changes / Details");
+                    _grid.Columns.Add(UiKit.GridButton("Timeline", "Timeline", 82));
 
-                    var logs = await _api.GetAuditLogsAsync();
-                    _pager.SetRows(logs.Select(l => new object[]
-                    {
-                        l.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-                        l.UserName ?? "—", l.Action, l.EntityType, l.Details ?? ""
-                    }).ToList());
-                    if (logs.Count == 0) ShowEmpty("No activity logs recorded yet."); else HideState();
+                    string? mod = _cboLogModule.SelectedIndex > 0 ? _cboLogModule.SelectedItem?.ToString() : null;
+                    _auditLogs = await _api.GetAuditLogsAsync(
+                        take: 500,
+                        from: _dtFrom.Value.Date,
+                        to: _dtTo.Value.Date.AddDays(1),
+                        module: mod);
+                    ApplyFilter();
                 }
                 else if (_mode == ViewMode.EmployeeAccounts)
                 {
@@ -83,8 +120,11 @@ namespace Polarity.Ui
                     _grid.Columns.Add(UiKit.GridButton("Primary", "", 160));
                     _grid.Columns.Add(UiKit.GridButton("ResetPw", "Reset PW", 115));
 
-                    _empAccounts = await _api.GetEmployeeAccountsStatusAsync();
-                    _users = await _api.GetUsersAsync();
+                    var empTask = _api.GetEmployeeAccountsStatusAsync();
+                    var usrTask = _api.GetUsersAsync();
+                    await Task.WhenAll(empTask, usrTask);
+                    _empAccounts = empTask.Result;
+                    _users = usrTask.Result;
                     ApplyFilter();
                 }
                 else
@@ -110,7 +150,41 @@ namespace Polarity.Ui
         private void ApplyFilter()
         {
             var term = _txtSearch.Text.Trim();
-            if (_mode == ViewMode.EmployeeAccounts)
+            if (_mode == ViewMode.ActivityLogs)
+            {
+                var filtered = _auditLogs.Where(l => string.IsNullOrEmpty(term) ||
+                    (l.UserName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    l.Action.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    l.Module.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    l.EntityType.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (l.EntityId?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (l.TransactionReference?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (l.Reason?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (l.Details?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+
+                _pager.SetRows(filtered.Select(l =>
+                {
+                    string det = !string.IsNullOrWhiteSpace(l.Reason)
+                        ? $"{l.Reason} • {l.Details}"
+                        : (l.Details ?? (l.NewValues ?? "—"));
+                    return new object[]
+                    {
+                        l.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                        l.UserName ?? "—",
+                        l.Module,
+                        l.Action,
+                        l.TransactionReference ?? l.EntityId ?? "—",
+                        l.BranchName ?? (l.BranchId?.ToString() ?? "All"),
+                        det,
+                        "Timeline"
+                    };
+                }).ToList(), filtered.Select(l => (object?)l).ToList());
+
+                if (_auditLogs.Count == 0) ShowEmpty("No activity logs in selected range.");
+                else if (filtered.Count == 0) ShowEmpty("No activity logs match your filter.");
+                else HideState();
+            }
+            else if (_mode == ViewMode.EmployeeAccounts)
             {
                 var filtered = _empAccounts.Where(e => string.IsNullOrEmpty(term) ||
                     e.FullName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -186,6 +260,10 @@ namespace Polarity.Ui
                     await DoResetPassword(emp.UserId, emp.FullName, emp.AccountEmail ?? "");
                 }
             }
+            else if (tag is AuditLogItemDto log && col == "Timeline")
+            {
+                OpenTimeline(log);
+            }
             else if (tag is UserAccountDto u)
             {
                 if (col == "Edit")
@@ -198,6 +276,21 @@ namespace Polarity.Ui
                     await DoResetPassword(u.Id, u.FullName, u.Email);
                 }
             }
+        }
+
+        private void OnGridDoubleClick(object? sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex >= 0 && _grid.Rows[e.RowIndex].Tag is AuditLogItemDto log)
+                OpenTimeline(log);
+        }
+
+        private void OpenTimeline(AuditLogItemDto log)
+        {
+            using var dlg = new TransactionTimelineDialog(
+                log.EntityType,
+                log.EntityId ?? "0",
+                log.TransactionReference);
+            dlg.ShowDialog(this);
         }
 
         private async Task DoResetPassword(string userId, string fullName, string email)

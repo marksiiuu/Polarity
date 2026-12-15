@@ -35,6 +35,10 @@ namespace Polarity.Ui
         private Label? _lblMonthlyExpenses;
         private Label? _lblLatestPayroll;
         private Label? _lblActiveBranches;
+        private Label? _lblPendingApprovals;
+        private Label? _lblOverdueApprovals;
+        private Label? _lblApprovedApprovals;
+        private Label? _lblMonthProfit;
 
         private Panel _chartPanel = null!;
         private Panel _topProductsPanel = null!;
@@ -52,49 +56,108 @@ namespace Polarity.Ui
         {
             _navigate = navigate;
 
-            AddActions(
-                UiKit.Button("+ New POS Sale", ButtonKind.Primary, 145, (_, _) => _navigate("pos")),
-                UiKit.Button("↻ Refresh", ButtonKind.Secondary, 110, async (_, _) => await LoadAsync())
-            );
+            if (Session.IsManagerOrAbove)
+            {
+                AddActions(
+                    UiKit.Button("+ New POS Sale", ButtonKind.Primary, 145, (_, _) => _navigate("pos")),
+                    UiKit.Button("✓ Approvals", ButtonKind.Secondary, 120, (_, _) =>
+                    {
+                        using var dlg = new ApprovalInboxDialog();
+                        if (dlg.ShowDialog(this) == DialogResult.OK) _ = LoadAsync();
+                    }),
+                    UiKit.Button("↻ Refresh", ButtonKind.Secondary, 110, async (_, _) => await LoadAsync())
+                );
+            }
+            else
+            {
+                AddActions(
+                    UiKit.Button("+ New POS Sale", ButtonKind.Primary, 145, (_, _) => _navigate("pos")),
+                    UiKit.Button("↻ Refresh", ButtonKind.Secondary, 110, async (_, _) => await LoadAsync())
+                );
+            }
 
             BuildLayout();
         }
 
         private void BuildLayout()
         {
+            var invCard = UiKit.SummaryCard("Inventory Valuation", out _lblInventoryVal, out _, Theme.Gold);
+            MakeCardClickable(invCard, () => { if (Session.IsModuleEnabled(ErpModules.Inventory)) _navigate("inventory"); });
+            var empCard = UiKit.SummaryCard("Total Employees", out _lblEmployees, out _, Theme.Info);
+            MakeCardClickable(empCard, () => { if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Employees)) _navigate("employees"); });
+            var presCard = UiKit.SummaryCard("Present Today", out _lblPresentToday, out _, Theme.Success);
+            MakeCardClickable(presCard, () => { if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.LeaveAttendance)) _navigate("leave_attendance"); else _navigate("my_attendance"); });
+            var leaveCard = UiKit.SummaryCard("Pending Leaves", out _lblPendingLeaves, out _, Theme.Warning);
+            MakeCardClickable(leaveCard, () => { if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.LeaveAttendance)) _navigate("leave_attendance"); else _navigate("my_attendance"); });
+
             // Build module-aware secondary KPI cards based on the tenant's enabled modules
             var modCards = new List<Control>
             {
-                UiKit.SummaryCard("Inventory Valuation", out _lblInventoryVal, out _, Theme.Gold),
-                UiKit.SummaryCard("Total Employees", out _lblEmployees, out _, Theme.Info),
-                UiKit.SummaryCard("Present Today", out _lblPresentToday, out _, Theme.Success),
-                UiKit.SummaryCard("Pending Leaves", out _lblPendingLeaves, out _, Theme.Warning)
+                invCard,
+                empCard,
+                presCard,
+                leaveCard
             };
 
             if (Session.IsModuleEnabled(ErpModules.Procurement))
             {
-                modCards.Add(UiKit.SummaryCard("Pending Orders", out var lblPo, out _, Theme.Warning));
+                var poCard = UiKit.SummaryCard("Pending Orders", out var lblPo, out _, Theme.Warning);
+                MakeCardClickable(poCard, () => { if (Session.IsManagerOrAbove) _navigate("procurement"); });
+                modCards.Add(poCard);
                 _lblPendingOrders = lblPo;
             }
             if (Session.IsModuleEnabled(ErpModules.Deliveries))
             {
-                modCards.Add(UiKit.SummaryCard("Pending Deliveries", out var lblDel, out _, Theme.Muted));
+                var delCard = UiKit.SummaryCard("Pending Deliveries", out var lblDel, out _, Theme.Muted);
+                MakeCardClickable(delCard, () => _navigate("deliveries"));
+                modCards.Add(delCard);
                 _lblPendingDeliveries = lblDel;
             }
             if (Session.IsModuleEnabled(ErpModules.Finance))
             {
-                modCards.Add(UiKit.SummaryCard("Expenses (This Month)", out var lblExp, out _, Theme.Danger));
+                var expCard = UiKit.SummaryCard("Expenses (This Month)", out var lblExp, out _, Theme.Danger);
+                MakeCardClickable(expCard, () => { if (Session.IsManagerOrAbove) _navigate("finance"); });
+                modCards.Add(expCard);
                 _lblMonthlyExpenses = lblExp;
+
+                if (Session.IsManagerOrAbove)
+                {
+                    var netCard = UiKit.SummaryCard("Net Profit (This Month)", out var lblNet, out _, Theme.Success);
+                    MakeCardClickable(netCard, () => _navigate("finance"));
+                    modCards.Add(netCard);
+                    _lblMonthProfit = lblNet;
+                }
             }
             if (Session.IsModuleEnabled(ErpModules.Payroll))
             {
-                modCards.Add(UiKit.SummaryCard("Latest Payroll", out var lblPay, out _, Theme.Info));
+                var payCard = UiKit.SummaryCard("Latest Payroll", out var lblPay, out _, Theme.Info);
+                MakeCardClickable(payCard, () => { if (Session.IsManagerOrAbove) _navigate("payroll"); else _navigate("my_attendance"); });
+                modCards.Add(payCard);
                 _lblLatestPayroll = lblPay;
             }
             if (Session.IsModuleEnabled(ErpModules.Branches))
             {
-                modCards.Add(UiKit.SummaryCard("Active Branches", out var lblBr, out _, Theme.Success));
+                var brCard = UiKit.SummaryCard("Active Branches", out var lblBr, out _, Theme.Success);
+                MakeCardClickable(brCard, () => { if (Session.IsAdminOrAbove) _navigate("branches"); });
+                modCards.Add(brCard);
                 _lblActiveBranches = lblBr;
+            }
+            if (Session.IsManagerOrAbove)
+            {
+                var pendAppCard = UiKit.SummaryCard("Pending Approvals", out var lblPa, out _, Theme.Warning);
+                MakeCardClickable(pendAppCard, () => OpenApprovalDrillDown("Pending", false));
+                modCards.Add(pendAppCard);
+                _lblPendingApprovals = lblPa;
+
+                var overAppCard = UiKit.SummaryCard("Overdue Approvals", out var lblOa, out _, Theme.Danger);
+                MakeCardClickable(overAppCard, () => OpenApprovalDrillDown(null, true));
+                modCards.Add(overAppCard);
+                _lblOverdueApprovals = lblOa;
+
+                var appAppCard = UiKit.SummaryCard("Approved Requests", out var lblAa, out _, Theme.Success);
+                MakeCardClickable(appAppCard, () => OpenApprovalDrillDown("Approved", false));
+                modCards.Add(appAppCard);
+                _lblApprovedApprovals = lblAa;
             }
 
             var chunks = modCards.Chunk(4).ToList();
@@ -119,10 +182,20 @@ namespace Polarity.Ui
 
             // Row 1: Primary 4 KPI cards
             var row1 = MakeKpiRow(4);
-            row1.Controls.Add(UiKit.SummaryCard("Total Sales (Today)", out _lblSalesToday, out _lblSalesTodayCap, Theme.Gold), 0, 0);
-            row1.Controls.Add(UiKit.SummaryCard("Total Revenue (Net)", out _lblRevenue, out _lblRevenueCap, Theme.Success), 1, 0);
-            row1.Controls.Add(UiKit.SummaryCard("Total Products", out _lblProducts, out _lblProductsCap, Theme.Info), 2, 0);
+            var salesTodayCard = UiKit.SummaryCard("Total Sales (Today)", out _lblSalesToday, out _lblSalesTodayCap, Theme.Gold);
+            MakeCardClickable(salesTodayCard, () => _navigate("sales"));
+            row1.Controls.Add(salesTodayCard, 0, 0);
+
+            var revCard = UiKit.SummaryCard("Total Revenue (Net)", out _lblRevenue, out _lblRevenueCap, Theme.Success);
+            MakeCardClickable(revCard, () => _navigate(Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Finance) ? "finance" : "sales"));
+            row1.Controls.Add(revCard, 1, 0);
+
+            var prodCard = UiKit.SummaryCard("Total Products", out _lblProducts, out _lblProductsCap, Theme.Info);
+            MakeCardClickable(prodCard, () => _navigate("inventory"));
+            row1.Controls.Add(prodCard, 2, 0);
+
             var lowCard = UiKit.SummaryCard("Low Stock Items", out _lblLowStock, out _lblLowStockCap, Theme.Warning);
+            MakeCardClickable(lowCard, () => _navigate("inventory"));
             lowCard.Margin = Padding.Empty;
             row1.Controls.Add(lowCard, 3, 0);
 
@@ -214,6 +287,7 @@ namespace Polarity.Ui
             _dgvRecentTx.Columns.Add("Total", "Total");
             _dgvRecentTx.Columns.Add("Status", "Status");
             UiKit.ColorStatusColumn(_dgvRecentTx, "Status");
+            _dgvRecentTx.CellDoubleClick += (_, _) => _navigate("sales");
             txBody.Controls.Add(_dgvRecentTx);
 
             var actSection = UiKit.Section("Recent Activities", "Audit trail of latest operations", out _activitiesHost);
@@ -251,12 +325,32 @@ namespace Polarity.Ui
             return t;
         }
 
+        private static void MakeCardClickable(Control card, Action onClick)
+        {
+            void Attach(Control c)
+            {
+                c.Cursor = Cursors.Hand;
+                c.Click += (_, _) => onClick();
+                foreach (Control child in c.Controls)
+                    Attach(child);
+            }
+            Attach(card);
+        }
+
+        private async void OpenApprovalDrillDown(string? status, bool overdueOnly)
+        {
+            if (!Session.IsManagerOrAbove) return;
+            using var dlg = new ApprovalInboxDialog(null, status, overdueOnly);
+            dlg.ShowDialog(FindForm());
+            await LoadAsync();
+        }
+
         public override async Task LoadAsync()
         {
             ShowLoading("Loading dashboard metrics…");
             try
             {
-                var d = await _api.GetDashboardAsync();
+                var d = await _api.GetDashboardAsync(Session.ActiveBranchId);
 
                 _lblSalesToday.Text = Theme.Money(d.TotalSalesToday);
                 _lblSalesTodayCap.Text = $"{d.TransactionsToday} transaction(s) today";
@@ -285,6 +379,14 @@ namespace Polarity.Ui
                     _lblLatestPayroll.Text = Theme.Money(d.LatestPayrollTotal ?? 0);
                 if (_lblActiveBranches != null)
                     _lblActiveBranches.Text = d.ActiveBranches?.ToString("#,##0") ?? "—";
+                if (_lblMonthProfit != null)
+                    _lblMonthProfit.Text = Theme.Money(d.NetProfitThisMonth ?? 0m);
+                if (_lblPendingApprovals != null)
+                    _lblPendingApprovals.Text = (d.PendingApprovals ?? 0).ToString("#,##0");
+                if (_lblOverdueApprovals != null)
+                    _lblOverdueApprovals.Text = (d.OverdueApprovals ?? 0).ToString("#,##0");
+                if (_lblApprovedApprovals != null)
+                    _lblApprovedApprovals.Text = (d.ApprovedApprovals ?? 0).ToString("#,##0");
 
                 _chartData = d.MonthlySales;
                 _chartPanel.Invalidate();

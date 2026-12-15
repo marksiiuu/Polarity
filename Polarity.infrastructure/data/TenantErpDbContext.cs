@@ -27,9 +27,12 @@ namespace Polarity.infrastructure.data
         public DbSet<SaleReturn> SaleReturns => Set<SaleReturn>();
         public DbSet<SaleReturnItem> SaleReturnItems => Set<SaleReturnItem>();
 
-        // Cross-module ledgers
+        // Cross-module ledgers & Governance
         public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+        public DbSet<ProductCostHistory> ProductCostHistories => Set<ProductCostHistory>();
         public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+        public DbSet<ApprovalRequest> ApprovalRequests => Set<ApprovalRequest>();
+        public DbSet<ApprovalHistory> ApprovalHistories => Set<ApprovalHistory>();
         public DbSet<FinancialTransaction> FinancialTransactions => Set<FinancialTransaction>();
 
         // Procurement
@@ -48,6 +51,7 @@ namespace Polarity.infrastructure.data
         public DbSet<TaxConfiguration> TaxConfigurations => Set<TaxConfiguration>();
         public DbSet<TaxAdjustment> TaxAdjustments => Set<TaxAdjustment>();
         public DbSet<TaxPayment> TaxPayments => Set<TaxPayment>();
+        public DbSet<BranchExpenseAllocationRule> BranchExpenseAllocationRules => Set<BranchExpenseAllocationRule>();
 
         // Human Resources
         public DbSet<Department> Departments => Set<Department>();
@@ -58,11 +62,14 @@ namespace Polarity.infrastructure.data
         // Payroll
         public DbSet<PayrollPeriod> PayrollPeriods => Set<PayrollPeriod>();
         public DbSet<PayrollRecord> PayrollRecords => Set<PayrollRecord>();
+        public DbSet<PayrollContributionConfig> PayrollContributionConfigs => Set<PayrollContributionConfig>();
+        public DbSet<EmployeeLoan> EmployeeLoans => Set<EmployeeLoan>();
         public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
 
         // Operations (Deliveries & Branches)
         public DbSet<DeliveryOrder> DeliveryOrders => Set<DeliveryOrder>();
         public DbSet<Branch> Branches => Set<Branch>();
+        public DbSet<BranchInventory> BranchInventories => Set<BranchInventory>();
 
         // System Configuration & Sequences
         public DbSet<CodeSequence> CodeSequences => Set<CodeSequence>();
@@ -91,6 +98,9 @@ namespace Polarity.infrastructure.data
                   .IsUnique();
 
                 entity.Property(x => x.CostPrice).HasPrecision(18, 2);
+                entity.Property(x => x.CostingMethod).HasMaxLength(30).HasDefaultValue("WeightedAverage");
+                entity.Property(x => x.AverageCost).HasPrecision(18, 4);
+                entity.Property(x => x.LastPurchaseCost).HasPrecision(18, 4);
                 entity.Property(x => x.Barcode).HasMaxLength(64);
                 entity.HasIndex(x => x.Barcode)
                   .IsUnique()
@@ -128,6 +138,34 @@ namespace Polarity.infrastructure.data
                   .OnDelete(DeleteBehavior.Cascade);
             });
 
+            builder.Entity<ProductCostHistory>(entity =>
+            {
+                entity.HasKey(x => x.ProductCostHistoryId);
+                entity.Property(x => x.ProductCode).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.ProductName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.SupplierName).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.PoNumber).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.ReceiptNumber).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.ReceivedQuantity).HasPrecision(18, 2);
+                entity.Property(x => x.PurchaseUnitCost).HasPrecision(18, 4);
+                entity.Property(x => x.AdditionalAcquisitionCost).HasPrecision(18, 4);
+                entity.Property(x => x.UnitCostExVat).HasPrecision(18, 4);
+                entity.Property(x => x.PreviousAverageCost).HasPrecision(18, 4);
+                entity.Property(x => x.NewAverageCost).HasPrecision(18, 4);
+                entity.Property(x => x.SellingPrice).HasPrecision(18, 2);
+                entity.HasIndex(x => new { x.ProductId, x.RecordedAt });
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<Customer>(entity =>
+            {
+                entity.HasKey(x => x.CustomerId);
+                entity.Property(x => x.CustomerCode).HasMaxLength(40);
+                entity.Property(x => x.CustomerName).HasMaxLength(200);
+                entity.Property(x => x.CreditLimit).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentTermsDays).HasDefaultValue(30);
+            });
+
             builder.Entity<Sale>(entity =>
             {
                 entity.HasKey(x => x.SaleId);
@@ -157,6 +195,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.TaxRate).HasPrecision(5, 2);
                 entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
                 entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
+                entity.HasIndex(x => x.BranchId);
 
                 entity.HasOne<Customer>()
                   .WithMany()
@@ -226,6 +265,9 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.Property(x => x.PerformedByUserId).HasMaxLength(450);
                 entity.Property(x => x.PerformedBy).HasMaxLength(200);
+                entity.Property(x => x.UnitCost).HasPrecision(18, 4);
+                entity.Property(x => x.TotalCost).HasPrecision(18, 2);
+                entity.Property(x => x.CostAfter).HasPrecision(18, 4);
                 entity.HasIndex(x => new { x.ProductId, x.MovementDate });
                 entity.HasOne<Product>()
                   .WithMany()
@@ -239,9 +281,51 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.UserId).HasMaxLength(450);
                 entity.Property(x => x.UserName).HasMaxLength(200);
                 entity.Property(x => x.Action).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Module).HasMaxLength(60).HasDefaultValue("General");
                 entity.Property(x => x.EntityType).HasMaxLength(60).IsRequired();
                 entity.Property(x => x.EntityId).HasMaxLength(60);
+                entity.Property(x => x.TransactionReference).HasMaxLength(80);
+                entity.Property(x => x.OldValues).HasMaxLength(2000);
+                entity.Property(x => x.NewValues).HasMaxLength(2000);
+                entity.Property(x => x.Reason).HasMaxLength(500);
                 entity.Property(x => x.Details).HasMaxLength(2000);
+                entity.HasIndex(x => x.Timestamp);
+                entity.HasIndex(x => new { x.EntityType, x.EntityId });
+                entity.HasIndex(x => x.Module);
+            });
+
+            builder.Entity<ApprovalRequest>(entity =>
+            {
+                entity.HasKey(x => x.ApprovalRequestId);
+                entity.HasIndex(x => new { x.EntityType, x.EntityId }).IsUnique();
+                entity.Property(x => x.Module).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.EntityType).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.EntityId).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.TransactionReference).HasMaxLength(80).IsRequired();
+                entity.Property(x => x.Title).HasMaxLength(250).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.CurrentResponsibleRole).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.CurrentResponsibleUserId).HasMaxLength(450);
+                entity.Property(x => x.RequestedByUserId).HasMaxLength(450);
+                entity.Property(x => x.RequestedBy).HasMaxLength(200);
+                entity.Property(x => x.LastActionByUserId).HasMaxLength(450);
+                entity.Property(x => x.LastActionBy).HasMaxLength(200);
+                entity.Property(x => x.Remarks).HasMaxLength(600);
+                entity.HasMany(x => x.History).WithOne().HasForeignKey(x => x.ApprovalRequestId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasIndex(x => new { x.Status, x.SubmittedAt });
+            });
+
+            builder.Entity<ApprovalHistory>(entity =>
+            {
+                entity.HasKey(x => x.ApprovalHistoryId);
+                entity.Property(x => x.Action).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.ApproverUserId).HasMaxLength(450);
+                entity.Property(x => x.ApproverName).HasMaxLength(200);
+                entity.Property(x => x.ApproverRole).HasMaxLength(60);
+                entity.Property(x => x.PreviousStatus).HasMaxLength(40);
+                entity.Property(x => x.NewStatus).HasMaxLength(40);
+                entity.Property(x => x.Remarks).HasMaxLength(600);
+                entity.Property(x => x.DurationHours).HasPrecision(10, 2);
                 entity.HasIndex(x => x.Timestamp);
             });
 
@@ -259,6 +343,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.CreatedBy).HasMaxLength(200);
                 entity.HasIndex(x => new { x.SourceType, x.SourceId }).IsUnique();
                 entity.HasIndex(x => x.TransactionDate);
+                entity.HasIndex(x => x.BranchId);
             });
 
             builder.Entity<PurchaseRequest>(entity =>
@@ -269,6 +354,10 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
                 entity.Property(x => x.RequestedByUserId).HasMaxLength(450);
                 entity.Property(x => x.RequestedBy).HasMaxLength(200);
+                entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.RejectedBy).HasMaxLength(200);
+                entity.Property(x => x.RejectionReason).HasMaxLength(500);
+                entity.Property(x => x.Remarks).HasMaxLength(500);
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PurchaseRequestId).OnDelete(DeleteBehavior.Cascade);
             });
@@ -298,12 +387,14 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.LinkedDeliveryNumber).HasMaxLength(40);
                 entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
                 entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
+                entity.HasIndex(x => x.BranchId);
                 entity.Property(x => x.VatRate).HasPrecision(5, 2);
                 entity.Property(x => x.InputVatAmount).HasPrecision(18, 2);
                 entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
                 entity.Property(x => x.CreatedByUserId).HasMaxLength(450);
                 entity.Property(x => x.CreatedBy).HasMaxLength(200);
                 entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.RejectionReason).HasMaxLength(500);
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
@@ -318,6 +409,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ReceivedQuantity).HasPrecision(18, 2);
                 entity.Property(x => x.BaselineUnitCost).HasPrecision(18, 2);
                 entity.Property(x => x.UnitCost).HasPrecision(18, 2);
+                entity.Property(x => x.AdditionalAcquisitionCost).HasPrecision(18, 2);
                 entity.Property(x => x.LineTotal).HasPrecision(18, 2);
                 entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
             });
@@ -338,6 +430,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.DeliveryNumber).HasMaxLength(40);
                 entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
                 entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
+                entity.HasIndex(x => x.BranchId);
                 entity.Property(x => x.VatRate).HasPrecision(5, 2);
                 entity.Property(x => x.InputVatAmount).HasPrecision(18, 2);
                 entity.Property(x => x.DeliveryNoteNumber).HasMaxLength(80);
@@ -355,6 +448,10 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ProductName).HasMaxLength(200);
                 entity.Property(x => x.QuantityReceived).HasPrecision(18, 2);
                 entity.Property(x => x.UnitCost).HasPrecision(18, 2);
+                entity.Property(x => x.UnitCostExVat).HasPrecision(18, 4);
+                entity.Property(x => x.AdditionalAcquisitionCost).HasPrecision(18, 4);
+                entity.Property(x => x.PreviousAverageCost).HasPrecision(18, 4);
+                entity.Property(x => x.NewAverageCost).HasPrecision(18, 4);
                 entity.Property(x => x.LineTotal).HasPrecision(18, 2);
                 entity.HasOne<PurchaseOrderItem>().WithMany().HasForeignKey(x => x.PurchaseOrderItemId).OnDelete(DeleteBehavior.Restrict);
             });
@@ -364,6 +461,7 @@ namespace Polarity.infrastructure.data
                 entity.HasKey(x => x.ExpenseCategoryId);
                 entity.Property(x => x.CategoryName).HasMaxLength(100).IsRequired();
                 entity.HasIndex(x => x.CategoryName).IsUnique();
+                entity.Property(x => x.CategoryType).HasMaxLength(20).HasDefaultValue("Expense");
                 entity.Property(x => x.Description).HasMaxLength(400);
             });
 
@@ -373,10 +471,12 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ReferenceNumber).HasMaxLength(40).IsRequired();
                 entity.HasIndex(x => x.ReferenceNumber).IsUnique();
                 entity.Property(x => x.SupplierName).HasMaxLength(200);
+                entity.Property(x => x.PaymentTerms).HasMaxLength(80);
                 entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
                 entity.Property(x => x.PaidAmount).HasPrecision(18, 2);
                 entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
                 entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasIndex(x => x.BranchId);
             });
 
             builder.Entity<AccountReceivable>(entity =>
@@ -385,10 +485,12 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ReferenceNumber).HasMaxLength(40).IsRequired();
                 entity.HasIndex(x => x.ReferenceNumber).IsUnique();
                 entity.Property(x => x.CustomerName).HasMaxLength(200);
+                entity.Property(x => x.PaymentTerms).HasMaxLength(80);
                 entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
                 entity.Property(x => x.PaidAmount).HasPrecision(18, 2);
                 entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
                 entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasIndex(x => x.BranchId);
             });
 
             builder.Entity<PaymentRecord>(entity =>
@@ -428,11 +530,20 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.EmailAddress).HasMaxLength(150);
                 entity.Property(x => x.Address).HasMaxLength(400);
                 entity.Property(x => x.DepartmentName).HasMaxLength(120);
+                entity.Property(x => x.BranchName).HasMaxLength(150);
                 entity.Property(x => x.Position).HasMaxLength(120).IsRequired();
+                entity.Property(x => x.EmploymentType).HasMaxLength(40).HasDefaultValue("Regular");
                 entity.Property(x => x.EmploymentStatus).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.RecordedBy).HasMaxLength(200);
+                entity.Property(x => x.TerminationReason).HasMaxLength(400);
+                entity.Property(x => x.SssNumber).HasMaxLength(40);
+                entity.Property(x => x.PhilHealthNumber).HasMaxLength(40);
+                entity.Property(x => x.PagIbigNumber).HasMaxLength(40);
+                entity.Property(x => x.TinNumber).HasMaxLength(40);
                 entity.Property(x => x.BasicSalary).HasPrecision(18, 2);
                 entity.Property(x => x.DefaultAllowance).HasPrecision(18, 2);
                 entity.Property(x => x.DefaultDeduction).HasPrecision(18, 2);
+                entity.HasIndex(x => x.BranchId);
                 entity.HasOne<Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull);
             });
 
@@ -440,11 +551,21 @@ namespace Polarity.infrastructure.data
             {
                 entity.HasKey(x => x.EmploymentHistoryId);
                 entity.Property(x => x.EventType).HasMaxLength(60).IsRequired();
+                entity.Property(x => x.PreviousDepartmentName).HasMaxLength(120);
                 entity.Property(x => x.DepartmentName).HasMaxLength(120);
+                entity.Property(x => x.PreviousPosition).HasMaxLength(120);
                 entity.Property(x => x.Position).HasMaxLength(120);
+                entity.Property(x => x.PreviousBranchName).HasMaxLength(150);
+                entity.Property(x => x.BranchName).HasMaxLength(150);
+                entity.Property(x => x.PreviousBasicSalary).HasPrecision(18, 2);
                 entity.Property(x => x.BasicSalary).HasPrecision(18, 2);
+                entity.Property(x => x.TerminationReason).HasMaxLength(300);
+                entity.Property(x => x.Explanation).HasMaxLength(1000);
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.Property(x => x.RecordedBy).HasMaxLength(200);
+                entity.Property(x => x.ProcessedBy).HasMaxLength(200);
+                entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.SupportingDocumentName).HasMaxLength(200);
                 entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
             });
 
@@ -453,11 +574,31 @@ namespace Polarity.infrastructure.data
                 entity.HasKey(x => x.PayrollPeriodId);
                 entity.Property(x => x.PeriodCode).HasMaxLength(40).IsRequired();
                 entity.HasIndex(x => x.PeriodCode).IsUnique();
-                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
-                entity.Property(x => x.TotalGross).HasPrecision(18, 2);
-                entity.Property(x => x.TotalNet).HasPrecision(18, 2);
+                entity.Property(x => x.PayFrequency).HasMaxLength(30).HasDefaultValue("Biweekly");
+                entity.Property(x => x.BranchName).HasMaxLength(150);
+                entity.Property(x => x.Status).HasMaxLength(40).IsRequired();
+                foreach (var p in new[] { nameof(PayrollPeriod.TotalGross), nameof(PayrollPeriod.TotalEmployeeContributions),
+                    nameof(PayrollPeriod.TotalEmployerContributions), nameof(PayrollPeriod.TotalWithholdingTax),
+                    nameof(PayrollPeriod.TotalLoanDeductions), nameof(PayrollPeriod.TotalNet) })
+                {
+                    entity.Property<decimal>(p).HasPrecision(18, 2);
+                }
+                entity.Property(x => x.ComputedByUserId).HasMaxLength(450);
+                entity.Property(x => x.ComputedBy).HasMaxLength(200);
+                entity.Property(x => x.SubmittedByUserId).HasMaxLength(450);
+                entity.Property(x => x.SubmittedBy).HasMaxLength(200);
+                entity.Property(x => x.ApprovedByUserId).HasMaxLength(450);
                 entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.ReturnedBy).HasMaxLength(200);
+                entity.Property(x => x.ReturnRemarks).HasMaxLength(500);
+                entity.Property(x => x.RejectedBy).HasMaxLength(200);
+                entity.Property(x => x.RejectionReason).HasMaxLength(500);
                 entity.Property(x => x.FinalizedBy).HasMaxLength(200);
+                entity.Property(x => x.ReleasedByUserId).HasMaxLength(450);
+                entity.Property(x => x.ReleasedBy).HasMaxLength(200);
+                entity.Property(x => x.ReleasePaymentMethod).HasMaxLength(40);
+                entity.Property(x => x.ReleaseReference).HasMaxLength(100);
+                entity.Property(x => x.ReleaseNotes).HasMaxLength(500);
                 entity.HasMany(x => x.Records).WithOne().HasForeignKey(x => x.PayrollPeriodId).OnDelete(DeleteBehavior.Cascade);
             });
 
@@ -469,14 +610,56 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.EmployeeName).HasMaxLength(200);
                 entity.Property(x => x.DepartmentName).HasMaxLength(120);
                 entity.Property(x => x.Position).HasMaxLength(120);
-                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(40).IsRequired();
+                entity.Property(x => x.AppliedRatesSummary).HasMaxLength(300);
                 foreach (var p in new[] { nameof(PayrollRecord.DaysWorked), nameof(PayrollRecord.OvertimeHours),
                     nameof(PayrollRecord.BasicSalary), nameof(PayrollRecord.Allowances), nameof(PayrollRecord.OvertimePay),
+                    nameof(PayrollRecord.SssEmployee), nameof(PayrollRecord.SssEmployer), nameof(PayrollRecord.EcEmployer),
+                    nameof(PayrollRecord.PhilHealthEmployee), nameof(PayrollRecord.PhilHealthEmployer),
+                    nameof(PayrollRecord.PagIbigEmployee), nameof(PayrollRecord.PagIbigEmployer),
+                    nameof(PayrollRecord.WithholdingTax), nameof(PayrollRecord.LoanDeductions), nameof(PayrollRecord.OtherDeductions),
+                    nameof(PayrollRecord.TotalEmployeeContributions), nameof(PayrollRecord.TotalEmployerContributions),
                     nameof(PayrollRecord.Deductions), nameof(PayrollRecord.GrossSalary), nameof(PayrollRecord.NetSalary) })
                 {
                     entity.Property<decimal>(p).HasPrecision(18, 2);
                 }
                 entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            });
+
+            builder.Entity<PayrollContributionConfig>(entity =>
+            {
+                entity.HasKey(x => x.PayrollContributionConfigId);
+                foreach (var p in new[] { nameof(PayrollContributionConfig.SssEmployeeRatePercent), nameof(PayrollContributionConfig.SssEmployerRatePercent),
+                    nameof(PayrollContributionConfig.PhilHealthTotalRatePercent), nameof(PayrollContributionConfig.PagIbigEmployeeRatePercent),
+                    nameof(PayrollContributionConfig.PagIbigEmployerRatePercent) })
+                {
+                    entity.Property<decimal>(p).HasPrecision(5, 2);
+                }
+                foreach (var p in new[] { nameof(PayrollContributionConfig.SssMinSalaryCredit), nameof(PayrollContributionConfig.SssMaxSalaryCredit),
+                    nameof(PayrollContributionConfig.SssEcMonthlyAmount), nameof(PayrollContributionConfig.PhilHealthFloor),
+                    nameof(PayrollContributionConfig.PhilHealthCeiling), nameof(PayrollContributionConfig.PagIbigSalaryCap),
+                    nameof(PayrollContributionConfig.MonthlyTaxExemptThreshold) })
+                {
+                    entity.Property<decimal>(p).HasPrecision(18, 2);
+                }
+                entity.Property(x => x.UpdatedBy).HasMaxLength(200);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasIndex(x => x.EffectiveFrom);
+            });
+
+            builder.Entity<EmployeeLoan>(entity =>
+            {
+                entity.HasKey(x => x.EmployeeLoanId);
+                entity.Property(x => x.LoanNumber).HasMaxLength(40).IsRequired();
+                entity.HasIndex(x => x.LoanNumber).IsUnique();
+                entity.Property(x => x.EmployeeName).HasMaxLength(200);
+                entity.Property(x => x.LoanType).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.PrincipalAmount).HasPrecision(18, 2);
+                entity.Property(x => x.RemainingBalance).HasPrecision(18, 2);
+                entity.Property(x => x.InstallmentAmount).HasPrecision(18, 2);
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
             });
 
             builder.Entity<AttendanceRecord>(entity =>
@@ -513,6 +696,8 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
                 entity.Property(x => x.ProofOfDelivery).HasMaxLength(500);
                 entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.TransferProductName).HasMaxLength(200);
+                entity.Property(x => x.TransferQuantity).HasPrecision(18, 2);
             });
 
             builder.Entity<Branch>(entity =>
@@ -523,6 +708,27 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.BranchName).HasMaxLength(150).IsRequired();
                 entity.Property(x => x.Address).HasMaxLength(400);
                 entity.Property(x => x.ContactNumber).HasMaxLength(50);
+                entity.Property(x => x.ManagerName).HasMaxLength(150);
+            });
+
+            builder.Entity<BranchInventory>(entity =>
+            {
+                entity.HasKey(x => x.BranchInventoryId);
+                entity.HasIndex(x => new { x.BranchId, x.ProductId }).IsUnique();
+                entity.Property(x => x.QuantityOnHand).HasPrecision(18, 2);
+                entity.Property(x => x.ReorderLevel).HasPrecision(18, 2);
+                entity.Property(x => x.AverageCost).HasPrecision(18, 4);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<BranchExpenseAllocationRule>(entity =>
+            {
+                entity.HasKey(x => x.BranchExpenseAllocationRuleId);
+                entity.HasIndex(x => x.BranchId).IsUnique();
+                entity.Property(x => x.BranchName).HasMaxLength(150).IsRequired();
+                entity.Property(x => x.AllocationPercent).HasPrecision(5, 2);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.Cascade);
             });
 
             builder.Entity<CodeSequence>(entity =>
@@ -545,6 +751,8 @@ namespace Polarity.infrastructure.data
                 entity.HasKey(x => x.SupplierId);
                 entity.Property(x => x.IsVatRegistered).HasDefaultValue(true);
                 entity.Property(x => x.TinNumber).HasMaxLength(40);
+                entity.Property(x => x.CreditLimit).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentTermsDays).HasDefaultValue(30);
             });
 
             builder.Entity<TaxConfiguration>(entity =>
@@ -604,10 +812,41 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.LeaveType).HasMaxLength(40).IsRequired();
                 entity.Property(x => x.DaysCount).HasPrecision(5, 2);
                 entity.Property(x => x.Reason).HasMaxLength(500);
-                entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
                 entity.Property(x => x.ApprovedBy).HasMaxLength(200);
+                entity.Property(x => x.ReviewerRemarks).HasMaxLength(500);
                 entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
             });
+        }
+
+        public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        {
+            EnforceAuditImmutability();
+            return base.SaveChanges(acceptAllChangesOnSuccess);
+        }
+
+        public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            EnforceAuditImmutability();
+            return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+
+        private void EnforceAuditImmutability()
+        {
+            bool blockedAudit = ChangeTracker.Entries<AuditLog>()
+                .Any(e => e.State is EntityState.Modified or EntityState.Deleted);
+            bool blockedStock = ChangeTracker.Entries<StockMovement>()
+                .Any(e => e.State is EntityState.Modified or EntityState.Deleted);
+            bool blockedApprovalHistory = ChangeTracker.Entries<ApprovalHistory>()
+                .Any(e => e.State is EntityState.Modified or EntityState.Deleted);
+            bool blockedCostHistory = ChangeTracker.Entries<ProductCostHistory>()
+                .Any(e => e.State is EntityState.Modified or EntityState.Deleted);
+
+            if (blockedAudit || blockedStock || blockedApprovalHistory || blockedCostHistory)
+            {
+                throw new Polarity.infrastructure.services.BusinessRuleException(
+                    "Audit trail, stock movement ledger, cost history, and approval history records are immutable and cannot be modified or deleted.", 403);
+            }
         }
     }
 }

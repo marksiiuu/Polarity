@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -100,6 +101,7 @@ namespace Polarity.infrastructure.services
                 var cloudOpts = new DbContextOptionsBuilder<TenantErpDbContext>().UseSqlServer(cloud.ConnectionString).Options;
                 await using (var cloudDb = new TenantErpDbContext(cloudOpts))
                 {
+                    cloudDb.Database.SetCommandTimeout(120);
                     if ((await cloudDb.Database.GetPendingMigrationsAsync()).Any())
                         await cloudDb.Database.MigrateAsync();
                 }
@@ -196,6 +198,7 @@ namespace Polarity.infrastructure.services
                 var cloudOpts = new DbContextOptionsBuilder<MasterErpDbContext>().UseSqlServer(cloudConn).Options;
                 await using (var cloudMaster = new MasterErpDbContext(cloudOpts))
                 {
+                    cloudMaster.Database.SetCommandTimeout(120);
                     if ((await cloudMaster.Database.GetPendingMigrationsAsync()).Any())
                         await cloudMaster.Database.MigrateAsync();
                 }
@@ -249,7 +252,7 @@ namespace Polarity.infrastructure.services
                 TrustServerCertificate = true,
                 MultipleActiveResultSets = false,
                 Pooling = false,
-                ConnectTimeout = 20
+                ConnectTimeout = 30
             }.ConnectionString;
 
             return (server.Trim(), dbName.Trim(), connStr);
@@ -262,7 +265,7 @@ namespace Polarity.infrastructure.services
             {
                 MultipleActiveResultSets = false,
                 Pooling = false,
-                ConnectTimeout = 20
+                ConnectTimeout = 30
             }.ConnectionString;
         }
 
@@ -270,7 +273,7 @@ namespace Polarity.infrastructure.services
         {
             try
             {
-                var csb = new SqlConnectionStringBuilder(rawConnStr) { ConnectTimeout = 5, Pooling = false };
+                var csb = new SqlConnectionStringBuilder(rawConnStr) { ConnectTimeout = 8, Pooling = false };
                 await using var conn = new SqlConnection(csb.ConnectionString);
                 await conn.OpenAsync();
                 return true;
@@ -283,13 +286,14 @@ namespace Polarity.infrastructure.services
 
         private static BusinessRuleException WrapCloudConnectivityException(Exception ex)
         {
+            string safeDetail = ex.InnerException?.Message ?? ex.Message;
             if (ex is SqlException or TimeoutException)
             {
                 return new BusinessRuleException(
-                    "Unable to reach the cloud backup server. Your local data is safe and unaffected—check your internet connection and retry.",
+                    $"Unable to reach or sync with the cloud backup server ({safeDetail}). Your local data is safe and unaffected—check your internet connection and retry.",
                     503);
             }
-            return new BusinessRuleException("Cloud backup sync failed: " + ex.Message, 500);
+            return new BusinessRuleException($"Cloud backup sync failed ({safeDetail}). Check server connectivity and try again.", 500);
         }
 
         private sealed record TableSnapshot(string QuotedTableName, List<string> Columns, DataTable Rows);
@@ -396,17 +400,16 @@ WHERE t.is_ms_shipped = 0 AND EXISTS (SELECT 1 FROM sys.identity_columns ic WHER
                     while (await r.ReadAsync()) identityTables.Add(r.GetString(0));
                 }
 
-                // Disable all user-table FKs cleanly (including excluded tables referencing synced parents like CompanyDatabases -> Companies)
+                // Batch disable FKs and clear destination tables in 1 round-trip instead of N sequential round-trips
+                var prepSql = new StringBuilder();
                 foreach (var tbl in allDestTables)
-                {
-                    await using var c = new SqlCommand($"ALTER TABLE {tbl} NOCHECK CONSTRAINT ALL", conn, tx) { CommandTimeout = 30 };
-                    await c.ExecuteNonQueryAsync();
-                }
-
+                    prepSql.AppendLine($"ALTER TABLE {tbl} NOCHECK CONSTRAINT ALL;");
                 foreach (var tbl in syncDestTables)
+                    prepSql.AppendLine($"DELETE FROM {tbl};");
+                if (prepSql.Length > 0)
                 {
-                    await using var c = new SqlCommand($"DELETE FROM {tbl}", conn, tx) { CommandTimeout = 30 };
-                    await c.ExecuteNonQueryAsync();
+                    await using var prepCmd = new SqlCommand(prepSql.ToString(), conn, tx) { CommandTimeout = 120 };
+                    await prepCmd.ExecuteNonQueryAsync();
                 }
 
                 int tablesSynced = 0;
@@ -419,38 +422,34 @@ WHERE t.is_ms_shipped = 0 AND EXISTS (SELECT 1 FROM sys.identity_columns ic WHER
                     if (sharedCols.Count == 0 || snap.Rows.Rows.Count == 0) continue;
 
                     bool hasId = identityTables.Contains(snap.QuotedTableName);
-                    if (hasId)
+                    var bulkOpts = hasId ? SqlBulkCopyOptions.KeepIdentity : SqlBulkCopyOptions.Default;
+                    using var bulk = new SqlBulkCopy(conn, bulkOpts, tx)
                     {
-                        await using var idOn = new SqlCommand($"SET IDENTITY_INSERT {snap.QuotedTableName} ON", conn, tx) { CommandTimeout = 30 };
-                        await idOn.ExecuteNonQueryAsync();
-                    }
-
-                    await InsertRowsBatchedAsync(conn, tx, snap.QuotedTableName, sharedCols, snap.Rows);
-
-                    if (hasId)
-                    {
-                        await using var idOff = new SqlCommand($"SET IDENTITY_INSERT {snap.QuotedTableName} OFF", conn, tx) { CommandTimeout = 30 };
-                        await idOff.ExecuteNonQueryAsync();
-                    }
+                        DestinationTableName = snap.QuotedTableName,
+                        BatchSize = 500,
+                        BulkCopyTimeout = 120
+                    };
+                    foreach (var col in sharedCols)
+                        bulk.ColumnMappings.Add(col, col);
+                    await bulk.WriteToServerAsync(snap.Rows);
 
                     tablesSynced++;
                     rowsCopied += snap.Rows.Rows.Count;
                 }
 
+                // Batch re-enable FKs cleanly and reseed identity counters in 1 round-trip
+                var postSql = new StringBuilder();
                 foreach (var tbl in allDestTables)
-                {
-                    await using var c = new SqlCommand($"ALTER TABLE {tbl} WITH CHECK CHECK CONSTRAINT ALL", conn, tx) { CommandTimeout = 30 };
-                    await c.ExecuteNonQueryAsync();
-                }
-
+                    postSql.AppendLine($"ALTER TABLE {tbl} WITH CHECK CHECK CONSTRAINT ALL;");
                 foreach (var snap in snapshots)
                 {
                     if (snap.Rows.Rows.Count > 0 && identityTables.Contains(snap.QuotedTableName))
-                    {
-                        await using var reseed = new SqlCommand(
-                            $"DBCC CHECKIDENT ('{snap.QuotedTableName.Replace("'", "''")}', RESEED)", conn, tx) { CommandTimeout = 30 };
-                        await reseed.ExecuteNonQueryAsync();
-                    }
+                        postSql.AppendLine($"DBCC CHECKIDENT ('{snap.QuotedTableName.Replace("'", "''")}', RESEED);");
+                }
+                if (postSql.Length > 0)
+                {
+                    await using var postCmd = new SqlCommand(postSql.ToString(), conn, tx) { CommandTimeout = 120 };
+                    await postCmd.ExecuteNonQueryAsync();
                 }
 
                 await tx.CommitAsync();
@@ -481,54 +480,6 @@ WHERE t.is_ms_shipped = 0 AND EXISTS (SELECT 1 FROM sys.identity_columns ic WHER
                 cols.Add(r.GetString(1));
             }
             return map;
-        }
-
-        private static async Task InsertRowsBatchedAsync(
-            SqlConnection conn, SqlTransaction tx, string quotedTableName, List<string> sharedCols, DataTable rows)
-        {
-            string colList = string.Join(", ", sharedCols.Select(c => $"[{c}]"));
-            int[] colOrdinals = sharedCols.Select(c => rows.Columns[c]!.Ordinal).ToArray();
-            int batchSize = Math.Max(1, Math.Min(100, 1800 / sharedCols.Count));
-
-            for (int offset = 0; offset < rows.Rows.Count; offset += batchSize)
-            {
-                int count = Math.Min(batchSize, rows.Rows.Count - offset);
-                await using var cmd = conn.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.CommandTimeout = 60;
-
-                var valueTuples = new List<string>(count);
-                int pIndex = 0;
-                for (int r = 0; r < count; r++)
-                {
-                    DataRow row = rows.Rows[offset + r];
-                    var pNames = new List<string>(sharedCols.Count);
-                    for (int c = 0; c < sharedCols.Count; c++)
-                    {
-                        string pName = $"@p{pIndex++}";
-                        object val = row[colOrdinals[c]];
-                        var param = cmd.CreateParameter();
-                        param.ParameterName = pName;
-                        if (val == null || val == DBNull.Value)
-                        {
-                            param.Value = DBNull.Value;
-                            // Binary columns require explicit VarBinary type in SQL Server when NULL
-                            if (rows.Columns[colOrdinals[c]].DataType == typeof(byte[]))
-                                param.SqlDbType = SqlDbType.VarBinary;
-                        }
-                        else
-                        {
-                            param.Value = val;
-                        }
-                        cmd.Parameters.Add(param);
-                        pNames.Add(pName);
-                    }
-                    valueTuples.Add("(" + string.Join(",", pNames) + ")");
-                }
-
-                cmd.CommandText = $"INSERT INTO {quotedTableName} ({colList}) VALUES {string.Join(",", valueTuples)};";
-                await cmd.ExecuteNonQueryAsync();
-            }
         }
     }
 }

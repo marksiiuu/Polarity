@@ -11,13 +11,22 @@ namespace Polarity
     public partial class DashboardForm : Form
     {
         private readonly InventoryApiService _inventoryApi = new();
+        private readonly OperationsApiService _opsApi = new();
         private SidebarNav _sidebar = null!;
         private bool _isLoggingOut;
+        private bool _loadingBranches;
+
+        private sealed record TopBranchOpt(int? BranchId, string Label)
+        {
+            public override string ToString() => Label;
+        }
 
         public DashboardForm()
         {
             InitializeComponent();
+            Session.ResetBranchContext();
             BuildShell();
+            _ = LoadTopBranchesAsync();
             Navigate("dashboard");
             FormClosed += (_, _) => { if (!_isLoggingOut) Application.Exit(); };
         }
@@ -35,9 +44,70 @@ namespace Polarity
                 ? $"Company #{Session.CompanyId} • {DateTime.Now:dddd, MMM dd, yyyy}"
                 : DateTime.Now.ToString("dddd, MMM dd, yyyy");
 
+            _cboBranch.Width = 245;
+            _cboBranch.DropDownWidth = 285;
+            _cboBranch.Left = Math.Max(450, pnlTopbar.Width - _cboBranch.Width - 190);
+            _cboBranch.SelectedIndexChanged += OnTopBranchChanged;
             if (_cboBranch.Items.Count > 0)
                 _cboBranch.SelectedIndex = 0;
             _cboBranch.Visible = Session.IsModuleEnabled(ErpModules.Branches);
+        }
+
+        private async Task LoadTopBranchesAsync()
+        {
+            if (!Session.IsSignedIn || !Session.IsModuleEnabled(ErpModules.Branches)) return;
+            _loadingBranches = true;
+            try
+            {
+                var branches = await _opsApi.GetBranchesAsync();
+                _cboBranch.Items.Clear();
+                _cboBranch.Items.Add(new TopBranchOpt(null, "All Branches (Consolidated)"));
+                int selectIdx = 0;
+                Branch? matchedUserBranch = null;
+                foreach (var b in branches.Where(x => x.IsActive).OrderByDescending(x => x.IsHeadOffice).ThenBy(x => x.BranchId))
+                {
+                    string label = b.IsHeadOffice ? $"{b.BranchCode} — {b.BranchName} (Main Branch)" : $"{b.BranchCode} — {b.BranchName}";
+                    int idx = _cboBranch.Items.Add(new TopBranchOpt(b.BranchId, label));
+                    if ((Session.Current.BranchId.HasValue && Session.Current.BranchId.Value == b.BranchId) ||
+                        (!string.IsNullOrWhiteSpace(Session.Current.Branch) &&
+                         (string.Equals(Session.Current.Branch, b.BranchName, StringComparison.OrdinalIgnoreCase) ||
+                          (b.IsHeadOffice && Session.Current.Branch.Contains("Main", StringComparison.OrdinalIgnoreCase)))))
+                    {
+                        matchedUserBranch = b;
+                        selectIdx = idx;
+                    }
+                }
+
+                // Main Branch (Branch 1 / IsHeadOffice) & Admins default/can switch across Consolidated + any branch.
+                // Sub-branch non-Manager staff remain scoped to their assigned branch.
+                bool isMainBranchOrAdmin = Session.IsAdminOrAbove
+                    || matchedUserBranch == null
+                    || matchedUserBranch.IsHeadOffice;
+                if (Session.IsAdminOrAbove || matchedUserBranch == null)
+                    selectIdx = 0;
+
+                _cboBranch.Enabled = isMainBranchOrAdmin || Session.IsManagerOrAbove;
+                _cboBranch.SelectedIndex = selectIdx;
+                if (_cboBranch.SelectedItem is TopBranchOpt sel)
+                {
+                    Session.ActiveBranchId = sel.BranchId;
+                    Session.ActiveBranchName = sel.BranchId.HasValue ? sel.Label : null;
+                }
+            }
+            catch { }
+            finally { _loadingBranches = false; }
+        }
+
+        private void OnTopBranchChanged(object? sender, EventArgs e)
+        {
+            if (_loadingBranches) return;
+            if (_cboBranch.SelectedItem is TopBranchOpt sel)
+            {
+                Session.ActiveBranchId = sel.BranchId;
+                Session.ActiveBranchName = sel.BranchId.HasValue ? sel.Label : null;
+                if (_pnlContent.Controls.Count > 0 && _pnlContent.Controls[0] is PageBase pb)
+                    _ = pb.LoadAsync();
+            }
         }
 
         private async void btnTerms_Click(object? sender, EventArgs e)
@@ -52,6 +122,7 @@ namespace Polarity
             if (Dialogs.Confirm(this, "Log out of Polarity ERP?", "Logout"))
             {
                 _isLoggingOut = true;
+                Session.ResetBranchContext();
                 Close();
                 Application.Restart();
             }
@@ -96,16 +167,20 @@ namespace Polarity
 
         private void ShowPage(PageBase page)
         {
+            var old = _pnlContent.Controls.Cast<Control>().ToList();
             _pnlContent.SuspendLayout();
             _pnlContent.Controls.Clear();
             _pnlContent.Controls.Add(page);
             _pnlContent.ResumeLayout();
+            foreach (var c in old) c.Dispose();
             _ = page.LoadAsync();
         }
 
         private void ShowAddProduct()
         {
+            var old = _pnlContent.Controls.Cast<Control>().ToList();
             _pnlContent.Controls.Clear();
+            foreach (var c in old) c.Dispose();
             var addProduct = new AddProductControl(
                 _inventoryApi,
                 onSaved: () => Navigate("inventory"),
@@ -115,7 +190,9 @@ namespace Polarity
 
         private void OpenEditProduct(Product product)
         {
+            var old = _pnlContent.Controls.Cast<Control>().ToList();
             _pnlContent.Controls.Clear();
+            foreach (var c in old) c.Dispose();
             var editControl = new EditProductControl(
                 _inventoryApi,
                 product,

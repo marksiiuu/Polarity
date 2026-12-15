@@ -32,7 +32,9 @@ namespace Polarity.domain.entities
 
         public bool IsActive { get; set; } = true;
 
-
+        public decimal CreditLimit { get; set; }
+        public int PaymentTermsDays { get; set; } = 30;
+        public bool CreditHold { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }

@@ -121,7 +121,7 @@ namespace Polarity.Ui
             try
             {
                 var pTask = _inventoryApi.GetProductsAsync();
-                var iTask = _inventoryApi.GetInventoryAsync();
+                var iTask = _inventoryApi.GetInventoryAsync(Session.ActiveBranchId);
                 var cTask = _catalogApi.GetCategoriesAsync();
                 await Task.WhenAll(pTask, iTask, cTask);
 
@@ -188,7 +188,9 @@ namespace Polarity.Ui
             _lblOutOfStock.ForeColor = outOfStock > 0 ? Theme.Danger : Theme.Success;
 
             _lblValuation.Text = Theme.Money(totalCostVal);
-            _lblValCap.Text = $"Retail value: {Theme.Money(totalRetailVal)}";
+            _lblValCap.Text = string.IsNullOrWhiteSpace(Session.ActiveBranchName)
+                ? $"Retail value: {Theme.Money(totalRetailVal)}"
+                : $"Retail: {Theme.Money(totalRetailVal)} • {Session.ActiveBranchName}";
         }
 
         private void ApplyFilter()

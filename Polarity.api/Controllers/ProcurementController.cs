@@ -23,11 +23,12 @@ namespace Polarity.api.Controllers
 
         [HttpGet("requests")]
         [Authorize(Policy = Policies.AnyRole)]
-        public async Task<IActionResult> GetRequests(int companyId, [FromQuery] string? status)
+        public async Task<IActionResult> GetRequests(int companyId, [FromQuery] string? status, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var q = db.PurchaseRequests.AsNoTracking().Include(x => x.Items).AsQueryable();
             if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
+            if (branchId.HasValue) q = q.Where(x => x.BranchId == branchId.Value);
             return Ok(await q.OrderByDescending(x => x.RequestDate).Take(500).ToListAsync());
         }
 
@@ -42,27 +43,53 @@ namespace Polarity.api.Controllers
 
         [HttpPost("requests/{prId:int}/approve")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> ApproveRequest(int companyId, int prId)
+        public async Task<IActionResult> ApproveRequest(int companyId, int prId, [FromBody] ApprovalDecisionRequest? req = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await new ProcurementService(db).UpdatePrStatusAsync(prId, PurchaseRequestStatus.Approved, User.ToActor()));
+            return Ok(await new ProcurementService(db).UpdatePrStatusAsync(prId, PurchaseRequestStatus.Approved, User.ToActor(), req?.Remarks));
         }
 
         [HttpPost("requests/{prId:int}/reject")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> RejectRequest(int companyId, int prId)
+        public async Task<IActionResult> RejectRequest(int companyId, int prId, [FromBody] ApprovalDecisionRequest? req = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await new ProcurementService(db).UpdatePrStatusAsync(prId, PurchaseRequestStatus.Rejected, User.ToActor()));
+            return Ok(await new ProcurementService(db).UpdatePrStatusAsync(prId, PurchaseRequestStatus.Rejected, User.ToActor(), req?.Remarks));
+        }
+
+        [HttpPost("requests/{prId:int}/return")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> ReturnRequest(int companyId, int prId, [FromBody] ApprovalDecisionRequest? req = null)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new ProcurementService(db).UpdatePrStatusAsync(prId, PurchaseRequestStatus.Returned, User.ToActor(), req?.Remarks));
+        }
+
+        public record FulfillPrFromMainRequest(int? TargetBranchId = null, string? AssignedPersonnel = null, DateTime? ScheduledDate = null, string? Notes = null);
+
+        [HttpPost("requests/{prId:int}/transfer-from-main")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        [RequiresModule(ErpModules.Branches)]
+        public async Task<IActionResult> FulfillRequestFromMainBranch(int companyId, int prId, [FromBody] FulfillPrFromMainRequest? req = null)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var deliveries = await new BranchTransferService(db).FulfillPrFromMainBranchAsync(
+                prId, req?.TargetBranchId, req?.AssignedPersonnel, req?.ScheduledDate, req?.Notes, User.ToActor());
+            return Ok(new
+            {
+                Deliveries = deliveries,
+                Message = $"Dispatched {deliveries.Count} Main Branch transfer delivery(ies): {string.Join(", ", deliveries.Select(d => d.DeliveryNumber))}."
+            });
         }
 
         [HttpGet("orders")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> GetOrders(int companyId, [FromQuery] string? status, [FromQuery] string? search)
+        public async Task<IActionResult> GetOrders(int companyId, [FromQuery] string? status, [FromQuery] string? search, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var q = db.PurchaseOrders.AsNoTracking().Include(x => x.Items).AsQueryable();
             if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
+            if (branchId.HasValue) q = q.Where(x => x.BranchId == branchId.Value);
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var t = search.Trim();
@@ -119,6 +146,22 @@ namespace Polarity.api.Controllers
             return Ok(await new ProcurementService(db).CancelPurchaseOrderAsync(poId, req.Reason, User.ToActor()));
         }
 
+        [HttpPost("orders/{poId:int}/reject")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> RejectOrder(int companyId, int poId, [FromBody] ApprovalDecisionRequest req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new ProcurementService(db).DecidePurchaseOrderAsync(poId, "Reject", req.Remarks, User.ToActor()));
+        }
+
+        [HttpPost("orders/{poId:int}/return")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        public async Task<IActionResult> ReturnOrder(int companyId, int poId, [FromBody] ApprovalDecisionRequest req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            return Ok(await new ProcurementService(db).DecidePurchaseOrderAsync(poId, "Return", req.Remarks, User.ToActor()));
+        }
+
         [HttpPost("orders/{poId:int}/receive")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> ReceiveGoods(int companyId, int poId, [FromBody] ReceiveGoodsDto req)
@@ -130,10 +173,12 @@ namespace Polarity.api.Controllers
 
         [HttpGet("receipts")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> GetReceipts(int companyId)
+        public async Task<IActionResult> GetReceipts(int companyId, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await db.GoodsReceipts.AsNoTracking().Include(x => x.Items)
+            var q = db.GoodsReceipts.AsNoTracking().Include(x => x.Items).AsQueryable();
+            if (branchId.HasValue) q = q.Where(r => r.BranchId == branchId.Value);
+            return Ok(await q
                 .OrderByDescending(r => r.ReceivedDate).Take(500).ToListAsync());
         }
     }

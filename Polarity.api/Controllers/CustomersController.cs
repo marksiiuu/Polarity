@@ -38,13 +38,16 @@ namespace Polarity.api.Controllers
 
             await using var db = await _factory.CreateAsync(companyId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            customer.CustomerId = 0;
             customer.CustomerCode = await CodeGeneratorService.NextCodeAsync(db, "Customer", "CUS");
             customer.CustomerName = customer.CustomerName.Trim();
             customer.EmailAddress = customer.EmailAddress?.Trim();
             customer.Address = customer.Address?.Trim();
             customer.IsActive = true;
             db.Customers.Add(customer);
-            StockLedger.Audit(db, User.ToActor(), "Customer Created", "Customer", customer.CustomerCode, customer.CustomerName);
+            AuditTrailService.Record(db, User.ToActor(), "Customer Created", "Customer", customer.CustomerCode, customer.CustomerName,
+                module: "Customers", transactionReference: customer.CustomerCode,
+                newValues: AuditTrailService.Snapshot(new { customer.CustomerCode, customer.CustomerName, customer.ContactNumber }));
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Created($"/tenant/{companyId}/customers/{customer.CustomerId}", customer);
@@ -56,18 +59,27 @@ namespace Polarity.api.Controllers
         {
             if (string.IsNullOrWhiteSpace(update.CustomerName))
                 throw new BusinessRuleException("Customer name is required.");
+            if (update.CreditLimit < 0 || update.PaymentTermsDays < 0)
+                throw new BusinessRuleException("Credit limit and payment terms cannot be negative.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Customers.FindAsync(customerId)
                 ?? throw BusinessRuleException.NotFound("Customer not found.");
 
+            var oldSnap = AuditTrailService.Snapshot(new { entity.CustomerName, entity.ContactNumber, entity.EmailAddress, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive });
             entity.CustomerName = update.CustomerName.Trim();
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
             entity.EmailAddress = update.EmailAddress?.Trim();
             entity.Address = update.Address?.Trim();
+            entity.CreditLimit = Math.Round(update.CreditLimit, 2);
+            entity.PaymentTermsDays = update.PaymentTermsDays > 0 ? update.PaymentTermsDays : 30;
+            entity.CreditHold = update.CreditHold;
             entity.IsActive = update.IsActive;
 
-            StockLedger.Audit(db, User.ToActor(), "Customer Updated", "Customer", entity.CustomerCode, entity.CustomerName);
+            AuditTrailService.Record(db, User.ToActor(), "Customer Updated", "Customer", entity.CustomerCode, entity.CustomerName,
+                module: "Customers", transactionReference: entity.CustomerCode,
+                oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { entity.CustomerName, entity.ContactNumber, entity.EmailAddress, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive }));
             await db.SaveChangesAsync();
             return Ok(entity);
         }

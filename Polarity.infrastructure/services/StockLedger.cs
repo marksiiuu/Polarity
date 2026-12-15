@@ -25,8 +25,12 @@ namespace Polarity.infrastructure.services
             string? referenceType = null,
             int? referenceId = null,
             string? referenceNumber = null,
-            string? notes = null)
+            string? notes = null,
+            decimal? unitCost = null,
+            decimal? costAfter = null,
+            int? branchId = null)
         {
+            int? effectiveBranchId = branchId ?? actor.BranchId;
             var inventoryId = await db.Inventories
                 .Where(x => x.ProductId == productId)
                 .OrderBy(x => x.InventoryId)
@@ -52,6 +56,64 @@ namespace Polarity.infrastructure.services
             }
 
             var now = DateTime.UtcNow;
+
+            if (effectiveBranchId.HasValue && await db.Branches.AsNoTracking().AnyAsync(b => b.BranchId == effectiveBranchId.Value))
+            {
+                var branchInv = await db.BranchInventories
+                    .FirstOrDefaultAsync(x => x.BranchId == effectiveBranchId.Value && x.ProductId == productId);
+
+                if (change < 0)
+                {
+                    decimal needed = -change;
+                    if (branchInv != null)
+                    {
+                        if (branchInv.QuantityOnHand < needed)
+                        {
+                            var prodName = await db.Products.Where(p => p.ProductId == productId)
+                                .Select(p => p.ProductName).FirstOrDefaultAsync() ?? $"Product #{productId}";
+                            throw BusinessRuleException.Conflict(
+                                $"Insufficient stock in selected branch for '{prodName}'. Branch available: {branchInv.QuantityOnHand:0.##}, requested: {needed:0.##}.");
+                        }
+                        branchInv.QuantityOnHand -= needed;
+                        branchInv.LastUpdatedAt = now;
+                    }
+                    else
+                    {
+                        bool branchTrackedElsewhere = await db.BranchInventories.AsNoTracking()
+                            .AnyAsync(x => x.ProductId == productId && x.QuantityOnHand > 0);
+                        if (branchTrackedElsewhere)
+                        {
+                            var prodName = await db.Products.Where(p => p.ProductId == productId)
+                                .Select(p => p.ProductName).FirstOrDefaultAsync() ?? $"Product #{productId}";
+                            throw BusinessRuleException.Conflict(
+                                $"Insufficient stock in selected branch for '{prodName}'. Branch available: 0, requested: {needed:0.##}.");
+                        }
+                    }
+                }
+                else if (change > 0)
+                {
+                    if (branchInv == null)
+                    {
+                        db.BranchInventories.Add(new BranchInventory
+                        {
+                            BranchId = effectiveBranchId.Value,
+                            ProductId = productId,
+                            QuantityOnHand = change,
+                            ReorderLevel = 0,
+                            AverageCost = costAfter ?? unitCost ?? 0m,
+                            LastUpdatedAt = now
+                        });
+                    }
+                    else
+                    {
+                        branchInv.QuantityOnHand += change;
+                        if (costAfter.HasValue)
+                            branchInv.AverageCost = costAfter.Value;
+                        branchInv.LastUpdatedAt = now;
+                    }
+                }
+            }
+
             int affected;
 
             if (change < 0)
@@ -93,6 +155,16 @@ namespace Polarity.infrastructure.services
                 .Select(x => x.QuantityOnHand)
                 .FirstAsync();
 
+            var prodCostInfo = await db.Products.AsNoTracking()
+                .Where(x => x.ProductId == productId)
+                .Select(x => new { x.AverageCost, x.CostPrice })
+                .FirstOrDefaultAsync();
+            decimal? effectiveUnitCost = unitCost ?? (prodCostInfo == null ? null : (prodCostInfo.AverageCost > 0 ? prodCostInfo.AverageCost : prodCostInfo.CostPrice));
+            decimal? effectiveCostAfter = costAfter ?? (prodCostInfo == null ? null : (prodCostInfo.AverageCost > 0 ? prodCostInfo.AverageCost : prodCostInfo.CostPrice));
+            decimal? effectiveTotalCost = effectiveUnitCost.HasValue
+                ? Math.Round(Math.Abs(change) * effectiveUnitCost.Value, 2, MidpointRounding.AwayFromZero)
+                : null;
+
             db.StockMovements.Add(new StockMovement
             {
                 ProductId = productId,
@@ -105,7 +177,11 @@ namespace Polarity.infrastructure.services
                 ReferenceNumber = referenceNumber,
                 Notes = notes,
                 PerformedByUserId = actor.UserId,
-                PerformedBy = actor.Name
+                PerformedBy = actor.Name,
+                BranchId = effectiveBranchId,
+                UnitCost = effectiveUnitCost,
+                TotalCost = effectiveTotalCost,
+                CostAfter = effectiveCostAfter
             });
 
             return after;
@@ -117,19 +193,16 @@ namespace Polarity.infrastructure.services
             string action,
             string entityType,
             string? entityId,
-            string? details)
-        {
-            db.AuditLogs.Add(new AuditLog
-            {
-                Timestamp = DateTime.UtcNow,
-                UserId = actor.UserId,
-                UserName = actor.Name,
-                Action = action,
-                EntityType = entityType,
-                EntityId = entityId,
-                Details = details?.Length > 2000 ? details[..2000] : details
-            });
-        }
+            string? details,
+            string? module = null,
+            string? transactionReference = null,
+            string? oldValues = null,
+            string? newValues = null,
+            string? reason = null,
+            int? branchId = null) =>
+            AuditTrailService.Record(
+                db, actor, action, entityType, entityId, details,
+                module, transactionReference, oldValues, newValues, reason, branchId);
     }
 }
 

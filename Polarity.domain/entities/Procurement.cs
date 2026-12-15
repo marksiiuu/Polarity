@@ -5,6 +5,7 @@ namespace Polarity.domain.entities
         public const string Pending = "Pending";
         public const string Approved = "Approved";
         public const string Rejected = "Rejected";
+        public const string Returned = "Returned for Correction";
         public const string Converted = "Converted to PO";
     }
 
@@ -15,6 +16,8 @@ namespace Polarity.domain.entities
         public const string PartiallyReceived = "Partially Received";
         public const string Received = "Received";
         public const string Cancelled = "Cancelled";
+        public const string Rejected = "Rejected";
+        public const string Returned = "Returned for Correction";
     }
 
     public class PurchaseRequest
@@ -28,6 +31,15 @@ namespace Polarity.domain.entities
         public string Status { get; set; } = PurchaseRequestStatus.Pending;
         public string? Notes { get; set; }
         public int? ConvertedPurchaseOrderId { get; set; }
+        public int? BranchId { get; set; }
+        public DateTime? SubmittedAt { get; set; }
+        public DateTime? DueAt { get; set; }
+        public string? ApprovedBy { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public string? RejectedBy { get; set; }
+        public DateTime? RejectedAt { get; set; }
+        public string? RejectionReason { get; set; }
+        public string? Remarks { get; set; }
         public List<PurchaseRequestItem> Items { get; set; } = new();
     }
 
@@ -73,6 +85,10 @@ namespace Polarity.domain.entities
 
         public DateTime? ApprovedAt { get; set; }
         public string? ApprovedBy { get; set; }
+        public int? BranchId { get; set; }
+        public DateTime? SubmittedAt { get; set; }
+        public DateTime? DueAt { get; set; }
+        public string? RejectionReason { get; set; }
         public string? Notes { get; set; }
 
         public List<PurchaseOrderItem> Items { get; set; } = new();
@@ -89,6 +105,7 @@ namespace Polarity.domain.entities
         public decimal ReceivedQuantity { get; set; }
         public decimal BaselineUnitCost { get; set; }
         public decimal UnitCost { get; set; }
+        public decimal AdditionalAcquisitionCost { get; set; }
         public decimal LineTotal { get; set; }
     }
 
@@ -121,6 +138,7 @@ namespace Polarity.domain.entities
 
         public string ReceivedByUserId { get; set; } = string.Empty;
         public string ReceivedBy { get; set; } = string.Empty;
+        public int? BranchId { get; set; }
 
         public List<GoodsReceiptItem> Items { get; set; } = new();
     }
@@ -135,6 +153,10 @@ namespace Polarity.domain.entities
         public string ProductName { get; set; } = string.Empty;
         public decimal QuantityReceived { get; set; }
         public decimal UnitCost { get; set; }
+        public decimal UnitCostExVat { get; set; }
+        public decimal AdditionalAcquisitionCost { get; set; }
+        public decimal PreviousAverageCost { get; set; }
+        public decimal NewAverageCost { get; set; }
         public decimal LineTotal { get; set; }
     }
 }

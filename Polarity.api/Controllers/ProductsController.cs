@@ -42,6 +42,7 @@ namespace Polarity.api.Controllers
 
             await using var db = await _factory.CreateAsync(companyId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            product.ProductId = 0;
             product.HasImage = false;
             product.ProductName = product.ProductName.Trim();
             if (string.IsNullOrWhiteSpace(product.Barcode)) product.Barcode = null;
@@ -94,6 +95,11 @@ namespace Polarity.api.Controllers
             if (product == null) return NotFound("Product not found.");
 
             product.IsActive = false;
+            AuditTrailService.Record(db, User.ToActor(), "Product Deactivated", "Product",
+                productId.ToString(), $"{product.ProductCode} • {product.ProductName}",
+                module: "Inventory", transactionReference: product.ProductCode,
+                oldValues: AuditTrailService.Snapshot(new { IsActive = true }),
+                newValues: AuditTrailService.Snapshot(new { IsActive = false }));
             await db.SaveChangesAsync();
             return Ok(product);
         }
@@ -107,6 +113,11 @@ namespace Polarity.api.Controllers
             if (product == null) return NotFound("Product not found.");
 
             product.IsActive = true;
+            AuditTrailService.Record(db, User.ToActor(), "Product Reactivated", "Product",
+                productId.ToString(), $"{product.ProductCode} • {product.ProductName}",
+                module: "Inventory", transactionReference: product.ProductCode,
+                oldValues: AuditTrailService.Snapshot(new { IsActive = false }),
+                newValues: AuditTrailService.Snapshot(new { IsActive = true }));
             await db.SaveChangesAsync();
             return Ok(product);
         }

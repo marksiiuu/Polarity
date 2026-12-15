@@ -8,6 +8,8 @@ namespace Polarity.domain.entities
         public const string SaleVoid = "Sale Void";
         public const string SaleReturn = "Sale Return";
         public const string PurchaseReceipt = "Purchase Receipt";
+        public const string BranchTransferOut = "Branch Transfer Out";
+        public const string BranchTransferIn = "Branch Transfer In";
     }
 
     /// <summary>Immutable ledger of every stock quantity change.</summary>
@@ -30,6 +32,10 @@ namespace Polarity.domain.entities
 
         public string? PerformedByUserId { get; set; }
         public string? PerformedBy { get; set; }
+        public int? BranchId { get; set; }
+        public decimal? UnitCost { get; set; }
+        public decimal? TotalCost { get; set; }
+        public decimal? CostAfter { get; set; }
     }
 
     /// <summary>Audit trail of important business operations within a tenant.</summary>
@@ -40,8 +46,14 @@ namespace Polarity.domain.entities
         public string? UserId { get; set; }
         public string? UserName { get; set; }
         public string Action { get; set; } = string.Empty;
+        public string Module { get; set; } = string.Empty;
         public string EntityType { get; set; } = string.Empty;
         public string? EntityId { get; set; }
+        public string? TransactionReference { get; set; }
+        public string? OldValues { get; set; }
+        public string? NewValues { get; set; }
+        public string? Reason { get; set; }
+        public int? BranchId { get; set; }
         public string? Details { get; set; }
     }
 
@@ -72,6 +84,8 @@ namespace Polarity.domain.entities
 
         public string? CreatedByUserId { get; set; }
         public string? CreatedBy { get; set; }
+        public int? BranchId { get; set; }
+        public int? CategoryId { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 }

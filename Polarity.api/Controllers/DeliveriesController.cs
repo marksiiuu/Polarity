@@ -26,12 +26,18 @@ namespace Polarity.api.Controllers
 
         [HttpGet]
         public async Task<IActionResult> GetDeliveries(
-            int companyId, [FromQuery] string? status, [FromQuery] string? search, [FromQuery] string? deliveryType = null)
+            int companyId,
+            [FromQuery] string? status,
+            [FromQuery] string? search,
+            [FromQuery] string? deliveryType = null,
+            [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var q = db.DeliveryOrders.AsNoTracking().AsQueryable();
             if (!string.IsNullOrWhiteSpace(status)) q = q.Where(d => d.Status == status);
             if (!string.IsNullOrWhiteSpace(deliveryType)) q = q.Where(d => d.DeliveryType == deliveryType);
+            if (branchId.HasValue)
+                q = q.Where(d => d.BranchId == branchId.Value || d.SourceBranchId == branchId.Value || d.TargetBranchId == branchId.Value);
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var t = search.Trim();
@@ -46,6 +52,8 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet("{deliveryId:int}")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        [RequiresModule(ErpModules.Procurement)]
         public async Task<IActionResult> GetDeliveryDetail(int companyId, int deliveryId)
         {
             await using var db = await _factory.CreateAsync(companyId);
@@ -71,11 +79,24 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPost("{deliveryId:int}/receive-po")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        [RequiresModule(ErpModules.Procurement)]
         public async Task<IActionResult> ReceivePurchaseOrderDelivery(
             int companyId, int deliveryId, [FromBody] ReceiveGoodsDto req)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var res = await new ProcurementService(db).ReceiveFromDeliveryAsync(deliveryId, req, User.ToActor());
+            return Ok(res);
+        }
+
+        [HttpPost("{deliveryId:int}/receive-transfer")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        [RequiresModule(ErpModules.Branches)]
+        public async Task<IActionResult> ReceiveBranchTransferDelivery(
+            int companyId, int deliveryId, [FromBody] ReceiveBranchTransferDto? req = null)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var res = await new BranchTransferService(db).ReceiveTransferDeliveryAsync(deliveryId, req ?? new ReceiveBranchTransferDto(), User.ToActor());
             return Ok(res);
         }
 
@@ -86,9 +107,11 @@ namespace Polarity.api.Controllers
                 throw new BusinessRuleException("Customer name and delivery address are required.");
 
             await using var db = await _factory.CreateAsync(companyId);
+            var actor = User.ToActor();
             var entity = new DeliveryOrder
             {
                 DeliveryNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
+                DeliveryType = DeliveryTypes.OutboundCustomer,
                 SaleId = req.SaleId,
                 SaleNumber = req.SaleNumber?.Trim(),
                 CustomerId = req.CustomerId,
@@ -100,6 +123,7 @@ namespace Polarity.api.Controllers
                 ScheduledDate = req.ScheduledDate.ToUniversalTime(),
                 Status = DeliveryStatus.Pending,
                 Notes = req.Notes?.Trim(),
+                BranchId = req.BranchId ?? actor.BranchId,
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -107,8 +131,10 @@ namespace Polarity.api.Controllers
             db.DeliveryOrders.Add(entity);
             await db.SaveChangesAsync();
             entity.DeliveryNumber = $"DEL-{entity.CreatedAt:yyyyMMdd}-{entity.DeliveryOrderId:D5}";
-            StockLedger.Audit(db, User.ToActor(), "Delivery Created", "DeliveryOrder", entity.DeliveryOrderId.ToString(),
-                $"{entity.DeliveryNumber} • {entity.CustomerName}");
+            AuditTrailService.Record(db, actor, "Delivery Created", "DeliveryOrder", entity.DeliveryOrderId.ToString(),
+                $"{entity.DeliveryNumber} • {entity.CustomerName}",
+                module: "Deliveries", transactionReference: entity.DeliveryNumber,
+                newValues: AuditTrailService.Snapshot(new { entity.DeliveryNumber, entity.CustomerName, entity.Status }));
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Created($"/tenant/{companyId}/deliveries/{entity.DeliveryOrderId}", entity);
@@ -124,6 +150,14 @@ namespace Polarity.api.Controllers
             var entity = await db.DeliveryOrders.FindAsync(deliveryId)
                 ?? throw BusinessRuleException.NotFound("Delivery order not found.");
 
+            if (entity.Status is DeliveryStatus.Delivered or DeliveryStatus.Cancelled)
+                throw BusinessRuleException.Conflict($"Cannot modify delivery that is already '{entity.Status}'.");
+            if (entity.DeliveryType == DeliveryTypes.InboundProcurement && req.Status == DeliveryStatus.Delivered)
+                throw new BusinessRuleException("Inbound PO deliveries must be completed via Receive Goods so inventory and costs are recorded.");
+            if (entity.DeliveryType == DeliveryTypes.BranchTransfer && req.Status == DeliveryStatus.Delivered)
+                throw new BusinessRuleException("Branch Transfer deliveries must be completed via Receive Transfer so source and target branch stock update.");
+
+            string prevStatus = entity.Status;
             entity.Status = req.Status;
             if (!string.IsNullOrWhiteSpace(req.AssignedPersonnel))
                 entity.AssignedPersonnel = req.AssignedPersonnel.Trim();
@@ -132,8 +166,12 @@ namespace Polarity.api.Controllers
             if (req.Status == DeliveryStatus.Delivered)
                 entity.DeliveredDate = DateTime.UtcNow;
 
-            StockLedger.Audit(db, User.ToActor(), $"Delivery {req.Status}", "DeliveryOrder", deliveryId.ToString(),
-                $"{entity.DeliveryNumber} • {entity.CustomerName}");
+            var actor = User.ToActor();
+            AuditTrailService.Record(db, actor, $"Delivery {req.Status}", "DeliveryOrder", deliveryId.ToString(),
+                $"{entity.DeliveryNumber} • {entity.CustomerName}",
+                module: "Deliveries", transactionReference: entity.DeliveryNumber,
+                oldValues: AuditTrailService.Snapshot(new { Status = prevStatus }),
+                newValues: AuditTrailService.Snapshot(new { entity.Status, entity.AssignedPersonnel }));
             await db.SaveChangesAsync();
             return Ok(entity);
         }

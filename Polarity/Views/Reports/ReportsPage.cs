@@ -18,6 +18,8 @@ namespace Polarity.Ui
 
         private readonly Label[] _cardTitles = new Label[4];
         private readonly Label[] _cardValues = new Label[4];
+        private readonly Label _lblQuickSummary = UiKit.Label("Loading quick summary…", 9f, Theme.Text, true);
+        private readonly LinkLabel[] _detailLinks = new LinkLabel[4];
         private readonly Panel _chartPanel = new();
         private readonly DataGridView _grid = UiKit.Grid();
         private readonly GridPager _pager;
@@ -39,28 +41,92 @@ namespace Polarity.Ui
             var cards = new Panel[4];
             for (int i = 0; i < 4; i++)
             {
-                cards[i] = UiKit.SummaryCard("Metric", out _cardValues[i], out _cardTitles[i], Theme.Gold);
+                Color accent = i switch
+                {
+                    0 => Theme.Success,
+                    1 => Theme.Danger,
+                    2 => Theme.Info,
+                    _ => Theme.Gold
+                };
+                cards[i] = UiKit.SummaryCard(
+                    i switch { 0 => "Income", 1 => "Expenses", 2 => "Quick Data Summary", _ => "Profit" },
+                    out _cardValues[i], out _cardTitles[i], accent);
             }
             SetCards(cards);
 
-            _cboType.DropDownWidth = 245;
-            _cboType.Items.Add(new ReportTypeOpt("sales", "Sales Report"));
-            _cboType.Items.Add(new ReportTypeOpt("inventory", "Inventory Report"));
-            if (Session.IsModuleEnabled(ErpModules.Inventory))
-                _cboType.Items.Add(new ReportTypeOpt("stock_movements", "Stock Movements Report"));
-            _cboType.Items.Add(new ReportTypeOpt("movements", "All Movements & Audit Trail"));
-            if (Session.IsModuleEnabled(ErpModules.Procurement))
-                _cboType.Items.Add(new ReportTypeOpt("procurement", "Procurement Report"));
-            if (Session.IsModuleEnabled(ErpModules.Deliveries))
-                _cboType.Items.Add(new ReportTypeOpt("deliveries", "Delivery Report"));
-            if (Session.IsModuleEnabled(ErpModules.Finance))
+            _cboType.Width = 250;
+            _cboType.DropDownWidth = 290;
+            _cboType.Items.Add(new ReportTypeOpt("sales", "Sales — Sales Summary"));
+            if (Session.IsManagerOrAbove)
             {
-                _cboType.Items.Add(new ReportTypeOpt("finance", "Financial Report"));
-                _cboType.Items.Add(new ReportTypeOpt("vat", "VAT & Tax Summary Report"));
+                _cboType.Items.Add(new ReportTypeOpt("sales_by_product", "Sales — Sales by Product"));
+                _cboType.Items.Add(new ReportTypeOpt("sales_by_employee", "Sales — Sales by Employee"));
+                if (Session.IsModuleEnabled(ErpModules.Branches))
+                    _cboType.Items.Add(new ReportTypeOpt("sales_by_branch", "Sales — Sales by Branch"));
             }
-            if (Session.IsModuleEnabled(ErpModules.Payroll))
-                _cboType.Items.Add(new ReportTypeOpt("payroll", "Payroll Report"));
-            _cboType.Items.Add(new ReportTypeOpt("employees", "Employee Report"));
+
+            _cboType.Items.Add(new ReportTypeOpt("inventory", "Inventory — Valuation & Stock"));
+            if (Session.IsModuleEnabled(ErpModules.Inventory))
+            {
+                _cboType.Items.Add(new ReportTypeOpt("stock_movements", "Inventory — Stock Movements"));
+                _cboType.Items.Add(new ReportTypeOpt("low_stock", "Inventory — Low Stock Alerts"));
+            }
+            if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Finance))
+                _cboType.Items.Add(new ReportTypeOpt("product_profitability", "Inventory — Product Profitability"));
+
+            _cboType.Items.Add(new ReportTypeOpt("movements", "System — All Movements & Audit Trail"));
+            if (Session.IsManagerOrAbove)
+            {
+                _cboType.Items.Add(new ReportTypeOpt("approvals", "Approvals — Workflow & SLA Summary"));
+                _cboType.Items.Add(new ReportTypeOpt("user_activity", "System — User Activity"));
+                _cboType.Items.Add(new ReportTypeOpt("voided_transactions", "System — Voided & Cancelled Tx"));
+            }
+
+            if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Procurement))
+            {
+                _cboType.Items.Add(new ReportTypeOpt("procurement", "Procurement — Purchase Orders"));
+                _cboType.Items.Add(new ReportTypeOpt("supplier_purchases", "Procurement — Supplier Purchases"));
+                _cboType.Items.Add(new ReportTypeOpt("purchase_cost_history", "Procurement — Purchase Cost History"));
+                _cboType.Items.Add(new ReportTypeOpt("procurement_approvals", "Procurement — Approval History"));
+            }
+            if (Session.IsModuleEnabled(ErpModules.Deliveries))
+                _cboType.Items.Add(new ReportTypeOpt("deliveries", "Operations — Delivery Report"));
+
+            if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Finance))
+            {
+                _cboType.Items.Add(new ReportTypeOpt("finance", "Finance — Transaction Ledger"));
+                _cboType.Items.Add(new ReportTypeOpt("income_statement", "Finance — Income Statement (P&L)"));
+                _cboType.Items.Add(new ReportTypeOpt("income_breakdown", "Finance — Income Breakdown"));
+                _cboType.Items.Add(new ReportTypeOpt("expense_breakdown", "Finance — Expense Breakdown"));
+                _cboType.Items.Add(new ReportTypeOpt("cash_flow", "Finance — Cash Flow Statement"));
+                _cboType.Items.Add(new ReportTypeOpt("ar_aging", "Finance — Accounts Receivable Aging"));
+                _cboType.Items.Add(new ReportTypeOpt("ap_aging", "Finance — Accounts Payable Aging"));
+                if (Session.IsModuleEnabled(ErpModules.Branches))
+                    _cboType.Items.Add(new ReportTypeOpt("branch_profitability", "Finance — Branch Profitability"));
+                _cboType.Items.Add(new ReportTypeOpt("vat", "Finance — VAT & Tax Summary"));
+            }
+
+            if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Payroll))
+            {
+                _cboType.Items.Add(new ReportTypeOpt("payroll", "Payroll — Payroll Summary"));
+                _cboType.Items.Add(new ReportTypeOpt("payroll_deductions", "Payroll — Deductions Breakdown"));
+                _cboType.Items.Add(new ReportTypeOpt("sss_contributions", "Payroll — SSS Contributions"));
+                _cboType.Items.Add(new ReportTypeOpt("philhealth_contributions", "Payroll — PhilHealth Contributions"));
+                _cboType.Items.Add(new ReportTypeOpt("pagibig_contributions", "Payroll — Pag-IBIG Contributions"));
+                _cboType.Items.Add(new ReportTypeOpt("withholding_tax", "Payroll — BIR Withholding Tax"));
+                _cboType.Items.Add(new ReportTypeOpt("payroll_approvals", "Payroll — Approval History"));
+                _cboType.Items.Add(new ReportTypeOpt("unreleased_payroll", "Payroll — Unreleased Payroll"));
+            }
+
+            if (Session.IsManagerOrAbove)
+            {
+                _cboType.Items.Add(new ReportTypeOpt("employees", "HR — Employee Summary"));
+                _cboType.Items.Add(new ReportTypeOpt("hiring_history", "HR — Hiring History"));
+                _cboType.Items.Add(new ReportTypeOpt("termination_history", "HR — Termination History"));
+                _cboType.Items.Add(new ReportTypeOpt("employees_by_dept", "HR — Employees per Department"));
+                if (Session.IsModuleEnabled(ErpModules.Branches))
+                    _cboType.Items.Add(new ReportTypeOpt("employees_by_branch", "HR — Employees per Branch"));
+            }
             _cboType.SelectedIndex = 0;
             _cboType.SelectedIndexChanged += async (_, _) => await LoadAsync();
 
@@ -74,21 +140,69 @@ namespace Polarity.Ui
             var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 95, async (_, _) => await LoadAsync());
             AddFilters(_cboType, _cboPreset, _dtFrom, _dtTo, _txtSearch, btnApply);
 
-            var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Navy };
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            split.RowStyles.Add(new RowStyle(SizeType.Absolute, 175));
+            split.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+            split.RowStyles.Add(new RowStyle(SizeType.Absolute, 145));
             split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
+            var summaryStrip = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Theme.Card,
+                Margin = new Padding(0, 0, 0, 10),
+                Padding = new Padding(12, 8, 12, 8)
+            };
+            summaryStrip.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.Border, 1);
+                e.Graphics.DrawRectangle(pen, 0, 0, summaryStrip.Width - 1, summaryStrip.Height - 1);
+            };
+            _lblQuickSummary.Location = new Point(12, 7);
+            _lblQuickSummary.AutoSize = true;
+            _lblQuickSummary.ForeColor = Theme.Gold;
+            summaryStrip.Controls.Add(_lblQuickSummary);
+
+            var detailFlow = new FlowLayoutPanel
+            {
+                Location = new Point(10, 31),
+                Size = new Size(920, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                BackColor = Theme.Card,
+                WrapContents = false,
+                Margin = Padding.Empty
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                var lnk = new LinkLabel
+                {
+                    AutoSize = true,
+                    Font = Theme.Font(8.5f),
+                    LinkColor = Theme.Text,
+                    ActiveLinkColor = Theme.Gold,
+                    VisitedLinkColor = Theme.Text,
+                    LinkBehavior = LinkBehavior.HoverUnderline,
+                    Margin = new Padding(0, 2, 18, 0),
+                    Visible = false
+                };
+                lnk.Click += (_, _) => OnDetailMetricClicked(idx);
+                _detailLinks[i] = lnk;
+                detailFlow.Controls.Add(lnk);
+            }
+            summaryStrip.Controls.Add(detailFlow);
+
             var chartSec = UiKit.Section("Report Chart", null, out var chartBody);
-            chartSec.Margin = new Padding(0, 0, 0, 12);
+            chartSec.Margin = new Padding(0, 0, 0, 10);
             _chartPanel.Dock = DockStyle.Fill;
             _chartPanel.BackColor = Theme.Card;
             _chartPanel.Paint += DrawChart;
             _chartPanel.Resize += (_, _) => _chartPanel.Invalidate();
             chartBody.Controls.Add(_chartPanel);
 
-            split.Controls.Add(chartSec, 0, 0);
-            split.Controls.Add(_grid, 0, 1);
+            split.Controls.Add(summaryStrip, 0, 0);
+            split.Controls.Add(chartSec, 0, 1);
+            split.Controls.Add(_grid, 0, 2);
 
             SetContent(split);
             _pager = new GridPager(_grid);
@@ -112,19 +226,74 @@ namespace Polarity.Ui
             ShowLoading($"Generating {opt.Label}…");
             try
             {
-                _current = await _api.GetReportAsync(opt.Key, _dtFrom.Value, _dtTo.Value, _txtSearch.Text.Trim());
+                _current = await _api.GetReportAsync(opt.Key, _dtFrom.Value, _dtTo.Value, _txtSearch.Text.Trim(), Session.ActiveBranchId);
+
+                var ex = _current.ExecutiveSummary;
+                if (ex != null)
+                {
+                    if (ex.IncludeFinancials)
+                    {
+                        _cardTitles[0].Text = "INCOME (PERIOD)";
+                        _cardValues[0].Text = Theme.Money(ex.Income);
+                        _cardValues[0].ForeColor = Theme.Success;
+
+                        _cardTitles[1].Text = "EXPENSES (PERIOD)";
+                        _cardValues[1].Text = Theme.Money(ex.Expenses);
+                        _cardValues[1].ForeColor = Theme.Danger;
+
+                        _cardTitles[2].Text = "QUICK SUMMARY (SOLD / APR)";
+                        _cardValues[2].Text = Session.IsModuleEnabled(ErpModules.Procurement)
+                            ? $"{ex.ProductsSoldUnits:#,##0.##} Sold • {ex.ApprovedOrdersCount:#,##0} Apr POs"
+                            : $"{ex.ProductsSoldUnits:#,##0.##} Sold • {ex.ApprovedProductsCount:#,##0} SKUs";
+                        _cardValues[2].ForeColor = Theme.Info;
+
+                        _cardTitles[3].Text = "NET PROFIT (PERIOD)";
+                        _cardValues[3].Text = Theme.Money(ex.Profit);
+                        _cardValues[3].ForeColor = ex.Profit >= 0 ? Theme.Gold : Theme.Danger;
+                    }
+                    else
+                    {
+                        _cardTitles[0].Text = "SALES INCOME (PERIOD)";
+                        _cardValues[0].Text = Theme.Money(ex.Income);
+                        _cardValues[0].ForeColor = Theme.Success;
+
+                        _cardTitles[1].Text = "PRODUCTS SOLD";
+                        _cardValues[1].Text = $"{ex.ProductsSoldUnits:#,##0.##} units";
+                        _cardValues[1].ForeColor = Theme.Info;
+
+                        _cardTitles[2].Text = "ACTIVE PRODUCTS";
+                        _cardValues[2].Text = $"{ex.ApprovedProductsCount:#,##0} SKUs";
+                        _cardValues[2].ForeColor = Theme.Text;
+
+                        _cardTitles[3].Text = "SALES TRANSACTIONS";
+                        _cardValues[3].Text = $"{ex.SalesTransactions:#,##0} orders";
+                        _cardValues[3].ForeColor = Theme.Gold;
+                    }
+                    string branchBadge = string.IsNullOrWhiteSpace(Session.ActiveBranchName) ? "All Branches" : Session.ActiveBranchName;
+                    _lblQuickSummary.Text = $"[{branchBadge}]  SUMMARY:  " + ex.QuickSummaryText;
+                }
+                else
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        _cardValues[i].Text = i < _current.Cards.Count ? _current.Cards[i].Value : "—";
+                        _cardTitles[i].Text = i < _current.Cards.Count ? _current.Cards[i].Label : "";
+                    }
+                    string branchBadge = string.IsNullOrWhiteSpace(Session.ActiveBranchName) ? "All Branches" : Session.ActiveBranchName;
+                    _lblQuickSummary.Text = $"[{branchBadge}]  {_current.Title}";
+                }
 
                 for (int i = 0; i < 4; i++)
                 {
                     if (i < _current.Cards.Count)
                     {
-                        _cardValues[i].Text = _current.Cards[i].Value;
-                        _cardTitles[i].Text = _current.Cards[i].Label;
+                        _detailLinks[i].Text = $"{_current.Cards[i].Label}: {_current.Cards[i].Value}";
+                        _detailLinks[i].Tag = _current.Cards[i].Label;
+                        _detailLinks[i].Visible = true;
                     }
                     else
                     {
-                        _cardValues[i].Text = "—";
-                        _cardTitles[i].Text = "";
+                        _detailLinks[i].Visible = false;
                     }
                 }
 
@@ -167,7 +336,33 @@ namespace Polarity.Ui
             catch (Exception ex) { ShowError("Unable to generate report: " + ex.Message, LoadAsync); }
         }
 
-        private string DateRangeLabel => $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd}";
+        private void OnDetailMetricClicked(int cardIndex)
+        {
+            if (_current == null || _current.Rows.Count == 0) return;
+            var label = _detailLinks[cardIndex].Tag as string;
+            if (string.IsNullOrWhiteSpace(label)) return;
+
+            string? statusFilter = label switch
+            {
+                var l when l.Contains("Approved", StringComparison.OrdinalIgnoreCase) => "Approved",
+                var l when l.Contains("Pending", StringComparison.OrdinalIgnoreCase) => "Pending",
+                var l when l.Contains("Rejected", StringComparison.OrdinalIgnoreCase) => "Rejected",
+                var l when l.Contains("Submitted", StringComparison.OrdinalIgnoreCase) => "",
+                _ => null
+            };
+            if (statusFilter == null) return;
+
+            var rows = _current.Rows
+                .Where(r => string.IsNullOrEmpty(statusFilter) || r.Values.Any(v => v.Contains(statusFilter, StringComparison.OrdinalIgnoreCase)))
+                .Select(r => _current.Columns.Select(c => (object)(r.TryGetValue(c.Key, out var v) ? v : "")).ToArray())
+                .ToList();
+            _pager.SetRows(rows);
+        }
+
+        private string DateRangeLabel =>
+            string.IsNullOrWhiteSpace(Session.ActiveBranchName)
+                ? $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd} (All Branches Consolidated)"
+                : $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd} ({Session.ActiveBranchName})";
 
         private void OnExportPdf(object? sender, EventArgs e)
         {

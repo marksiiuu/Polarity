@@ -5,12 +5,16 @@ namespace Polarity.domain.entities
         public const string Unpaid = "Unpaid";
         public const string Partial = "Partial";
         public const string Paid = "Paid";
+        public const string Overdue = "Overdue";
     }
 
     public class ExpenseCategory
     {
         public int ExpenseCategoryId { get; set; }
         public string CategoryName { get; set; } = string.Empty;
+        public string CategoryType { get; set; } = "Expense"; // Income or Expense
+        public bool IsOperating { get; set; } = true;
+        public bool IsSystem { get; set; }
         public string? Description { get; set; }
         public bool IsActive { get; set; } = true;
     }
@@ -22,8 +26,10 @@ namespace Polarity.domain.entities
         public int? SupplierId { get; set; }
         public string SupplierName { get; set; } = string.Empty;
         public int? GoodsReceiptId { get; set; }
+        public int? BranchId { get; set; }
         public DateTime IssueDate { get; set; } = DateTime.UtcNow;
         public DateTime DueDate { get; set; } = DateTime.UtcNow.AddDays(30);
+        public string? PaymentTerms { get; set; }
         public decimal TotalAmount { get; set; }
         public decimal PaidAmount { get; set; }
         public string Status { get; set; } = BalanceStatus.Unpaid;
@@ -37,8 +43,10 @@ namespace Polarity.domain.entities
         public int? CustomerId { get; set; }
         public string CustomerName { get; set; } = string.Empty;
         public int? SaleId { get; set; }
+        public int? BranchId { get; set; }
         public DateTime IssueDate { get; set; } = DateTime.UtcNow;
         public DateTime DueDate { get; set; } = DateTime.UtcNow.AddDays(30);
+        public string? PaymentTerms { get; set; }
         public decimal TotalAmount { get; set; }
         public decimal PaidAmount { get; set; }
         public string Status { get; set; } = BalanceStatus.Unpaid;
@@ -110,6 +118,17 @@ namespace Polarity.domain.entities
         public string RecordedByUserId { get; set; } = string.Empty;
         public string RecordedBy { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    /// <summary>Configurable percentage weight for allocating shared / head-office expenses across branches.</summary>
+    public class BranchExpenseAllocationRule
+    {
+        public int BranchExpenseAllocationRuleId { get; set; }
+        public int BranchId { get; set; }
+        public string BranchName { get; set; } = string.Empty;
+        public decimal AllocationPercent { get; set; }
+        public bool IsActive { get; set; } = true;
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     }
 }
 

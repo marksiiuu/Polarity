@@ -21,6 +21,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpGet]
+        [Authorize(Policy = Policies.AnyRole)]
         public async Task<IActionResult> GetSuppliers(int companyId)
         {
             await using var db = await _factory.CreateAsync(companyId);
@@ -29,6 +30,7 @@ namespace Polarity.api.Controllers
         }
 
         [HttpPost]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> CreateSupplier(int companyId, [FromBody] Supplier supplier)
         {
             if (string.IsNullOrWhiteSpace(supplier.SupplierName))
@@ -37,6 +39,7 @@ namespace Polarity.api.Controllers
 
             await using var db = await _factory.CreateAsync(companyId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            supplier.SupplierId = 0;
             supplier.SupplierCode = await CodeGeneratorService.NextCodeAsync(db, "Supplier", "SUP");
             supplier.SupplierName = supplier.SupplierName.Trim();
             supplier.ContactPerson = supplier.ContactPerson?.Trim();
@@ -45,7 +48,9 @@ namespace Polarity.api.Controllers
             supplier.TinNumber = string.IsNullOrWhiteSpace(supplier.TinNumber) ? null : supplier.TinNumber.Trim();
             supplier.IsActive = true;
             db.Suppliers.Add(supplier);
-            StockLedger.Audit(db, User.ToActor(), "Supplier Created", "Supplier", supplier.SupplierCode, supplier.SupplierName);
+            AuditTrailService.Record(db, User.ToActor(), "Supplier Created", "Supplier", supplier.SupplierCode, supplier.SupplierName,
+                module: "Suppliers", transactionReference: supplier.SupplierCode,
+                newValues: AuditTrailService.Snapshot(new { supplier.SupplierCode, supplier.SupplierName, supplier.IsVatRegistered, supplier.TinNumber }));
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Created($"/tenant/{companyId}/suppliers/{supplier.SupplierId}", supplier);
@@ -57,6 +62,8 @@ namespace Polarity.api.Controllers
         {
             if (string.IsNullOrWhiteSpace(update.SupplierName))
                 throw new BusinessRuleException("Supplier name is required.");
+            if (update.CreditLimit < 0 || update.PaymentTermsDays < 0)
+                throw new BusinessRuleException("Credit limit and payment terms cannot be negative.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Suppliers.FindAsync(supplierId)
@@ -69,6 +76,8 @@ namespace Polarity.api.Controllers
             entity.Address = update.Address?.Trim();
             entity.IsVatRegistered = update.IsVatRegistered;
             entity.TinNumber = string.IsNullOrWhiteSpace(update.TinNumber) ? null : update.TinNumber.Trim();
+            entity.CreditLimit = Math.Round(update.CreditLimit, 2);
+            entity.PaymentTermsDays = update.PaymentTermsDays > 0 ? update.PaymentTermsDays : 30;
             entity.IsActive = update.IsActive;
 
             StockLedger.Audit(db, User.ToActor(), "Supplier Updated", "Supplier", entity.SupplierCode, entity.SupplierName);

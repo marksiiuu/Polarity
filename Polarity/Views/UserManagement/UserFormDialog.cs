@@ -17,6 +17,7 @@ namespace Polarity.Ui
         private readonly ComboBox _cboBranch = UiKit.Combo(190);
         private readonly ComboBox _cboCompany = UiKit.Combo(400);
         private readonly CheckBox _active = new() { Text = "Account Active", Checked = true, ForeColor = Theme.Text, AutoSize = true };
+        private readonly CheckBox _chkFinRelease = new() { Text = "Can Release Payroll Funds (Finance Sign-off)", Checked = false, ForeColor = Theme.Gold, AutoSize = true, Margin = new Padding(0, 6, 0, 4) };
         private readonly Button _save;
 
         private record CompOpt(int Id, string Name) { public override string ToString() => Name; }
@@ -24,7 +25,7 @@ namespace Polarity.Ui
         public UserFormDialog(UserAccountDto? editing = null, EmployeeAccountStatusDto? forEmployee = null)
             : base(editing != null ? $"Edit User — {editing.FullName}"
                  : forEmployee != null ? $"Create Account — {forEmployee.FullName} ({forEmployee.EmployeeCode})"
-                 : "Create User Account", 470, editing == null ? 510 : 450)
+                 : "Create User Account", 470, editing == null ? 550 : 495)
         {
             _editing = editing;
             _forEmployee = forEmployee;
@@ -73,8 +74,17 @@ namespace Polarity.Ui
                 _name.Text = editing.FullName;
                 _cboRole.SelectedItem = editing.Roles.FirstOrDefault() ?? AppRoles.Staff;
                 _active.Checked = editing.IsActive;
+                _chkFinRelease.Checked = editing.CanReleaseFinance;
                 stack.Controls.Add(_active);
             }
+
+            stack.Controls.Add(_chkFinRelease);
+            _cboRole.SelectedIndexChanged += (_, _) =>
+            {
+                var r = _cboRole.SelectedItem?.ToString();
+                _chkFinRelease.Visible = r is AppRoles.Manager or AppRoles.Administrator or AppRoles.SuperAdmin;
+                if (r is AppRoles.Administrator or AppRoles.SuperAdmin) _chkFinRelease.Checked = true;
+            };
 
             Body.Controls.Add(stack);
 
@@ -128,11 +138,11 @@ namespace Polarity.Ui
                         Dialogs.Warn(this, "Email and temporary password are required.");
                         return;
                     }
-                    await _api.CreateUserAsync(_name.Text.Trim(), _email.Text.Trim(), _pw.Text, role, compId, branch, _forEmployee?.EmployeeId);
+                    await _api.CreateUserAsync(_name.Text.Trim(), _email.Text.Trim(), _pw.Text, role, compId, branch, _forEmployee?.EmployeeId, _chkFinRelease.Checked);
                 }
                 else
                 {
-                    await _api.UpdateUserAsync(_editing.Id, _name.Text.Trim(), role, compId, branch, _active.Checked);
+                    await _api.UpdateUserAsync(_editing.Id, _name.Text.Trim(), role, compId, branch, _active.Checked, _chkFinRelease.Checked);
                 }
                 DialogResult = DialogResult.OK;
             }

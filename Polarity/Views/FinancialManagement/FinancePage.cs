@@ -12,14 +12,17 @@ namespace Polarity.Ui
     public class FinancePage : PageBase
     {
         private readonly FinanceApiService _api = new();
-        private enum ViewMode { Transactions, Payables, Receivables, Payments, Statements }
+        private enum ViewMode { Transactions, Payables, Receivables, Payments, Statements, ProductCosting, CostHistory, Aging, BranchPnl }
         private ViewMode _mode = ViewMode.Transactions;
 
-        private Label _lblIncome = null!;
-        private Label _lblExpense = null!;
-        private Label _lblNet = null!;
+        private Label _lblIncome = null!, _lblIncomeCap = null!;
+        private Label _lblExpense = null!, _lblExpenseCap = null!;
+        private Label _lblProfit = null!, _lblProfitCap = null!;
+        private Label _lblNet = null!, _lblNetCap = null!;
         private Label _lblPayables = null!;
         private Label _lblReceivables = null!;
+        private Button _btnAllocations = null!;
+        private ComboBox _cboAgingType = null!;
 
         private ComboBox _cboView = null!;
         private ComboBox _cboPeriodMode = null!;
@@ -77,36 +80,43 @@ namespace Polarity.Ui
         public FinancePage()
             : base("Finance Management", "Cash flow, Philippine VAT tracking, tax payments, payables & receivables.")
         {
-            var btnPayTax = UiKit.Button("Pay Tax", ButtonKind.Secondary, 92, OnPayTax);
+            var btnPayTax = UiKit.Button("Pay Tax", ButtonKind.Secondary, 80, OnPayTax);
             btnPayTax.BackColor = Color.FromArgb(40, 52, 82);
             btnPayTax.ForeColor = Theme.Gold;
             btnPayTax.FlatAppearance.BorderColor = Theme.Gold;
 
-            var btnTaxCfg = UiKit.Button("Tax Config", ButtonKind.Secondary, 98, OnTaxSettings);
+            var btnIncome = UiKit.Button("+ Income", ButtonKind.Secondary, 86, OnRecordIncome);
+            btnIncome.BackColor = Color.FromArgb(24, 58, 48);
+            btnIncome.ForeColor = Color.FromArgb(145, 240, 200);
+            btnIncome.FlatAppearance.BorderColor = Theme.Success;
 
-            var btnAddReceivable = UiKit.Button("Add Receivable", ButtonKind.Secondary, 132, OnAddReceivable);
+            var btnCats = UiKit.Button("Categories", ButtonKind.Secondary, 92, OnManageCategories);
+
+            var btnAddReceivable = UiKit.Button("Add Receivable", ButtonKind.Secondary, 126, OnAddReceivable);
             btnAddReceivable.BackColor = Color.FromArgb(24, 62, 52);
             btnAddReceivable.ForeColor = Color.FromArgb(145, 240, 200);
             btnAddReceivable.FlatAppearance.BorderColor = Theme.Success;
 
-            var btnAddPayable = UiKit.Button("Add Payable", ButtonKind.Secondary, 116, OnAddPayable);
+            var btnAddPayable = UiKit.Button("Add Payable", ButtonKind.Secondary, 112, OnAddPayable);
             btnAddPayable.BackColor = Color.FromArgb(66, 50, 24);
             btnAddPayable.ForeColor = Color.FromArgb(255, 210, 125);
             btnAddPayable.FlatAppearance.BorderColor = Theme.Warning;
 
             AddActions(
-                UiKit.Button("+ Expense", ButtonKind.Primary, 110, OnRecordExpense),
+                UiKit.Button("+ Expense", ButtonKind.Primary, 94, OnRecordExpense),
+                btnIncome,
                 btnPayTax,
-                btnTaxCfg,
+                btnCats,
                 btnAddReceivable,
                 btnAddPayable,
-                UiKit.Button("↻", ButtonKind.Secondary, 44, async (_, _) => await LoadAsync())
+                UiKit.Button("↻", ButtonKind.Secondary, 40, async (_, _) => await LoadAsync())
             );
 
             SetCards(
-                UiKit.SummaryCard("Total Income", out _lblIncome, out _, Theme.Success),
-                UiKit.SummaryCard("Total Expenses", out _lblExpense, out _, Theme.Danger),
-                UiKit.SummaryCard("Net Cash Flow", out _lblNet, out _, Theme.Gold),
+                UiKit.SummaryCard("Total Revenue", out _lblIncome, out _lblIncomeCap, Theme.Success),
+                UiKit.SummaryCard("COGS & OpEx", out _lblExpense, out _lblExpenseCap, Theme.Danger),
+                UiKit.SummaryCard("Net Profit", out _lblProfit, out _lblProfitCap, Theme.Gold),
+                UiKit.SummaryCard("Net Cash Flow", out _lblNet, out _lblNetCap, Theme.Info),
                 UiKit.SummaryCard("Accounts Payable", out _lblPayables, out _, Theme.Warning),
                 UiKit.SummaryCard("Accounts Receivable", out _lblReceivables, out _, Theme.Info)
             );
@@ -146,15 +156,25 @@ namespace Polarity.Ui
 
         private void BuildFilters()
         {
-            _cboView = UiKit.Combo(205);
+            _cboView = UiKit.Combo(215);
             _cboView.Items.AddRange(new object[]
             {
-                "Transaction Ledger", "Accounts Payable", "Accounts Receivable", "Payment History", "Financial Statements & Tax"
+                "Transaction Ledger",
+                "Accounts Payable",
+                "Accounts Receivable",
+                "Payment History",
+                "Financial Statements & Tax",
+                "Product Costing & Margin",
+                "Purchase Cost History",
+                "AR / AP Aging & Overdue",
+                "Branch P&L & Allocations"
             });
             _cboView.SelectedIndex = 0;
             _cboView.SelectedIndexChanged += async (_, _) =>
             {
                 _mode = (ViewMode)_cboView.SelectedIndex;
+                _cboAgingType.Visible = _mode == ViewMode.Aging;
+                _btnAllocations.Visible = _mode == ViewMode.BranchPnl && Session.IsAdminOrAbove;
                 await LoadAsync();
             };
 
@@ -208,10 +228,21 @@ namespace Polarity.Ui
             _dtFrom.Value = monthStart;
             _dtTo.Value = monthStart.AddMonths(1).AddDays(-1);
 
-            _txtSearch = UiKit.SearchBox("Search ref, desc…", 165);
-            var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 72, async (_, _) => await LoadAsync());
+            _cboAgingType = UiKit.Combo(105);
+            _cboAgingType.Items.AddRange(new object[] { "AR (Receivable)", "AP (Payable)" });
+            _cboAgingType.SelectedIndex = 0;
+            _cboAgingType.Visible = false;
+            _cboAgingType.SelectedIndexChanged += async (_, _) => { if (_mode == ViewMode.Aging) await LoadAsync(); };
 
-            AddFilters(_cboView, _cboPeriodMode, _dtMonth, _cboQuarter, _numYear, _dtFrom, _dtTo, _txtSearch, btnApply);
+            _btnAllocations = UiKit.Button("Allocations %", ButtonKind.Secondary, 112, OnConfigureAllocations);
+            _btnAllocations.Visible = false;
+
+            _txtSearch = UiKit.SearchBox("Search ref, desc, product…", 160);
+            _txtSearch.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) await LoadAsync(); };
+            var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 72, async (_, _) => await LoadAsync());
+            var btnPdf = UiKit.Button("Export PDF", ButtonKind.Secondary, 100, OnExportPdf);
+
+            AddFilters(_cboView, _cboPeriodMode, _dtMonth, _cboQuarter, _numYear, _dtFrom, _dtTo, _cboAgingType, _btnAllocations, _txtSearch, btnApply, btnPdf);
             SyncPeriodControls();
         }
 
@@ -600,11 +631,24 @@ namespace Polarity.Ui
                 _taxTabs.Visible = isStatements;
                 _pager.Visible = !isStatements;
 
-                var summary = await _api.GetSummaryAsync(p.FromLocal, p.ToLocalExclusive);
-                _lblIncome.Text = Theme.Money(summary.TotalIncome);
-                _lblExpense.Text = Theme.Money(summary.TotalExpenses);
+                var summary = await _api.GetSummaryAsync(p.FromLocal, p.ToLocalExclusive, Session.ActiveBranchId);
+                _lblIncome.Text = Theme.Money(summary.TotalRevenue);
+                _lblIncomeCap.Text = $"Gross Profit: {Theme.Money(summary.GrossProfit)}";
+
+                decimal combinedCost = summary.CostOfGoodsSold + summary.TotalExpenses;
+                _lblExpense.Text = Theme.Money(combinedCost);
+                _lblExpenseCap.Text = $"COGS {Theme.Money(summary.CostOfGoodsSold)} | OpEx {Theme.Money(summary.TotalExpenses)}";
+
+                _lblProfit.Text = Theme.Money(summary.NetProfit);
+                _lblProfit.ForeColor = summary.NetProfit >= 0 ? Theme.Gold : Theme.Danger;
+                _lblProfitCap.Text = summary.TotalRevenue > 0
+                    ? $"Margin {Math.Round(summary.NetProfit * 100m / summary.TotalRevenue, 1):0.#}%"
+                    : "Accrual Profit";
+
                 _lblNet.Text = Theme.Money(summary.NetCashFlow);
-                _lblNet.ForeColor = summary.NetCashFlow >= 0 ? Theme.Gold : Theme.Danger;
+                _lblNet.ForeColor = summary.NetCashFlow >= 0 ? Theme.Info : Theme.Danger;
+                _lblNetCap.Text = $"In {Theme.Money(summary.CashInflow)} | Out {Theme.Money(summary.CashOutflow)}";
+
                 _lblPayables.Text = Theme.Money(summary.OutstandingPayables);
                 _lblReceivables.Text = Theme.Money(summary.OutstandingReceivables);
 
@@ -614,10 +658,11 @@ namespace Polarity.Ui
                 if (!isStatements)
                 {
                     ConfigureColumns();
+                    string searchTerm = _txtSearch.Text.Trim();
 
                     if (_mode == ViewMode.Transactions)
                     {
-                        var txs = await _api.GetTransactionsAsync(p.FromLocal, p.ToLocalExclusive, null, _txtSearch.Text.Trim());
+                        var txs = await _api.GetTransactionsAsync(p.FromLocal, p.ToLocalExclusive, null, searchTerm, Session.ActiveBranchId);
                         _pager.SetRows(txs.Select(t => new object[]
                         {
                             t.TransactionDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
@@ -628,33 +673,41 @@ namespace Polarity.Ui
                     }
                     else if (_mode == ViewMode.Payables)
                     {
-                        var list = await _api.GetPayablesAsync();
+                        var list = await _api.GetPayablesAsync(Session.ActiveBranchId);
+                        if (!string.IsNullOrWhiteSpace(searchTerm))
+                            list = list.Where(a => a.ReferenceNumber.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || a.SupplierName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
                         _pager.SetRows(list.Select(a => new object[]
                         {
-                            a.ReferenceNumber, a.SupplierName, a.IssueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            a.ReferenceNumber, a.SupplierName, a.PaymentTerms ?? "—", a.IssueDate.ToLocalTime().ToString("yyyy-MM-dd"),
                             a.DueDate.ToLocalTime().ToString("yyyy-MM-dd"),
                             Theme.Money(a.TotalAmount), Theme.Money(a.PaidAmount),
-                            Theme.Money(a.TotalAmount - a.PaidAmount), a.Status,
+                            Theme.Money(a.TotalAmount - a.PaidAmount),
+                            (a.Status != BalanceStatus.Paid && a.DueDate.Date < DateTime.UtcNow.Date) ? BalanceStatus.Overdue : a.Status,
                             a.Status == BalanceStatus.Paid ? "—" : "Pay"
                         }).ToList(), list.Select(a => (object?)a).ToList());
                         if (list.Count == 0) ShowEmpty("No accounts payable records."); else HideState();
                     }
                     else if (_mode == ViewMode.Receivables)
                     {
-                        var list = await _api.GetReceivablesAsync();
+                        var list = await _api.GetReceivablesAsync(Session.ActiveBranchId);
+                        if (!string.IsNullOrWhiteSpace(searchTerm))
+                            list = list.Where(a => a.ReferenceNumber.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || a.CustomerName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
                         _pager.SetRows(list.Select(a => new object[]
                         {
-                            a.ReferenceNumber, a.CustomerName, a.IssueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            a.ReferenceNumber, a.CustomerName, a.PaymentTerms ?? "—", a.IssueDate.ToLocalTime().ToString("yyyy-MM-dd"),
                             a.DueDate.ToLocalTime().ToString("yyyy-MM-dd"),
                             Theme.Money(a.TotalAmount), Theme.Money(a.PaidAmount),
-                            Theme.Money(a.TotalAmount - a.PaidAmount), a.Status,
+                            Theme.Money(a.TotalAmount - a.PaidAmount),
+                            (a.Status != BalanceStatus.Paid && a.DueDate.Date < DateTime.UtcNow.Date) ? BalanceStatus.Overdue : a.Status,
                             a.Status == BalanceStatus.Paid ? "—" : "Collect"
                         }).ToList(), list.Select(a => (object?)a).ToList());
                         if (list.Count == 0) ShowEmpty("No accounts receivable records."); else HideState();
                     }
-                    else
+                    else if (_mode == ViewMode.Payments)
                     {
-                        var list = await _api.GetPaymentsAsync();
+                        var list = await _api.GetPaymentsAsync(Session.ActiveBranchId);
+                        if (!string.IsNullOrWhiteSpace(searchTerm))
+                            list = list.Where(pay => pay.PaymentNumber.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || pay.TargetReference.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
                         _pager.SetRows(list.Select(pay => new object[]
                         {
                             pay.PaymentNumber, pay.PaymentDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
@@ -663,11 +716,71 @@ namespace Polarity.Ui
                         }).ToList());
                         if (list.Count == 0) ShowEmpty("No payment records yet."); else HideState();
                     }
+                    else if (_mode == ViewMode.ProductCosting)
+                    {
+                        var list = await _api.GetProductProfitabilityAsync(p.FromLocal, p.ToLocalExclusive, Session.ActiveBranchId);
+                        if (!string.IsNullOrWhiteSpace(searchTerm))
+                            list = list.Where(x => x.ProductCode.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || x.ProductName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
+                        _pager.SetRows(list.Select(x => new object[]
+                        {
+                            x.ProductCode, x.ProductName, x.CostingMethod,
+                            x.QuantityOnHand.ToString("0.##"),
+                            Theme.Money(x.CurrentInventoryCost), Theme.Money(x.LastPurchaseCost), Theme.Money(x.SellingPrice),
+                            Theme.Money(x.ProfitPerUnit), $"{x.ProfitMarginPercent:0.##}%", $"{x.MarkupPercent:0.##}%",
+                            x.UnitsSold.ToString("0.##"), Theme.Money(x.TotalSalesRevenue), Theme.Money(x.TotalCogs), Theme.Money(x.GrossProfit)
+                        }).ToList());
+                        if (list.Count == 0) ShowEmpty("No product costing records found."); else HideState();
+                    }
+                    else if (_mode == ViewMode.CostHistory)
+                    {
+                        var list = await _api.GetCostHistoryAsync(branchId: Session.ActiveBranchId);
+                        if (!string.IsNullOrWhiteSpace(searchTerm))
+                            list = list.Where(x => x.ProductName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || x.PoNumber.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || x.SupplierName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
+                        _pager.SetRows(list.Select(x => new object[]
+                        {
+                            x.RecordedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                            $"{x.ProductCode} — {x.ProductName}",
+                            x.SupplierName, x.PoNumber, x.ReceiptNumber,
+                            x.ReceivedQuantity.ToString("0.##"),
+                            Theme.Money(x.PurchaseUnitCost), Theme.Money(x.AdditionalAcquisitionCost),
+                            Theme.Money(x.UnitCostExVat), Theme.Money(x.PreviousAverageCost), Theme.Money(x.NewAverageCost)
+                        }).ToList());
+                        if (list.Count == 0) ShowEmpty("No historical Goods Receipt cost changes recorded yet."); else HideState();
+                    }
+                    else if (_mode == ViewMode.Aging)
+                    {
+                        string tgt = _cboAgingType.SelectedIndex == 1 ? "AP" : "AR";
+                        var aging = await _api.GetAgingAsync(tgt, Session.ActiveBranchId);
+                        var items = aging.Items;
+                        if (!string.IsNullOrWhiteSpace(searchTerm))
+                            items = items.Where(x => x.ReferenceNumber.Contains(searchTerm, StringComparison.OrdinalIgnoreCase) || x.PartyName.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)).ToList();
+                        _pager.SetRows(items.Select(x => new object[]
+                        {
+                            x.ReferenceNumber, x.PartyName, x.PaymentTerms ?? "—",
+                            x.DueDate.ToLocalTime().ToString("yyyy-MM-dd"),
+                            x.DaysOverdue.ToString("#,##0"), x.AgingBucket,
+                            Theme.Money(x.TotalAmount), Theme.Money(x.PaidAmount), Theme.Money(x.Balance),
+                            x.Status
+                        }).ToList());
+                        if (items.Count == 0) ShowEmpty($"No outstanding {tgt} balances for aging analysis."); else HideState();
+                    }
+                    else if (_mode == ViewMode.BranchPnl)
+                    {
+                        var list = await _api.GetBranchProfitabilityAsync(p.FromLocal, p.ToLocalExclusive);
+                        _pager.SetRows(list.Select(x => new object[]
+                        {
+                            x.BranchCode, x.BranchName, x.SalesCount.ToString("#,##0"),
+                            Theme.Money(x.SalesRevenue), Theme.Money(x.OtherIncome), Theme.Money(x.CostOfGoodsSold),
+                            Theme.Money(x.GrossProfit), Theme.Money(x.OperatingExpenses), Theme.Money(x.PayrollExpenses),
+                            Theme.Money(x.AllocatedSharedExpenses), Theme.Money(x.NetProfit), $"{x.ProfitMarginPercent:0.##}%"
+                        }).ToList());
+                        if (list.Count == 0) ShowEmpty("No branch financial activity in selected period."); else HideState();
+                    }
                     return;
                 }
 
-                var stTask = _api.GetStatementsAsync(p.FromLocal, p.ToLocalExclusive);
-                var wsTask = _api.GetTaxWorkspaceAsync(p.FromLocal, p.ToLocalExclusive, p.Mode, p.Key, p.Label);
+                var stTask = _api.GetStatementsAsync(p.FromLocal, p.ToLocalExclusive, Session.ActiveBranchId);
+                var wsTask = _api.GetTaxWorkspaceAsync(p.FromLocal, p.ToLocalExclusive, p.Mode, p.Key, p.Label, Session.ActiveBranchId);
                 await Task.WhenAll(stTask, wsTask);
 
                 BindStatementsGrid(stTask.Result, wsTask.Result.Summary);
@@ -912,6 +1025,7 @@ namespace Polarity.Ui
             {
                 _grid.Columns.Add("Ref", "Ref #");
                 _grid.Columns.Add("Party", _mode == ViewMode.Payables ? "Supplier" : "Customer");
+                _grid.Columns.Add("Terms", "Terms");
                 _grid.Columns.Add("Issued", "Issue Date");
                 _grid.Columns.Add("Due", "Due Date");
                 _grid.Columns.Add("Total", "Total");
@@ -931,6 +1045,66 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Amount", "Amount");
                 _grid.Columns.Add("Ref", "External Ref");
                 _grid.Columns.Add("By", "Recorded By");
+            }
+            else if (_mode == ViewMode.ProductCosting)
+            {
+                _grid.Columns.Add("Code", "SKU");
+                _grid.Columns.Add("Name", "Product");
+                _grid.Columns.Add("Method", "Costing");
+                _grid.Columns.Add("Qoh", "Stock");
+                _grid.Columns.Add("AvgCost", "Inv Cost");
+                _grid.Columns.Add("LastCost", "Last Purch");
+                _grid.Columns.Add("Price", "Sell Price");
+                _grid.Columns.Add("UnitProf", "Profit/Unit");
+                _grid.Columns.Add("Margin", "Margin %");
+                _grid.Columns.Add("Markup", "Markup %");
+                _grid.Columns.Add("Sold", "Sold");
+                _grid.Columns.Add("Rev", "Sales Rev");
+                _grid.Columns.Add("Cogs", "COGS");
+                _grid.Columns.Add("Gross", "Gross Profit");
+            }
+            else if (_mode == ViewMode.CostHistory)
+            {
+                _grid.Columns.Add("Date", "Received");
+                _grid.Columns.Add("Prod", "Product");
+                _grid.Columns.Add("Sup", "Supplier");
+                _grid.Columns.Add("Po", "PO #");
+                _grid.Columns.Add("Gr", "Receipt #");
+                _grid.Columns.Add("Qty", "Qty Recv");
+                _grid.Columns.Add("Pu", "Purch Cost");
+                _grid.Columns.Add("Add", "Addtl Cost");
+                _grid.Columns.Add("ExVat", "Unit ex-VAT");
+                _grid.Columns.Add("PrevAvg", "Prev Avg Cost");
+                _grid.Columns.Add("NewAvg", "New Avg Cost");
+            }
+            else if (_mode == ViewMode.Aging)
+            {
+                _grid.Columns.Add("Ref", "Ref #");
+                _grid.Columns.Add("Party", "Party");
+                _grid.Columns.Add("Terms", "Terms");
+                _grid.Columns.Add("Due", "Due Date");
+                _grid.Columns.Add("Days", "Days Overdue");
+                _grid.Columns.Add("Bucket", "Aging Bucket");
+                _grid.Columns.Add("Total", "Total");
+                _grid.Columns.Add("Paid", "Paid");
+                _grid.Columns.Add("Bal", "Balance");
+                _grid.Columns.Add("Status", "Status");
+                UiKit.ColorStatusColumn(_grid, "Status");
+            }
+            else if (_mode == ViewMode.BranchPnl)
+            {
+                _grid.Columns.Add("Code", "Code");
+                _grid.Columns.Add("Branch", "Branch");
+                _grid.Columns.Add("Cnt", "Sales #");
+                _grid.Columns.Add("Rev", "Sales Rev");
+                _grid.Columns.Add("Oth", "Other Inc");
+                _grid.Columns.Add("Cogs", "COGS");
+                _grid.Columns.Add("Gross", "Gross Profit");
+                _grid.Columns.Add("OpEx", "Direct OpEx");
+                _grid.Columns.Add("Pay", "Payroll Exp");
+                _grid.Columns.Add("Shared", "Shared Alloc");
+                _grid.Columns.Add("Net", "Net Profit");
+                _grid.Columns.Add("Margin", "Margin %");
             }
         }
 
@@ -954,6 +1128,43 @@ namespace Polarity.Ui
         {
             using var dlg = new RecordExpenseDialog();
             if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnRecordIncome(object? sender, EventArgs e)
+        {
+            using var dlg = new RecordIncomeDialog();
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnManageCategories(object? sender, EventArgs e)
+        {
+            using var dlg = new ManageCategoriesDialog();
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private async void OnConfigureAllocations(object? sender, EventArgs e)
+        {
+            using var dlg = new BranchAllocationsDialog();
+            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+        }
+
+        private void OnExportPdf(object? sender, EventArgs e)
+        {
+            var p = ResolvePeriod();
+            var title = _cboView.SelectedItem?.ToString() ?? "Finance Report";
+            DataGridView targetGrid = _mode == ViewMode.Statements
+                ? (_taxTabs.SelectedIndex switch { 1 => _gridVatSummary, 2 => _gridTaxTxs, 3 => _gridTaxPayments, _ => _gridStatements })
+                : _grid;
+
+            if (_mode == ViewMode.Statements && _taxTabs.SelectedIndex == 1) title = "VAT & Tax Summary Report";
+            else if (_mode == ViewMode.Statements && _taxTabs.SelectedIndex == 0) title = "Financial Statements (Income, Balance Sheet & Cash Flow)";
+
+            ReportExport.ExportGridPdf(
+                this, targetGrid, title, p.Label, null,
+                ("Revenue", _lblIncome.Text),
+                ("COGS & OpEx", _lblExpense.Text),
+                ("Net Profit", _lblProfit.Text),
+                ("Cash Flow", _lblNet.Text));
         }
 
         private async void OnPayTax(object? sender, EventArgs e)

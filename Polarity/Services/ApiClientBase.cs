@@ -42,14 +42,38 @@ namespace Polarity.Services
 
         public static bool IsManagerOrAbove => IsInRole(AppRoles.SuperAdmin, AppRoles.Administrator, AppRoles.Manager);
         public static bool IsAdminOrAbove => IsInRole(AppRoles.SuperAdmin, AppRoles.Administrator);
+        public static bool CanReleaseFinance => IsSignedIn && (IsAdminOrAbove || Current.CanReleaseFinance);
+
+        private static int? _activeBranchIdOverride;
+        private static string? _activeBranchNameOverride;
+        private static bool _branchOverrideExplicit;
+
+        public static int? ActiveBranchId
+        {
+            get => _branchOverrideExplicit ? _activeBranchIdOverride : (IsSignedIn ? Current.BranchId : null);
+            set { _branchOverrideExplicit = true; _activeBranchIdOverride = value; }
+        }
+
+        public static string? ActiveBranchName
+        {
+            get => _branchOverrideExplicit ? _activeBranchNameOverride : (IsSignedIn ? Current.Branch : null);
+            set { _branchOverrideExplicit = true; _activeBranchNameOverride = value; }
+        }
+
+        public static void ResetBranchContext()
+        {
+            _branchOverrideExplicit = false;
+            _activeBranchIdOverride = null;
+            _activeBranchNameOverride = null;
+        }
 
         public static bool IsModuleEnabled(string moduleKey)
         {
-            if (!IsSignedIn) return true;
+            if (!IsSignedIn) return false;
             if (Polarity.domain.entities.ErpModules.CoreModules.Contains(moduleKey, StringComparer.OrdinalIgnoreCase))
                 return true;
             if (Current.EnabledModules == null || Current.EnabledModules.Length == 0)
-                return true;
+                return false;
             return Current.EnabledModules.Contains(moduleKey, StringComparer.OrdinalIgnoreCase);
         }
     }
@@ -74,7 +98,7 @@ namespace Polarity.Services
         private static readonly HttpClient SharedClient = new()
         {
             BaseAddress = new Uri(ApiBaseUrl),
-            Timeout = TimeSpan.FromSeconds(60)
+            Timeout = TimeSpan.FromMinutes(5)
         };
 
         protected static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -88,19 +112,27 @@ namespace Polarity.Services
             return req;
         }
 
-        protected static async Task<T> SendAsync<T>(HttpMethod method, string url, object? body = null)
+        private static async Task<T> SendCoreAsync<T>(HttpMethod method, string url, object? body, int timeoutSeconds)
         {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             using var req = Request(method, url, body == null ? null : JsonContent.Create(body, options: Json));
-            using var res = await SharedClient.SendAsync(req);
+            using var res = await SharedClient.SendAsync(req, cts.Token);
             await EnsureSuccess(res);
             if (res.Content.Headers.ContentLength == 0) return default!;
-            return (await res.Content.ReadFromJsonAsync<T>(Json))!;
+            return (await res.Content.ReadFromJsonAsync<T>(Json, cts.Token))!;
         }
+
+        protected static Task<T> SendAsync<T>(HttpMethod method, string url, object? body = null) =>
+            SendCoreAsync<T>(method, url, body, 60);
+
+        protected static Task<T> SendLongAsync<T>(HttpMethod method, string url, object? body = null) =>
+            SendCoreAsync<T>(method, url, body, 300);
 
         protected static async Task SendAsync(HttpMethod method, string url, object? body = null)
         {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             using var req = Request(method, url, body == null ? null : JsonContent.Create(body, options: Json));
-            using var res = await SharedClient.SendAsync(req);
+            using var res = await SharedClient.SendAsync(req, cts.Token);
             await EnsureSuccess(res);
         }
 

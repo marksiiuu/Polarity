@@ -8,7 +8,7 @@ namespace Polarity.api.Security
     /// Enforces per-tenant module configuration on the backend API so disabled
     /// modules (e.g. Branch Management for Tenant B) cannot be accessed directly.
     /// </summary>
-    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
     public sealed class RequiresModuleAttribute : Attribute, IAsyncActionFilter
     {
         public string ModuleKey { get; }
@@ -20,7 +20,12 @@ namespace Polarity.api.Security
 
         public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
         {
-            // Super Admin can always administer modules; tenant endpoints check the route/claim CompanyId
+            if (context.HttpContext.User.IsInRole(Roles.SuperAdmin))
+            {
+                await next();
+                return;
+            }
+
             int? companyId = null;
             if (context.RouteData.Values.TryGetValue("companyId", out var rVal) &&
                 int.TryParse(rVal?.ToString(), out int rId))
@@ -32,22 +37,33 @@ namespace Polarity.api.Security
                 companyId = cId;
             }
 
-            if (companyId.HasValue)
+            if (!companyId.HasValue || companyId.Value <= 0)
             {
-                var moduleService = context.HttpContext.RequestServices.GetRequiredService<TenantModuleService>();
-                if (!await moduleService.IsModuleEnabledAsync(companyId.Value, ModuleKey))
+                context.Result = new ObjectResult(new ProblemDetails
                 {
-                    context.Result = new ObjectResult(new ProblemDetails
-                    {
-                        Status = StatusCodes.Status403Forbidden,
-                        Title = "Module Disabled",
-                        Detail = $"The '{ModuleKey}' module is not enabled for your organization."
-                    })
-                    {
-                        StatusCode = StatusCodes.Status403Forbidden
-                    };
-                    return;
-                }
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Forbidden",
+                    Detail = "Tenant organization context could not be verified."
+                })
+                {
+                    StatusCode = StatusCodes.Status403Forbidden
+                };
+                return;
+            }
+
+            var moduleService = context.HttpContext.RequestServices.GetRequiredService<TenantModuleService>();
+            if (!await moduleService.IsModuleEnabledAsync(companyId.Value, ModuleKey))
+            {
+                context.Result = new ObjectResult(new ProblemDetails
+                {
+                    Status = StatusCodes.Status403Forbidden,
+                    Title = "Module Disabled",
+                    Detail = $"The '{ModuleKey}' module is not enabled for your organization."
+                })
+                {
+                    StatusCode = StatusCodes.Status403Forbidden
+                };
+                return;
             }
 
             await next();

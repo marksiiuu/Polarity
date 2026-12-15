@@ -7,8 +7,8 @@ namespace Polarity.Services
     public class SalesApiService : ApiClientBase
     {
         // ---- POS ----
-        public Task<List<PosProductDto>> GetPosProductsAsync() =>
-            GetAsync<List<PosProductDto>>(Tenant("pos/products"));
+        public Task<List<PosProductDto>> GetPosProductsAsync(int? branchId = null) =>
+            GetAsync<List<PosProductDto>>(Tenant("pos/products") + Query(("branchId", branchId)));
 
         public Task<TaxConfiguration> GetPosTaxConfigAsync() =>
             GetAsync<TaxConfiguration>(Tenant("pos/tax-config"));
@@ -18,11 +18,11 @@ namespace Polarity.Services
 
         // ---- Sales management ----
         public Task<List<SaleSummaryDto>> GetSalesAsync(DateTime? fromLocal, DateTime? toLocal,
-            string? status, string? search, int take = 1000) =>
+            string? status, string? search, int take = 1000, int? branchId = null) =>
             GetAsync<List<SaleSummaryDto>>(Tenant("sales") + Query(
                 ("from", fromLocal?.ToUniversalTime()),
                 ("to", toLocal?.ToUniversalTime()),
-                ("status", status), ("search", search), ("take", take)));
+                ("status", status), ("search", search), ("take", take), ("branchId", branchId)));
 
         public Task<SaleDetailDto> GetSaleAsync(int saleId) =>
             GetAsync<SaleDetailDto>(Tenant($"sales/{saleId}"));
@@ -34,9 +34,10 @@ namespace Polarity.Services
             SendAsync<SaleReturn>(HttpMethod.Post, Tenant($"sales/{saleId}/returns"), request);
 
         // ---- Dashboard ----
-        public Task<DashboardDto> GetDashboardAsync() =>
+        public Task<DashboardDto> GetDashboardAsync(int? branchId = null) =>
             GetAsync<DashboardDto>(Tenant("dashboard") + Query(
-                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes)));
+                ("utcOffsetMinutes", (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes),
+                ("branchId", branchId)));
 
         // ---- Customers ----
         public Task<List<Customer>> GetCustomersAsync() => GetAsync<List<Customer>>(Tenant("customers"));
@@ -85,13 +86,13 @@ namespace Polarity.Services
         public Task RemoveProductImageAsync(int productId) =>
             SendAsync(HttpMethod.Delete, Tenant($"products/{productId}/image"));
 
-        public Task AdjustStockAsync(int productId, decimal change, string reason) =>
+        public Task AdjustStockAsync(int productId, decimal change, string reason, int? branchId = null) =>
             SendAsync(HttpMethod.Post, Tenant($"inventory/{productId}/adjust"),
-                new StockAdjustmentRequest { QuantityChange = change, Reason = reason });
+                new StockAdjustmentRequest { QuantityChange = change, Reason = reason, BranchId = branchId });
 
-        public Task<List<StockMovementRow>> GetMovementsAsync(int? productId = null, int take = 500) =>
+        public Task<List<StockMovementRow>> GetMovementsAsync(int? productId = null, int take = 500, int? branchId = null) =>
             GetAsync<List<StockMovementRow>>(Tenant("inventory/movements") +
-                Query(("productId", productId), ("take", take)));
+                Query(("productId", productId), ("take", take), ("branchId", branchId)));
     }
 }
 

@@ -6,6 +6,7 @@ namespace Polarity.infrastructure.services
 {
     public class TenantModuleService
     {
+        private static readonly SemaphoreSlim _seedLock = new(1, 1);
         private static volatile bool _seededOnce;
         private readonly MasterErpDbContext _masterDb;
 
@@ -19,6 +20,20 @@ namespace Polarity.infrastructure.services
         public async Task EnsureSeededAsync()
         {
             if (_seededOnce) return;
+            await _seedLock.WaitAsync();
+            try
+            {
+                if (_seededOnce) return;
+                await EnsureSeededCoreAsync();
+            }
+            finally
+            {
+                _seedLock.Release();
+            }
+        }
+
+        private async Task EnsureSeededCoreAsync()
+        {
             var companies = await _masterDb.Companies.ToListAsync();
             if (companies.Count == 0) return;
 
@@ -27,13 +42,18 @@ namespace Polarity.infrastructure.services
 
             foreach (var c in companies)
             {
-                bool isTenantB = c.CompanyId == 2 ||
-                                 c.CompanyCode.Equals("TENANTB", StringComparison.OrdinalIgnoreCase) ||
-                                 c.EnterpriseTier.Equals("Small Enterprise", StringComparison.OrdinalIgnoreCase);
+                // Preserve existing configured tier once set; recognize Medium/Small tiers cleanly on initial seeding
+                bool hasTier = !string.IsNullOrWhiteSpace(c.EnterpriseTier) &&
+                               !c.EnterpriseTier.Equals("Standard", StringComparison.OrdinalIgnoreCase);
 
-                if (isTenantB && c.EnterpriseTier != "Small Enterprise")
+                if (!hasTier)
                 {
-                    c.EnterpriseTier = "Small Enterprise";
+                    if (c.CompanyId == 3 || c.CompanyCode.Equals("TENANTC", StringComparison.OrdinalIgnoreCase) || c.CompanyCode.Equals("COMP003", StringComparison.OrdinalIgnoreCase))
+                        c.EnterpriseTier = SubscriptionPlans.MediumEnterprise;
+                    else if (c.CompanyId == 2 || c.CompanyCode.Equals("TENANTB", StringComparison.OrdinalIgnoreCase) || c.CompanyCode.Equals("COMP002", StringComparison.OrdinalIgnoreCase))
+                        c.EnterpriseTier = SubscriptionPlans.SmallEnterprise;
+                    else
+                        c.EnterpriseTier = SubscriptionPlans.MicroEnterprise;
                     changed = true;
                 }
 
@@ -57,7 +77,9 @@ namespace Polarity.infrastructure.services
                 bool hasSub = await _masterDb.TenantSubscriptions.AnyAsync(s => s.CompanyId == c.CompanyId);
                 if (!hasSub)
                 {
-                    string plan = isTenantB ? SubscriptionPlans.SmallEnterprise : SubscriptionPlans.MicroEnterprise;
+                    string plan = SubscriptionPlans.All.Contains(c.EnterpriseTier, StringComparer.OrdinalIgnoreCase)
+                        ? c.EnterpriseTier
+                        : SubscriptionPlans.MicroEnterprise;
                     _masterDb.TenantSubscriptions.Add(new TenantSubscription
                     {
                         CompanyId = c.CompanyId,
@@ -102,7 +124,7 @@ namespace Polarity.infrastructure.services
             var row = await _masterDb.TenantModules.AsNoTracking()
                 .FirstOrDefaultAsync(m => m.CompanyId == companyId && m.ModuleKey == moduleKey);
 
-            return row?.IsEnabled ?? true;
+            return row?.IsEnabled ?? false;
         }
 
         public async Task SetModuleEnabledAsync(int companyId, string moduleKey, bool isEnabled)

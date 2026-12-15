@@ -116,7 +116,7 @@ namespace Polarity.Ui
                 new("INVENTORY & OPERATIONS", new List<NavItem>
                 {
                     new("inventory", "◇", "Inventory Management"),
-                    new("procurement", "▣", "Procurement Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
+                    new("procurement", "▣", "Procurement Management"),
                     new("suppliers", "♧", "Supplier Management"),
                     new("deliveries", "▱", "Deliveries Management")
                 }),

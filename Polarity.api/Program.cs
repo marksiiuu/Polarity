@@ -70,6 +70,44 @@ builder.Services
             IssuerSigningKey = new SymmetricSecurityKey(
                 Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
         };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async ctx =>
+            {
+                var uid = ctx.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                if (string.IsNullOrWhiteSpace(uid))
+                {
+                    ctx.Fail("Invalid token subject.");
+                    return;
+                }
+                var mdb = ctx.HttpContext.RequestServices.GetRequiredService<MasterErpDbContext>();
+                var usr = await mdb.Users.AsNoTracking()
+                    .Where(u => u.Id == uid)
+                    .Select(u => new { u.IsActive, u.CompanyId })
+                    .FirstOrDefaultAsync();
+                if (usr == null || !usr.IsActive)
+                {
+                    ctx.Fail("User account is inactive.");
+                    return;
+                }
+                if (usr.CompanyId.HasValue)
+                {
+                    var co = await mdb.Companies.AsNoTracking()
+                        .Where(c => c.CompanyId == usr.CompanyId.Value)
+                        .Select(c => new { c.IsActive })
+                        .FirstOrDefaultAsync();
+                    var sub = await mdb.TenantSubscriptions.AsNoTracking()
+                        .Where(s => s.CompanyId == usr.CompanyId.Value)
+                        .Select(s => new { s.Status })
+                        .FirstOrDefaultAsync();
+                    if (co == null || !co.IsActive ||
+                        (sub != null && (sub.Status == "Suspended" || sub.Status == "Cancelled")))
+                    {
+                        ctx.Fail("Tenant subscription is inactive or suspended.");
+                    }
+                }
+            }
+        };
     });
 
 builder.Services.AddOpenApi();
@@ -134,10 +172,10 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseMiddleware<ExceptionHandlingMiddleware>();
 
 app.MapControllers();
 

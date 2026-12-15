@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using Polarity.domain.contracts;
 using Polarity.domain.entities;
 using Polarity.Services;
 using Polarity.Ui;
@@ -65,11 +66,12 @@ namespace Polarity
                 BackColor = Theme.Sidebar
             };
 
-            AddNav(navStack, "dashboard", "▦ Dashboard");
+            AddNav(navStack, "dashboard", "▦ Dashboard & BI");
             AddNav(navStack, "companies", "◈ Companies");
             AddNav(navStack, "subscriptions", "₱ Subscriptions");
             AddNav(navStack, "modules", "❖ Tenant Modules");
             AddNav(navStack, "users", "⚙ Platform Users");
+            AddNav(navStack, "audit", "⏱ Master Audit Trail");
             AddNav(navStack, "terms", "§ Terms & Conditions");
 
             var profile = new Panel { Dock = DockStyle.Bottom, Height = 72, BackColor = Color.FromArgb(9, 21, 39) };
@@ -203,11 +205,14 @@ namespace Polarity
                 "subscriptions" => new SubscriptionsAdminPage(),
                 "modules" => new ModuleManagementPage(),
                 "users" => new PlatformUsersAdminPage(),
+                "audit" => new MasterAuditAdminPage(),
                 "terms" => new TermsAdminPage(),
                 _ => new MasterDashboardPage()
             };
 
+            var old = _content.Controls.Cast<Control>().ToList();
             _content.Controls.Clear();
+            foreach (var c in old) c.Dispose();
             _content.Controls.Add(page);
             _ = page.LoadAsync();
         }
@@ -216,29 +221,29 @@ namespace Polarity
     public class MasterDashboardPage : PageBase
     {
         private readonly MasterAdminApiService _api = new();
-        private Label _lblMrr = null!, _lblArr = null!, _lblActiveSubs = null!, _lblCompanies = null!;
+        private Label _lblMrr = null!, _lblArr = null!, _lblActiveSubs = null!, _lblSeats = null!;
         private readonly Panel _chartPanel = new();
         private readonly DataGridView _grid = UiKit.Grid();
         private List<(string Plan, decimal Revenue, int Count)> _planBreakdown = new();
 
         public MasterDashboardPage()
-            : base("Subscription Sales Dashboard", "Real-time overview of tenant subscriptions, monthly recurring revenue, and plan distribution.")
+            : base("Master Business Intelligence & Subscriptions", "Real-time MRR/ARR analytics, seat utilization, tenant subscription health, and DB diagnostics.")
         {
             AddActions(UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync()));
 
             SetCards(
                 UiKit.SummaryCard("Monthly Recurring Revenue", out _lblMrr, out _, Theme.Gold),
                 UiKit.SummaryCard("Annualized Run Rate", out _lblArr, out _, Theme.Success),
-                UiKit.SummaryCard("Active Subscriptions", out _lblActiveSubs, out _, Theme.Info),
-                UiKit.SummaryCard("Total Companies", out _lblCompanies, out _, Theme.Muted)
+                UiKit.SummaryCard("Active / Trial Tenants", out _lblActiveSubs, out _, Theme.Info),
+                UiKit.SummaryCard("Seat Utilization", out _lblSeats, out _, Theme.Muted)
             );
 
             var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Theme.Navy };
-            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
-            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
+            split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
             split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var chartSec = UiKit.Section("Subscription Revenue by Plan", "Active MRR across Micro, Small, and Medium Enterprise", out var chartBody);
+            var chartSec = UiKit.Section("Subscription Revenue by Plan", "Billable MRR across Micro, Small, and Medium Enterprise", out var chartBody);
             chartSec.Margin = new Padding(0, 0, 12, 0);
             _chartPanel.Dock = DockStyle.Fill;
             _chartPanel.BackColor = Theme.Card;
@@ -246,15 +251,18 @@ namespace Polarity
             _chartPanel.Resize += (_, _) => _chartPanel.Invalidate();
             chartBody.Controls.Add(_chartPanel);
 
-            var listSec = UiKit.Section("Active & Recent Subscriptions", "Live billing status per tenant company", out var listBody);
+            var listSec = UiKit.Section("Tenant Health & Subscriptions", "Seat capacity, module adoption, and live tenant DB check", out var listBody);
             listSec.Margin = Padding.Empty;
             _grid.Columns.Add("Company", "Company");
             _grid.Columns.Add("Plan", "Plan");
             _grid.Columns.Add("Cycle", "Cycle");
+            _grid.Columns.Add("Seats", "Seats");
+            _grid.Columns.Add("Mods", "Modules");
             _grid.Columns.Add("Price", "Monthly Fee");
-            _grid.Columns.Add("Renewal", "Renewal");
             _grid.Columns.Add("Status", "Status");
             UiKit.ColorStatusColumn(_grid, "Status");
+            _grid.Columns.Add(UiKit.GridButton("Health", "Test DB", 85));
+            _grid.CellContentClick += OnGridClick;
             listBody.Controls.Add(_grid);
 
             split.Controls.Add(chartSec, 0, 0);
@@ -264,44 +272,62 @@ namespace Polarity
 
         public override async Task LoadAsync()
         {
-            ShowLoading("Loading subscription sales metrics…");
+            ShowLoading("Loading Master Business Intelligence metrics…");
             try
             {
-                var subsTask = _api.GetSubscriptionsAsync();
-                var tenTask = _api.GetTenantsAsync();
-                await Task.WhenAll(subsTask, tenTask);
+                var bi = await _api.GetMasterBiAsync();
 
-                var subs = subsTask.Result;
-                var tenants = tenTask.Result;
-
-                var activeSubs = subs.Where(s => s.Status == "Active" || s.Status == "Trial").ToList();
-                decimal mrr = activeSubs.Sum(s => s.MonthlyPrice);
-
-                _lblMrr.Text = Theme.Money(mrr);
-                _lblArr.Text = Theme.Money(mrr * 12m);
-                _lblActiveSubs.Text = activeSubs.Count.ToString("#,##0");
-                _lblCompanies.Text = tenants.Count.ToString("#,##0");
+                _lblMrr.Text = Theme.Money(bi.MonthlyRecurringRevenue);
+                _lblArr.Text = Theme.Money(bi.AnnualRunRate);
+                _lblActiveSubs.Text = $"{bi.ActiveTenants + bi.TrialTenants} / {bi.TotalTenants} ({bi.SuspendedOrCancelledTenants} Susp)";
+                _lblSeats.Text = $"{bi.TotalUsers}/{bi.TotalSeatCapacity} ({bi.SeatUtilizationPercent:0.#}%)";
 
                 _planBreakdown = SubscriptionPlans.All.Select(p =>
                 {
-                    var matching = activeSubs.Where(s => s.PlanName == p).ToList();
-                    return (p, matching.Sum(x => x.MonthlyPrice), matching.Count);
+                    var match = bi.PlanBreakdown.FirstOrDefault(x => x.PlanName == p);
+                    return (p, match?.Mrr ?? 0m, match?.TenantCount ?? 0);
                 }).ToList();
 
                 _grid.Rows.Clear();
-                foreach (var s in subs)
+                foreach (var t in bi.TenantMetrics)
                 {
-                    _grid.Rows.Add(
-                        s.CompanyName, s.PlanName, s.BillingCycle,
-                        Theme.Money(s.MonthlyPrice),
-                        s.RenewalDate.ToLocalTime().ToString("yyyy-MM-dd"),
-                        s.Status);
+                    int idx = _grid.Rows.Add(
+                        t.CompanyName,
+                        t.PlanName.Replace(" Enterprise", ""),
+                        t.BillingCycle,
+                        $"{t.UserCount}/{t.MaxUsers}",
+                        t.EnabledModuleCount,
+                        Theme.Money(t.MonthlyPrice),
+                        t.Status,
+                        "Test DB");
+                    _grid.Rows[idx].Tag = t;
                 }
 
                 _chartPanel.Invalidate();
                 HideState();
             }
-            catch (Exception ex) { ShowError("Unable to load dashboard: " + ex.Message, LoadAsync); }
+            catch (Exception ex) { ShowError("Unable to load Master BI: " + ex.Message, LoadAsync); }
+        }
+
+        private async void OnGridClick(object? sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "Health") return;
+            if (_grid.Rows[e.RowIndex].Tag is not MasterTenantHealthDto t) return;
+            try
+            {
+                var health = await _api.TestTenantDbAsync(t.CompanyId);
+                Dialogs.Info(this,
+                    $"Company: {t.CompanyName} (#{t.CompanyId})\n" +
+                    $"Database Status: {(health.Healthy ? "Healthy & Reachable" : "Unavailable")}\n" +
+                    $"Products: {health.ProductCount:#,##0}\n" +
+                    $"Branches: {health.BranchCount:#,##0}\n" +
+                    $"Sales Records: {health.SalesCount:#,##0}",
+                    "Tenant Database Health Check");
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, $"Tenant DB health check failed for {t.CompanyName}.", ex);
+            }
         }
 
         private void DrawPlanChart(object? sender, PaintEventArgs e)
@@ -638,7 +664,7 @@ namespace Polarity
             {
                 _sub = sub;
                 _plan.Items.AddRange(SubscriptionPlans.All);
-                _price.Enabled = false; // Fixed per plan
+                _price.Enabled = true;
                 _plan.SelectedIndexChanged += (_, _) =>
                 {
                     string p = _plan.SelectedItem?.ToString() ?? SubscriptionPlans.MicroEnterprise;
@@ -647,6 +673,8 @@ namespace Polarity
                 };
                 _plan.SelectedItem = sub.PlanName;
                 if (_plan.SelectedIndex < 0) _plan.SelectedIndex = 0;
+                if (sub.MonthlyPrice > 0) _price.Value = sub.MonthlyPrice;
+                if (sub.MaxUsers > 0) _maxUsers.Value = sub.MaxUsers;
 
                 _cycle.Items.AddRange(new object[] { "Monthly", "Annual" });
                 _cycle.SelectedItem = sub.BillingCycle; if (_cycle.SelectedIndex < 0) _cycle.SelectedIndex = 0;
@@ -687,7 +715,7 @@ namespace Polarity
                         _sub.CompanyId,
                         plan,
                         _cycle.SelectedItem?.ToString() ?? "Monthly",
-                        SubscriptionPlans.GetMonthlyPrice(plan),
+                        _price.Value,
                         _status.SelectedItem?.ToString() ?? "Active",
                         _renewal.Value,
                         (int)_maxUsers.Value,
@@ -787,7 +815,7 @@ namespace Polarity
             private readonly CheckBox _active = new() { Text = "Account Active", Checked = true, ForeColor = Theme.Text, AutoSize = true };
             private readonly Button _save;
 
-            private record CompOpt(int Id, string Name) { public override string ToString() => Name; }
+            private record CompOpt(int? Id, string Name) { public override string ToString() => Name; }
 
             public PlatformUserDialog(UserAccountDto? editing = null)
                 : base(editing == null ? "Create Platform User" : $"Edit User - {editing.FullName}", 470, editing == null ? 440 : 390)
@@ -824,13 +852,21 @@ namespace Polarity
 
                 Load += async (_, _) =>
                 {
-                    var comps = await _api.GetCompaniesAsync();
-                    foreach (var c in comps)
-                        _company.Items.Add(new CompOpt(c.CompanyId, $"{c.CompanyName} ({c.CompanyId})"));
-                    int target = _editing?.CompanyId ?? 2;
-                    for (int i = 0; i < _company.Items.Count; i++)
-                        if (((CompOpt)_company.Items[i]!).Id == target) _company.SelectedIndex = i;
-                    if (_company.SelectedIndex < 0 && _company.Items.Count > 0) _company.SelectedIndex = 0;
+                    try
+                    {
+                        _company.Items.Add(new CompOpt(null, "Master (Global / SuperAdmin)"));
+                        var comps = await _api.GetCompaniesAsync();
+                        foreach (var c in comps)
+                            _company.Items.Add(new CompOpt(c.CompanyId, $"{c.CompanyName} ({c.CompanyId})"));
+                        int? target = _editing == null ? comps.FirstOrDefault()?.CompanyId : _editing.CompanyId;
+                        for (int i = 0; i < _company.Items.Count; i++)
+                            if (((CompOpt)_company.Items[i]!).Id == target) _company.SelectedIndex = i;
+                        if (_company.SelectedIndex < 0 && _company.Items.Count > 0) _company.SelectedIndex = 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        Dialogs.Error(this, "Unable to load company list.", ex);
+                    }
                 };
             }
 
@@ -964,6 +1000,64 @@ namespace Polarity
             {
                 _btnSave.Enabled = true;
             }
+        }
+    }
+
+    public class MasterAuditAdminPage : PageBase
+    {
+        private readonly MasterAdminApiService _api = new();
+        private readonly DateTimePicker _dtFrom = UiKit.DatePicker(115);
+        private readonly DateTimePicker _dtTo = UiKit.DatePicker(115);
+        private readonly TextBox _txtSearch = UiKit.SearchBox("Search action, module, user, ref…", 260);
+        private readonly DataGridView _grid = UiKit.Grid();
+        private readonly GridPager _pager;
+
+        public MasterAuditAdminPage()
+            : base("Master Audit Trail", "Immutable platform audit log covering tenant provisioning, subscriptions, modules, and platform users.")
+        {
+            AddActions(UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync()));
+
+            _dtFrom.Value = DateTime.Today.AddDays(-30);
+            _dtTo.Value = DateTime.Today;
+            AddFilters(_dtFrom, _dtTo, _txtSearch, UiKit.Button("Apply", ButtonKind.Secondary, 90, async (_, _) => await LoadAsync()));
+
+            _grid.Columns.Add("Time", "Timestamp");
+            _grid.Columns.Add("User", "Super Admin / User");
+            _grid.Columns.Add("Mod", "Module");
+            _grid.Columns.Add("Act", "Action");
+            _grid.Columns.Add("Ent", "Entity");
+            _grid.Columns.Add("Ref", "Reference");
+            _grid.Columns.Add("Old", "Old Values");
+            _grid.Columns.Add("New", "New Values");
+            _grid.Columns.Add("Reason", "Reason");
+
+            SetContent(_grid);
+            _pager = new GridPager(_grid);
+            SetFooter(_pager);
+        }
+
+        public override async Task LoadAsync()
+        {
+            ShowLoading("Loading Master audit logs…");
+            try
+            {
+                var logs = await _api.GetMasterAuditLogsAsync(_dtFrom.Value.Date, _dtTo.Value.Date.AddDays(1), _txtSearch.Text.Trim(), 500);
+                _pager.SetRows(logs.Select(l => new object[]
+                {
+                    l.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                    l.UserName ?? "—",
+                    l.Module,
+                    l.Action,
+                    $"{l.EntityType} #{l.EntityId}",
+                    l.TransactionReference ?? "—",
+                    l.OldValues ?? "—",
+                    l.NewValues ?? "—",
+                    l.Reason ?? "—"
+                }).ToList());
+                if (logs.Count == 0) ShowEmpty("No master audit entries recorded in this range.");
+                else HideState();
+            }
+            catch (Exception ex) { ShowError("Unable to load master audit logs: " + ex.Message, LoadAsync); }
         }
     }
 }

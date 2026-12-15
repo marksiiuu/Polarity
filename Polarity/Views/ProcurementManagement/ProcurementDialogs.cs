@@ -12,33 +12,39 @@ namespace Polarity.Ui
         private readonly ProcurementApiService _procApi = new();
         private readonly SalesApiService _salesApi = new();
         private readonly InventoryApiService _invApi = new();
+        private readonly OperationsApiService _opsApi = new();
 
-        private readonly ComboBox _cboSupplier = UiKit.Combo(220);
-        private readonly ComboBox _cboTaxClass = UiKit.Combo(115);
+        private readonly ComboBox _cboSupplier = UiKit.Combo(200);
+        private readonly ComboBox _cboBranch = UiKit.Combo(200);
+        private readonly ComboBox _cboTaxClass = UiKit.Combo(110);
         private readonly CheckBox _chkVatIncl = new() { Text = "VAT Incl.", Checked = false, AutoSize = true, ForeColor = Theme.Gold, Margin = new Padding(0, 28, 12, 0) };
-        private readonly DateTimePicker _dtExpected = UiKit.DatePicker(125);
-        private readonly TextBox _txtNotes = UiKit.TextBox("Optional notes / terms", 175);
+        private readonly DateTimePicker _dtExpected = UiKit.DatePicker(120);
+        private readonly TextBox _txtNotes = UiKit.TextBox("Optional notes / terms", 240);
 
-        private readonly ComboBox _cboProduct = UiKit.Combo(240);
-        private readonly NumericUpDown _numQty = UiKit.Number(1, 100000m, 2, 95);
-        private readonly NumericUpDown _numCost = UiKit.Number(0, 100000000m, 2, 110);
+        private readonly ComboBox _cboProduct = UiKit.Combo(215);
+        private readonly NumericUpDown _numQty = UiKit.Number(1, 100000m, 2, 85);
+        private readonly NumericUpDown _numCost = UiKit.Number(0, 100000000m, 2, 105);
+        private readonly NumericUpDown _numExtraCost = UiKit.Number(0, 100000000m, 2, 105);
         private readonly DataGridView _grid;
         private readonly Label _lblTotal;
         private readonly Button _btnSave;
 
         private readonly int? _fromPrId;
+        private readonly int? _initialBranchId;
         private readonly List<PurchaseLineInput> _lines = new();
         private List<Product> _products = new();
         private decimal _vatRate = 12m;
         private bool _companyVatRegistered = true;
 
         private record SupOpt(int Id, string Name, bool IsVatRegistered) { public override string ToString() => Name; }
+        private record BrOpt(int? Id, string Label) { public override string ToString() => Label; }
         private record ProdOpt(Product Product) { public override string ToString() => $"{Product.ProductCode} — {Product.ProductName}"; }
 
         public CreatePoDialog(PurchaseRequest? fromPr = null)
-            : base(fromPr == null ? "Create Purchase Order" : $"Convert {fromPr.RequestNumber} to PO", 860, 605)
+            : base(fromPr == null ? "Create Purchase Order" : $"Convert {fromPr.RequestNumber} to PO", 900, 620)
         {
             _fromPrId = fromPr?.PurchaseRequestId;
+            _initialBranchId = fromPr?.BranchId ?? Session.ActiveBranchId;
             _dtExpected.Value = DateTime.Today.AddDays(7);
 
             _cboTaxClass.Items.AddRange(TaxClassifications.All);
@@ -48,11 +54,24 @@ namespace Polarity.Ui
             _chkVatIncl.CheckedChanged += (_, _) => RefreshGrid();
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 70, WrapContents = false };
-            top.Controls.Add(UiKit.Field("Supplier *", _cboSupplier, 220));
-            top.Controls.Add(UiKit.Field("Tax Class", _cboTaxClass, 115));
+            top.Controls.Add(UiKit.Field("Supplier *", _cboSupplier, 200));
+            if (Session.IsModuleEnabled(ErpModules.Branches))
+                top.Controls.Add(UiKit.Field("Deliver to Branch", _cboBranch, 200));
+            top.Controls.Add(UiKit.Field("Tax Class", _cboTaxClass, 110));
             top.Controls.Add(_chkVatIncl);
-            top.Controls.Add(UiKit.Field("Expected", _dtExpected, 125));
-            top.Controls.Add(UiKit.Field("Notes", _txtNotes, 175));
+            top.Controls.Add(UiKit.Field("Expected", _dtExpected, 120));
+
+            Panel? notesStrip = null;
+            if (Session.IsModuleEnabled(ErpModules.Branches))
+            {
+                notesStrip = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 64, WrapContents = false };
+                _txtNotes.Width = 795;
+                notesStrip.Controls.Add(UiKit.Field("PO Notes / Terms", _txtNotes, 800));
+            }
+            else
+            {
+                top.Controls.Add(UiKit.Field("Notes", _txtNotes, 240));
+            }
 
             var addBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 68, WrapContents = false };
             _numQty.Value = 1;
@@ -67,9 +86,10 @@ namespace Polarity.Ui
             var btnAddLine = UiKit.Button("+ Add Item", ButtonKind.Secondary, 115, OnAddLine);
             btnAddLine.Margin = new Padding(6, 22, 0, 0);
 
-            addBar.Controls.Add(UiKit.Field("Product", _cboProduct, 240));
-            addBar.Controls.Add(UiKit.Field("Quantity", _numQty, 95));
-            addBar.Controls.Add(UiKit.Field("Unit Cost (₱)", _numCost, 115));
+            addBar.Controls.Add(UiKit.Field("Product", _cboProduct, 215));
+            addBar.Controls.Add(UiKit.Field("Qty", _numQty, 85));
+            addBar.Controls.Add(UiKit.Field("Unit Cost (₱)", _numCost, 105));
+            addBar.Controls.Add(UiKit.Field("Addtl Cost (₱)", _numExtraCost, 105));
             addBar.Controls.Add(btnAddLine);
 
             _grid = UiKit.Grid();
@@ -77,6 +97,7 @@ namespace Polarity.Ui
             _grid.Columns.Add("Name", "Product");
             _grid.Columns.Add("Qty", "Qty");
             _grid.Columns.Add("Cost", "Unit Cost");
+            _grid.Columns.Add("Extra", "Addtl Cost");
             _grid.Columns.Add("Total", "Line Total");
             _grid.Columns.Add(UiKit.GridButton("Remove", "✕", 44));
             _grid.CellContentClick += (_, e) =>
@@ -95,6 +116,7 @@ namespace Polarity.Ui
             Body.Controls.Add(_grid);
             Body.Controls.Add(_lblTotal);
             Body.Controls.Add(addBar);
+            if (notesStrip != null) Body.Controls.Add(notesStrip);
             Body.Controls.Add(top);
 
             _btnSave = AddFooterButton("Create Purchase Order", ButtonKind.Primary, OnSave, 180);
@@ -116,7 +138,25 @@ namespace Polarity.Ui
                 var sTask = _salesApi.GetSuppliersAsync();
                 var pTask = _invApi.GetProductsAsync();
                 var tTask = _salesApi.GetPosTaxConfigAsync();
+                Task<List<Branch>>? bTask = Session.IsModuleEnabled(ErpModules.Branches) ? _opsApi.GetBranchesAsync() : null;
                 await Task.WhenAll(sTask, pTask);
+                if (bTask != null)
+                {
+                    try
+                    {
+                        var branches = (await bTask).Where(b => b.IsActive).OrderByDescending(b => b.IsHeadOffice).ThenBy(b => b.BranchId).ToList();
+                        _cboBranch.Items.Clear();
+                        int selIdx = 0;
+                        foreach (var b in branches)
+                        {
+                            string lbl = b.IsHeadOffice ? $"{b.BranchCode} — {b.BranchName} (Main Branch)" : $"{b.BranchCode} — {b.BranchName}";
+                            int idx = _cboBranch.Items.Add(new BrOpt(b.BranchId, lbl));
+                            if (_initialBranchId.HasValue && _initialBranchId.Value == b.BranchId) selIdx = idx;
+                        }
+                        if (_cboBranch.Items.Count > 0) _cboBranch.SelectedIndex = selIdx;
+                    }
+                    catch { }
+                }
                 try
                 {
                     var cfg = await tTask;
@@ -163,6 +203,7 @@ namespace Polarity.Ui
             {
                 existing.Quantity += _numQty.Value;
                 existing.UnitCost = _numCost.Value;
+                existing.AdditionalAcquisitionCost += _numExtraCost.Value;
             }
             else
             {
@@ -170,9 +211,11 @@ namespace Polarity.Ui
                 {
                     ProductId = opt.Product.ProductId,
                     Quantity = _numQty.Value,
-                    UnitCost = _numCost.Value
+                    UnitCost = _numCost.Value,
+                    AdditionalAcquisitionCost = _numExtraCost.Value
                 });
             }
+            _numExtraCost.Value = 0m;
             RefreshGrid();
         }
 
@@ -184,8 +227,8 @@ namespace Polarity.Ui
             foreach (var l in _lines)
             {
                 var p = _products.FirstOrDefault(x => x.ProductId == l.ProductId);
-                decimal lineTotal = Math.Round(l.Quantity * l.UnitCost, 2);
-                decimal baseCost = p == null ? l.UnitCost : (p.CostPrice > 0 ? p.CostPrice : p.UnitPrice);
+                decimal lineTotal = Math.Round(l.Quantity * l.UnitCost + l.AdditionalAcquisitionCost, 2);
+                decimal baseCost = p == null ? l.UnitCost : (p.AverageCost > 0 ? p.AverageCost : (p.CostPrice > 0 ? p.CostPrice : p.UnitPrice));
                 total += lineTotal;
                 baselineTotal += Math.Round(l.Quantity * baseCost, 2);
                 _grid.Rows.Add(
@@ -193,6 +236,7 @@ namespace Polarity.Ui
                     p?.ProductName ?? $"Product #{l.ProductId}",
                     l.Quantity.ToString("0.##"),
                     Theme.Money(l.UnitCost),
+                    Theme.Money(l.AdditionalAcquisitionCost),
                     Theme.Money(lineTotal),
                     "✕");
             }
@@ -251,10 +295,12 @@ namespace Polarity.Ui
             try
             {
                 string cls = _cboTaxClass.SelectedItem?.ToString() ?? TaxClassifications.Vatable;
+                int? branchId = (_cboBranch.SelectedItem as BrOpt)?.Id ?? _initialBranchId ?? Session.ActiveBranchId;
                 await _procApi.CreateOrderAsync(new CreatePurchaseOrderDto
                 {
                     SupplierId = sup.Id,
                     PurchaseRequestId = _fromPrId,
+                    BranchId = branchId,
                     ExpectedDeliveryDate = _dtExpected.Value.Date.AddHours(12),
                     TaxClassification = cls,
                     IsTaxInclusive = _chkVatIncl.Checked,
@@ -274,27 +320,33 @@ namespace Polarity.Ui
     {
         private readonly ProcurementApiService _procApi = new();
         private readonly InventoryApiService _invApi = new();
+        private readonly OperationsApiService _opsApi = new();
 
-        private readonly DateTimePicker _dtNeeded = UiKit.DatePicker(150);
-        private readonly TextBox _txtNotes = UiKit.TextBox("Reason / notes for request", 420);
-        private readonly ComboBox _cboProduct = UiKit.Combo(240);
-        private readonly NumericUpDown _numQty = UiKit.Number(1, 100000m, 2, 95);
-        private readonly NumericUpDown _numCost = UiKit.Number(0, 100000000m, 2, 110);
+        private readonly DateTimePicker _dtNeeded = UiKit.DatePicker(140);
+        private readonly ComboBox _cboBranch = UiKit.Combo(220);
+        private readonly TextBox _txtNotes = UiKit.TextBox("Reason / notes for request", 260);
+        private readonly ComboBox _cboProduct = UiKit.Combo(215);
+        private readonly NumericUpDown _numQty = UiKit.Number(1, 100000m, 2, 85);
+        private readonly NumericUpDown _numCost = UiKit.Number(0, 100000000m, 2, 105);
+        private readonly NumericUpDown _numExtraCost = UiKit.Number(0, 100000000m, 2, 105);
         private readonly DataGridView _grid;
         private readonly Button _btnSave;
 
         private readonly List<PurchaseLineInput> _lines = new();
         private List<Product> _products = new();
 
+        private record BrOpt(int? Id, string Label) { public override string ToString() => Label; }
         private record ProdOpt(Product Product) { public override string ToString() => $"{Product.ProductCode} — {Product.ProductName}"; }
 
-        public CreatePrDialog() : base("New Purchase Request", 720, 520)
+        public CreatePrDialog() : base("New Purchase Request", 740, 520)
         {
             _dtNeeded.Value = DateTime.Today.AddDays(7);
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 68, WrapContents = false };
-            top.Controls.Add(UiKit.Field("Needed By", _dtNeeded, 150));
-            top.Controls.Add(UiKit.Field("Notes", _txtNotes, 450));
+            top.Controls.Add(UiKit.Field("Needed By", _dtNeeded, 140));
+            if (Session.IsModuleEnabled(ErpModules.Branches))
+                top.Controls.Add(UiKit.Field("Requesting Branch *", _cboBranch, 220));
+            top.Controls.Add(UiKit.Field("Notes", _txtNotes, Session.IsModuleEnabled(ErpModules.Branches) ? 260 : 460));
 
             var addBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 68, WrapContents = false };
             _numQty.Value = 1;
@@ -343,6 +395,20 @@ namespace Polarity.Ui
                     _products = (await _invApi.GetProductsAsync()).Where(p => p.IsActive).OrderBy(p => p.ProductName).ToList();
                     foreach (var p in _products) _cboProduct.Items.Add(new ProdOpt(p));
                     if (_cboProduct.Items.Count > 0) _cboProduct.SelectedIndex = 0;
+
+                    if (Session.IsModuleEnabled(ErpModules.Branches))
+                    {
+                        var branches = (await _opsApi.GetBranchesAsync()).Where(b => b.IsActive).OrderByDescending(b => b.IsHeadOffice).ThenBy(b => b.BranchId).ToList();
+                        _cboBranch.Items.Clear();
+                        int selIdx = 0;
+                        foreach (var b in branches)
+                        {
+                            string lbl = b.IsHeadOffice ? $"{b.BranchCode} — {b.BranchName} (Main Branch)" : $"{b.BranchCode} — {b.BranchName}";
+                            int idx = _cboBranch.Items.Add(new BrOpt(b.BranchId, lbl));
+                            if (Session.ActiveBranchId.HasValue && Session.ActiveBranchId.Value == b.BranchId) selIdx = idx;
+                        }
+                        if (_cboBranch.Items.Count > 0) _cboBranch.SelectedIndex = selIdx;
+                    }
                 }
                 catch (Exception ex) { Dialogs.Error(this, "Unable to load products.", ex); }
             };
@@ -402,6 +468,7 @@ namespace Polarity.Ui
                 await _procApi.CreateRequestAsync(new CreatePurchaseRequestDto
                 {
                     NeededByDate = _dtNeeded.Value.Date.AddHours(12),
+                    BranchId = (_cboBranch.SelectedItem as BrOpt)?.Id ?? Session.ActiveBranchId,
                     Notes = _txtNotes.Text.Trim(),
                     Items = _lines
                 });

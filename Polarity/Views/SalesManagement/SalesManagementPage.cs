@@ -111,7 +111,8 @@ namespace Polarity.Ui
                     _dtFrom.Value.Date,
                     _dtTo.Value.Date.AddDays(1),
                     status,
-                    _txtSearch.Text.Trim());
+                    _txtSearch.Text.Trim(),
+                    branchId: Session.ActiveBranchId);
 
                 var valid = _sales.Where(s => s.Status != SaleStatus.Voided).ToList();
                 _lblCount.Text = _sales.Count.ToString("#,##0");

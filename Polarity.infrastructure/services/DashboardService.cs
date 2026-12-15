@@ -16,7 +16,7 @@ namespace Polarity.infrastructure.services
         }
 
         /// <param name="utcOffsetMinutes">Client time-zone offset, used for "today" and month buckets.</param>
-        public async Task<DashboardDto> GetAsync(int utcOffsetMinutes)
+        public async Task<DashboardDto> GetAsync(int utcOffsetMinutes, int? branchId = null, bool isAdminOrAbove = false, string[]? enabledModules = null)
         {
             var offset = TimeSpan.FromMinutes(Math.Clamp(utcOffsetMinutes, -14 * 60, 14 * 60));
             var localNow = DateTime.UtcNow + offset;
@@ -25,9 +25,11 @@ namespace Polarity.infrastructure.services
             var chartStartLocal = new DateTime(localNow.Year, localNow.Month, 1).AddMonths(-11);
             var chartStartUtc = chartStartLocal - offset;
 
-            var salesData = await _db.Sales.AsNoTracking()
-                .Where(s => s.Status != SaleStatus.Voided)
-                .Select(s => new { s.SaleDate, Net = s.Total - s.RefundedAmount, s.PaymentMethod })
+            var salesQuery = _db.Sales.AsNoTracking().Where(s => s.Status != SaleStatus.Voided);
+            if (branchId.HasValue) salesQuery = salesQuery.Where(s => s.BranchId == branchId.Value);
+
+            var salesData = await salesQuery
+                .Select(s => new { s.SaleDate, Net = s.Total - s.RefundedAmount, s.PaymentMethod, s.TaxAmount, s.Total })
                 .ToListAsync();
 
             var productFlags = await _db.Products.AsNoTracking()
@@ -56,7 +58,7 @@ namespace Polarity.infrastructure.services
                     p.IsActive,
                     i.QuantityOnHand,
                     i.ReorderLevel,
-                    Cost = p.CostPrice > 0 ? p.CostPrice : p.UnitPrice
+                    Cost = p.AverageCost > 0 ? p.AverageCost : p.CostPrice
                 }).ToListAsync();
 
             var low = stock.Where(s => s.IsActive && s.QuantityOnHand <= s.ReorderLevel)
@@ -94,16 +96,18 @@ namespace Polarity.infrastructure.services
                 });
             }
 
-            dto.RecentTransactions = await _db.Sales.AsNoTracking()
+            var recentQ = _db.Sales.AsNoTracking();
+            if (branchId.HasValue) recentQ = recentQ.Where(s => s.BranchId == branchId.Value);
+            dto.RecentTransactions = await recentQ
                 .OrderByDescending(s => s.SaleDate)
                 .Take(8)
                 .Select(SalesService.ToSummary())
                 .ToListAsync();
 
-            dto.TopProducts = await (
+            var topQ =
                 from si in _db.SaleItems.AsNoTracking()
                 join s in _db.Sales.AsNoTracking() on si.SaleId equals s.SaleId
-                where s.Status != SaleStatus.Voided
+                where s.Status != SaleStatus.Voided && (!branchId.HasValue || s.BranchId == branchId.Value)
                 group si by si.ProductName into g
                 orderby g.Sum(x => x.LineTotal) descending
                 select new TopProductPoint
@@ -111,9 +115,8 @@ namespace Polarity.infrastructure.services
                     ProductName = g.Key,
                     Quantity = g.Sum(x => x.Quantity),
                     Revenue = g.Sum(x => x.LineTotal)
-                })
-                .Take(5)
-                .ToListAsync();
+                };
+            dto.TopProducts = await topQ.Take(5).ToListAsync();
 
             dto.PaymentBreakdown = salesData
                 .GroupBy(s => s.PaymentMethod)
@@ -126,7 +129,9 @@ namespace Polarity.infrastructure.services
                 .OrderByDescending(x => x.Total)
                 .ToList();
 
-            dto.RecentActivities = await _db.AuditLogs.AsNoTracking()
+            var actQ = _db.AuditLogs.AsNoTracking();
+            if (branchId.HasValue) actQ = actQ.Where(a => a.BranchId == branchId.Value);
+            dto.RecentActivities = await actQ
                 .OrderByDescending(a => a.Timestamp)
                 .Take(10)
                 .Select(a => new ActivityDto
@@ -138,24 +143,42 @@ namespace Polarity.infrastructure.services
                 })
                 .ToListAsync();
 
-            dto.TotalEmployees = await _db.Employees.CountAsync(e => e.IsActive);
+            dto.TotalEmployees = await _db.Employees.CountAsync(e => e.IsActive && (!branchId.HasValue || e.BranchId == branchId.Value));
             dto.PendingOrders = await _db.PurchaseOrders.CountAsync(po =>
-                po.Status == PurchaseOrderStatus.PendingApproval ||
-                po.Status == PurchaseOrderStatus.Approved ||
-                po.Status == PurchaseOrderStatus.PartiallyReceived);
+                (!branchId.HasValue || po.BranchId == branchId.Value) &&
+                (po.Status == PurchaseOrderStatus.PendingApproval ||
+                 po.Status == PurchaseOrderStatus.Approved ||
+                 po.Status == PurchaseOrderStatus.PartiallyReceived));
             dto.PendingDeliveries = await _db.DeliveryOrders.CountAsync(d =>
-                d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit);
-            dto.PendingLeaves = await _db.LeaveRequests.CountAsync(l => l.Status == LeaveStatus.Pending);
+                (!branchId.HasValue || d.BranchId == branchId.Value) &&
+                (d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit));
+            dto.PendingLeaves = await _db.LeaveRequests.CountAsync(l =>
+                l.Status == LeaveStatus.Pending && (!branchId.HasValue || l.BranchId == branchId.Value));
             dto.PresentToday = await _db.AttendanceRecords.CountAsync(a =>
                 a.WorkDate == localNow.Date && (a.Status == "Present" || a.Status == "Half-Day"));
+
             dto.MonthlyExpenses = await _db.FinancialTransactions.AsNoTracking()
-                .Where(f => f.TransactionType == FinancialTransactionTypes.Expense && f.TransactionDate >= monthStartUtc)
+                .Where(f => f.TransactionType == FinancialTransactionTypes.Expense && f.TransactionDate >= monthStartUtc && (!branchId.HasValue || f.BranchId == branchId.Value))
                 .SumAsync(f => (decimal?)f.Amount) ?? 0;
+
+            var finSummary = await new FinanceService(_db).GetSummaryAsync(monthStartUtc, DateTime.UtcNow.AddDays(1), utcOffsetMinutes, branchId);
+            dto.GrossProfitThisMonth = finSummary.GrossProfit;
+            dto.NetProfitThisMonth = finSummary.NetProfit;
+
             dto.LatestPayrollTotal = await _db.PayrollPeriods.AsNoTracking()
+                .Where(p => !branchId.HasValue || p.BranchId == branchId.Value)
                 .OrderByDescending(p => p.EndDate)
                 .Select(p => (decimal?)p.TotalNet)
                 .FirstOrDefaultAsync() ?? 0;
             dto.ActiveBranches = await _db.Branches.CountAsync(b => b.IsActive);
+
+            if (enabledModules != null)
+            {
+                var appSummary = await new ApprovalService().GetSummaryAsync(_db, enabledModules, isAdminOrAbove, branchId: branchId);
+                dto.PendingApprovals = appSummary.Pending;
+                dto.OverdueApprovals = appSummary.OverdueCount;
+                dto.ApprovedApprovals = appSummary.Approved;
+            }
 
             return dto;
         }

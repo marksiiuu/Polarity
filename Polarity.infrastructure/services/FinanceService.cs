@@ -9,6 +9,7 @@ namespace Polarity.infrastructure.services
     public class FinanceService
     {
         public const string SourceManualExpense = "ManualExpense";
+        public const string SourceManualIncome = "ManualIncome";
         public const string SourcePaymentAp = "PaymentAP";
         public const string SourcePaymentAr = "PaymentAR";
         public const string SourceTaxPayment = "TaxPayment";
@@ -20,32 +21,76 @@ namespace Polarity.infrastructure.services
             _db = db;
         }
 
-        public async Task<FinanceSummaryDto> GetSummaryAsync(DateTime? fromUtc, DateTime? toUtc, int utcOffsetMinutes)
+        public async Task<FinanceSummaryDto> GetSummaryAsync(DateTime? fromUtc, DateTime? toUtc, int utcOffsetMinutes, int? branchId = null)
         {
             var q = _db.FinancialTransactions.AsNoTracking().AsQueryable();
             if (fromUtc.HasValue) q = q.Where(x => x.TransactionDate >= fromUtc.Value);
             if (toUtc.HasValue) q = q.Where(x => x.TransactionDate < toUtc.Value);
+            if (branchId.HasValue) q = q.Where(x => x.BranchId == branchId.Value);
 
-            var totalIncome = await q.Where(x => x.TransactionType == FinancialTransactionTypes.Income)
-                .SumAsync(x => (decimal?)x.Amount) ?? 0;
-            var totalExpense = await q.Where(x => x.TransactionType == FinancialTransactionTypes.Expense)
-                .SumAsync(x => (decimal?)x.Amount) ?? 0;
+            var txs = await q.ToListAsync();
 
-            var apOut = await _db.AccountsPayable.AsNoTracking()
-                .Where(x => x.Status != BalanceStatus.Paid)
-                .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount)) ?? 0;
+            var salesQuery = _db.Sales.AsNoTracking()
+                .Include(s => s.Items)
+                .Where(s => s.Status != SaleStatus.Voided);
+            if (fromUtc.HasValue) salesQuery = salesQuery.Where(s => s.SaleDate >= fromUtc.Value);
+            if (toUtc.HasValue) salesQuery = salesQuery.Where(s => s.SaleDate < toUtc.Value);
+            if (branchId.HasValue) salesQuery = salesQuery.Where(s => s.BranchId == branchId.Value);
 
-            var arOut = await _db.AccountsReceivable.AsNoTracking()
-                .Where(x => x.Status != BalanceStatus.Paid)
-                .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount)) ?? 0;
+            var sales = await salesQuery.ToListAsync();
+            decimal netSalesExVat = sales.Sum(s =>
+            {
+                decimal ratio = s.Total > 0 ? Math.Max(0m, s.Total - s.RefundedAmount) / s.Total : 0m;
+                return Math.Round((s.Total - s.TaxAmount) * ratio, 2, MidpointRounding.AwayFromZero);
+            });
+            decimal cogs = sales.SelectMany(s => s.Items)
+                .Sum(i => Math.Round((i.Quantity - i.ReturnedQuantity) * i.UnitCost, 2, MidpointRounding.AwayFromZero));
+
+            decimal otherIncome = txs
+                .Where(x => x.TransactionType == FinancialTransactionTypes.Income &&
+                            x.SourceType != SalesService.SourceSale &&
+                            x.SourceType != SalesService.SourceSaleVoid &&
+                            x.SourceType != SalesService.SourceSaleReturn &&
+                            x.SourceType != SourcePaymentAr)
+                .Sum(x => x.Amount);
+
+            decimal totalRevenue = netSalesExVat + otherIncome;
+            decimal cashInflow = txs
+                .Where(x => x.TransactionType == FinancialTransactionTypes.Income &&
+                            x.PaymentMethod != PaymentMethods.Credit)
+                .Sum(x => x.Amount);
+
+            decimal operatingAndPayrollExpenses = txs
+                .Where(x => x.TransactionType == FinancialTransactionTypes.Expense &&
+                            x.Category != "Inventory Purchases" &&
+                            x.SourceType != SourcePaymentAp)
+                .Sum(x => x.Amount);
+
+            decimal cashOutflow = txs
+                .Where(x => x.TransactionType == FinancialTransactionTypes.Expense)
+                .Sum(x => x.Amount);
+
+            decimal netProfit = totalRevenue - cogs - operatingAndPayrollExpenses;
+
+            var apQuery = _db.AccountsPayable.AsNoTracking().Where(x => x.Status != BalanceStatus.Paid);
+            var arQuery = _db.AccountsReceivable.AsNoTracking().Where(x => x.Status != BalanceStatus.Paid);
+            if (branchId.HasValue)
+            {
+                apQuery = apQuery.Where(x => x.BranchId == branchId.Value);
+                arQuery = arQuery.Where(x => x.BranchId == branchId.Value);
+            }
+            var apOut = await apQuery.SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount)) ?? 0;
+            var arOut = await arQuery.SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount)) ?? 0;
 
             var offset = TimeSpan.FromMinutes(Math.Clamp(utcOffsetMinutes, -14 * 60, 14 * 60));
             var localNow = DateTime.UtcNow + offset;
             var startLocal = new DateTime(localNow.Year, localNow.Month, 1).AddMonths(-5);
             var startUtc = startLocal - offset;
 
-            var rawFlow = await _db.FinancialTransactions.AsNoTracking()
-                .Where(x => x.TransactionDate >= startUtc)
+            var flowQuery = _db.FinancialTransactions.AsNoTracking().Where(x => x.TransactionDate >= startUtc);
+            if (branchId.HasValue) flowQuery = flowQuery.Where(x => x.BranchId == branchId.Value);
+
+            var rawFlow = await flowQuery
                 .Select(x => new
                 {
                     Local = x.TransactionDate.AddMinutes(offset.TotalMinutes),
@@ -65,20 +110,32 @@ namespace Polarity.infrastructure.services
                 monthly.Add(new CashFlowPoint { Year = m.Year, Month = m.Month, Income = inc, Expense = exp });
             }
 
-            var breakdown = await q.Where(x => x.TransactionType == FinancialTransactionTypes.Expense)
+            var expenseBreakdown = txs.Where(x => x.TransactionType == FinancialTransactionTypes.Expense)
                 .GroupBy(x => x.Category)
                 .Select(g => new CategoryTotal { Category = g.Key, Total = g.Sum(x => x.Amount) })
                 .OrderByDescending(x => x.Total)
-                .ToListAsync();
+                .ToList();
+
+            var incomeBreakdown = txs.Where(x => x.TransactionType == FinancialTransactionTypes.Income && x.SourceType != SourcePaymentAr)
+                .GroupBy(x => x.Category)
+                .Select(g => new CategoryTotal { Category = g.Key, Total = g.Sum(x => x.Amount) })
+                .OrderByDescending(x => x.Total)
+                .ToList();
 
             return new FinanceSummaryDto
             {
-                TotalIncome = totalIncome,
-                TotalExpenses = totalExpense,
+                TotalIncome = totalRevenue,
+                TotalExpenses = operatingAndPayrollExpenses,
+                TotalRevenue = totalRevenue,
+                CostOfGoodsSold = cogs,
+                NetProfit = netProfit,
+                CashInflow = cashInflow,
+                CashOutflow = cashOutflow,
                 OutstandingPayables = apOut,
                 OutstandingReceivables = arOut,
                 MonthlyCashFlow = monthly,
-                ExpenseBreakdown = breakdown
+                ExpenseBreakdown = expenseBreakdown,
+                IncomeBreakdown = incomeBreakdown
             };
         }
 
@@ -134,33 +191,95 @@ namespace Polarity.infrastructure.services
                     description = $"{description} {periodMarker}";
             }
 
-            // Deterministic non-negative SHA-256 hash of client reference as SourceId for idempotency
-            var refKey = req.ClientReference ?? Guid.NewGuid().ToString("N");
+            // Deterministic non-negative SHA-256 hash of client reference as SourceId for idempotency (never collapse empty strings)
+            var refKey = string.IsNullOrWhiteSpace(req.ClientReference)
+                ? Guid.NewGuid().ToString("N")
+                : req.ClientReference.Trim();
             int sourceId = BitConverter.ToInt32(
                 System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(refKey)), 0) & 0x7FFFFFFF;
             var existing = await _db.FinancialTransactions.AsNoTracking()
                 .FirstOrDefaultAsync(x => x.SourceType == SourceManualExpense && x.SourceId == sourceId);
             if (existing != null) return existing;
 
+            int? effectiveBranchId = req.IsSharedOverhead ? null : (req.BranchId ?? actor.BranchId);
+            if (req.IsSharedOverhead && !description.Contains("[Shared Overhead]", StringComparison.OrdinalIgnoreCase))
+                description = $"{description} [Shared Overhead]";
+
+            var cat = await _db.ExpenseCategories.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.CategoryName == category);
+
             var txEntity = new FinancialTransaction
             {
                 TransactionDate = req.TransactionDate.ToUniversalTime(),
                 TransactionType = FinancialTransactionTypes.Expense,
                 Category = category,
+                CategoryId = cat?.ExpenseCategoryId,
                 Amount = Math.Round(req.Amount, 2),
-                PaymentMethod = req.PaymentMethod,
+                PaymentMethod = string.IsNullOrWhiteSpace(req.PaymentMethod) ? PaymentMethods.Cash : req.PaymentMethod.Trim(),
                 SourceType = SourceManualExpense,
                 SourceId = sourceId,
                 Reference = req.Reference?.Trim(),
                 Description = description,
+                BranchId = effectiveBranchId,
                 CreatedByUserId = actor.UserId,
                 CreatedBy = actor.Name
             };
 
             await using var tx = await _db.Database.BeginTransactionAsync();
             _db.FinancialTransactions.Add(txEntity);
-            StockLedger.Audit(_db, actor, "Expense Recorded", "FinancialTransaction", sourceId.ToString(),
-                $"{txEntity.Category} • {txEntity.Amount:N2} • {txEntity.Description}");
+            AuditTrailService.Record(_db, actor, "Expense Recorded", "FinancialTransaction", sourceId.ToString(),
+                $"{txEntity.Category} • {txEntity.Amount:N2} • {txEntity.Description}",
+                module: "Finance", transactionReference: txEntity.Reference ?? sourceId.ToString(), branchId: effectiveBranchId);
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return txEntity;
+        }
+
+        public async Task<FinancialTransaction> RecordIncomeAsync(RecordIncomeDto req, Actor actor)
+        {
+            if (string.IsNullOrWhiteSpace(req.Category))
+                throw new BusinessRuleException("Income category is required.");
+            if (req.Amount <= 0)
+                throw new BusinessRuleException("Income amount must be greater than zero.");
+            if (string.IsNullOrWhiteSpace(req.Description))
+                throw new BusinessRuleException("Income description is required.");
+
+            string refKey = string.IsNullOrWhiteSpace(req.ClientReference)
+                ? Guid.NewGuid().ToString("N")
+                : req.ClientReference.Trim();
+            int sourceId = BitConverter.ToInt32(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("INC:" + refKey)), 0) & 0x7FFFFFFF;
+
+            var existing = await _db.FinancialTransactions.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.SourceType == SourceManualIncome && x.SourceId == sourceId);
+            if (existing != null) return existing;
+
+            string category = req.Category.Trim();
+            int? effectiveBranchId = req.BranchId ?? actor.BranchId;
+            var cat = await _db.ExpenseCategories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryName == category);
+
+            var txEntity = new FinancialTransaction
+            {
+                TransactionDate = req.TransactionDate.ToUniversalTime(),
+                TransactionType = FinancialTransactionTypes.Income,
+                Category = category,
+                CategoryId = cat?.ExpenseCategoryId,
+                Amount = Math.Round(req.Amount, 2),
+                PaymentMethod = string.IsNullOrWhiteSpace(req.PaymentMethod) ? PaymentMethods.Cash : req.PaymentMethod.Trim(),
+                SourceType = SourceManualIncome,
+                SourceId = sourceId,
+                Reference = req.Reference?.Trim(),
+                Description = req.Description.Trim(),
+                BranchId = effectiveBranchId,
+                CreatedByUserId = actor.UserId,
+                CreatedBy = actor.Name
+            };
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            _db.FinancialTransactions.Add(txEntity);
+            AuditTrailService.Record(_db, actor, "Income Recorded", "FinancialTransaction", sourceId.ToString(),
+                $"{txEntity.Category} • {txEntity.Amount:N2} • {txEntity.Description}",
+                module: "Finance", transactionReference: txEntity.Reference ?? sourceId.ToString(), branchId: effectiveBranchId);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return txEntity;
@@ -173,13 +292,20 @@ namespace Polarity.infrastructure.services
             if (req.TotalAmount <= 0)
                 throw new BusinessRuleException("Amount must be greater than zero.");
 
+            var issueDate = DateTime.UtcNow;
+            var dueDate = req.DueDate.ToUniversalTime();
+            if (dueDate.Date < issueDate.Date)
+                throw new BusinessRuleException("Due date cannot be earlier than today's issue date.");
+
             var ap = new AccountPayable
             {
                 ReferenceNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
                 SupplierId = req.SupplierId,
                 SupplierName = req.SupplierName.Trim(),
-                IssueDate = DateTime.UtcNow,
-                DueDate = req.DueDate.ToUniversalTime(),
+                BranchId = req.BranchId ?? actor.BranchId,
+                IssueDate = issueDate,
+                DueDate = dueDate,
+                PaymentTerms = string.IsNullOrWhiteSpace(req.PaymentTerms) ? $"Net {Math.Max(0, (dueDate.Date - issueDate.Date).Days)}" : req.PaymentTerms.Trim(),
                 TotalAmount = Math.Round(req.TotalAmount, 2),
                 PaidAmount = 0,
                 Status = BalanceStatus.Unpaid,
@@ -190,8 +316,9 @@ namespace Polarity.infrastructure.services
             _db.AccountsPayable.Add(ap);
             await _db.SaveChangesAsync();
             ap.ReferenceNumber = $"AP-{ap.IssueDate:yyyyMMdd}-{ap.AccountPayableId:D5}";
-            StockLedger.Audit(_db, actor, "Payable Created", "AccountPayable", ap.AccountPayableId.ToString(),
-                $"{ap.ReferenceNumber} • {ap.SupplierName} • {ap.TotalAmount:N2}");
+            AuditTrailService.Record(_db, actor, "Payable Created", "AccountPayable", ap.AccountPayableId.ToString(),
+                $"{ap.ReferenceNumber} • {ap.SupplierName} • {ap.TotalAmount:N2}",
+                module: "Finance", transactionReference: ap.ReferenceNumber, branchId: ap.BranchId);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return ap;
@@ -204,13 +331,20 @@ namespace Polarity.infrastructure.services
             if (req.TotalAmount <= 0)
                 throw new BusinessRuleException("Amount must be greater than zero.");
 
+            var issueDate = DateTime.UtcNow;
+            var dueDate = req.DueDate.ToUniversalTime();
+            if (dueDate.Date < issueDate.Date)
+                throw new BusinessRuleException("Due date cannot be earlier than today's issue date.");
+
             var ar = new AccountReceivable
             {
                 ReferenceNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
                 CustomerId = req.CustomerId,
                 CustomerName = req.CustomerName.Trim(),
-                IssueDate = DateTime.UtcNow,
-                DueDate = req.DueDate.ToUniversalTime(),
+                BranchId = req.BranchId ?? actor.BranchId,
+                IssueDate = issueDate,
+                DueDate = dueDate,
+                PaymentTerms = string.IsNullOrWhiteSpace(req.PaymentTerms) ? $"Net {Math.Max(0, (dueDate.Date - issueDate.Date).Days)}" : req.PaymentTerms.Trim(),
                 TotalAmount = Math.Round(req.TotalAmount, 2),
                 PaidAmount = 0,
                 Status = BalanceStatus.Unpaid,
@@ -221,8 +355,9 @@ namespace Polarity.infrastructure.services
             _db.AccountsReceivable.Add(ar);
             await _db.SaveChangesAsync();
             ar.ReferenceNumber = $"AR-{ar.IssueDate:yyyyMMdd}-{ar.AccountReceivableId:D5}";
-            StockLedger.Audit(_db, actor, "Receivable Created", "AccountReceivable", ar.AccountReceivableId.ToString(),
-                $"{ar.ReferenceNumber} • {ar.CustomerName} • {ar.TotalAmount:N2}");
+            AuditTrailService.Record(_db, actor, "Receivable Created", "AccountReceivable", ar.AccountReceivableId.ToString(),
+                $"{ar.ReferenceNumber} • {ar.CustomerName} • {ar.TotalAmount:N2}",
+                module: "Finance", transactionReference: ar.ReferenceNumber, branchId: ar.BranchId);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return ar;
@@ -245,6 +380,7 @@ namespace Polarity.infrastructure.services
             string finType;
             string finCategory;
             string sourceType;
+            int? entityBranchId;
 
             if (targetType == "AP")
             {
@@ -261,6 +397,7 @@ namespace Polarity.infrastructure.services
                 finType = FinancialTransactionTypes.Expense;
                 finCategory = "Accounts Payable Settlement";
                 sourceType = SourcePaymentAp;
+                entityBranchId = ap.BranchId;
             }
             else if (targetType == "AR")
             {
@@ -277,6 +414,7 @@ namespace Polarity.infrastructure.services
                 finType = FinancialTransactionTypes.Income;
                 finCategory = "Accounts Receivable Collection";
                 sourceType = SourcePaymentAr;
+                entityBranchId = ar.BranchId;
             }
             else
             {
@@ -314,12 +452,14 @@ namespace Polarity.infrastructure.services
                 SourceId = payment.PaymentRecordId,
                 Reference = payment.PaymentNumber,
                 Description = $"{targetType} payment for {targetRef} ({partyName})",
+                BranchId = entityBranchId ?? actor.BranchId,
                 CreatedByUserId = actor.UserId,
                 CreatedBy = actor.Name
             });
 
-            StockLedger.Audit(_db, actor, $"{targetType} Payment Recorded", "PaymentRecord", payment.PaymentRecordId.ToString(),
-                $"{payment.PaymentNumber} • {targetRef} • {payment.Amount:N2}");
+            AuditTrailService.Record(_db, actor, $"{targetType} Payment Recorded", "PaymentRecord", payment.PaymentRecordId.ToString(),
+                $"{payment.PaymentNumber} • {targetRef} • {payment.Amount:N2}",
+                module: "Finance", transactionReference: targetRef, branchId: entityBranchId ?? actor.BranchId);
 
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
@@ -598,10 +738,10 @@ namespace Polarity.infrastructure.services
         }
 
         public async Task<TaxWorkspaceDto> GetTaxWorkspaceAsync(
-            DateTime fromUtc, DateTime toUtc, string? periodMode, string? periodKey, string? periodLabel, int utcOffsetMinutes = 480)
+            DateTime fromUtc, DateTime toUtc, string? periodMode, string? periodKey, string? periodLabel, int utcOffsetMinutes = 480, int? branchId = null)
         {
             var (_, history) = await GetTaxConfigurationsAsync();
-            var core = await ComputeVatAndStatementsCoreAsync(fromUtc, toUtc, periodMode ?? "Custom", periodKey, periodLabel, utcOffsetMinutes);
+            var core = await ComputeVatAndStatementsCoreAsync(fromUtc, toUtc, periodMode ?? "Custom", periodKey, periodLabel, utcOffsetMinutes, branchId);
 
             var offset = TimeSpan.FromMinutes(Math.Clamp(utcOffsetMinutes, -14 * 60, 14 * 60));
             var adjustments = (await _db.TaxAdjustments.AsNoTracking().OrderByDescending(a => a.AdjustmentDate).ToListAsync())
@@ -625,15 +765,15 @@ namespace Polarity.infrastructure.services
             };
         }
 
-        public async Task<FinancialStatementsDto> GetFinancialStatementsAsync(DateTime fromUtc, DateTime toUtc, int utcOffsetMinutes = 480)
+        public async Task<FinancialStatementsDto> GetFinancialStatementsAsync(DateTime fromUtc, DateTime toUtc, int utcOffsetMinutes = 480, int? branchId = null)
         {
-            var core = await ComputeVatAndStatementsCoreAsync(fromUtc, toUtc, "Custom", null, null, utcOffsetMinutes);
+            var core = await ComputeVatAndStatementsCoreAsync(fromUtc, toUtc, "Custom", null, null, utcOffsetMinutes, branchId);
             return core.Statements;
         }
 
         private async Task<(FinancialStatementsDto Statements, TaxSummaryDto Summary, List<TaxTransactionItemDto> Transactions)>
             ComputeVatAndStatementsCoreAsync(
-                DateTime fromUtc, DateTime toUtc, string periodMode, string? periodKey, string? periodLabel, int utcOffsetMinutes)
+                DateTime fromUtc, DateTime toUtc, string periodMode, string? periodKey, string? periodLabel, int utcOffsetMinutes, int? branchId = null)
         {
             var offset = TimeSpan.FromMinutes(Math.Clamp(utcOffsetMinutes, -14 * 60, 14 * 60));
             var fromLocal = fromUtc + offset;
@@ -656,13 +796,16 @@ namespace Polarity.infrastructure.services
             var effectiveCfg = await GetEffectiveTaxConfigurationAsync(toUtc.AddTicks(-1));
             decimal taxRate = effectiveCfg.CorporateTaxRatePercent;
 
-            var salesInPeriod = await _db.Sales.AsNoTracking()
+            var salesQ = _db.Sales.AsNoTracking()
                 .Include(s => s.Items)
-                .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc)
-                .ToListAsync();
+                .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc);
+            if (branchId.HasValue) salesQ = salesQ.Where(s => s.BranchId == branchId.Value);
+            var salesInPeriod = await salesQ.ToListAsync();
 
-            var receiptsInPeriod = await _db.GoodsReceipts.AsNoTracking()
-                .Where(r => r.ReceivedDate >= fromUtc && r.ReceivedDate < toUtc)
+            var receiptsQ = _db.GoodsReceipts.AsNoTracking()
+                .Where(r => r.ReceivedDate >= fromUtc && r.ReceivedDate < toUtc);
+            if (branchId.HasValue) receiptsQ = receiptsQ.Where(r => r.BranchId == branchId.Value);
+            var receiptsInPeriod = await receiptsQ
                 .OrderByDescending(r => r.ReceivedDate)
                 .ToListAsync();
 
@@ -776,15 +919,17 @@ namespace Polarity.infrastructure.services
                 .SelectMany(s => s.Items)
                 .Sum(i => (i.Quantity - i.ReturnedQuantity) * i.UnitCost);
 
-            var txsInPeriod = await _db.FinancialTransactions.AsNoTracking()
-                .Where(t => t.TransactionDate >= fromUtc && t.TransactionDate < toUtc)
-                .ToListAsync();
+            var txPeriodQ = _db.FinancialTransactions.AsNoTracking()
+                .Where(t => t.TransactionDate >= fromUtc && t.TransactionDate < toUtc);
+            if (branchId.HasValue) txPeriodQ = txPeriodQ.Where(t => t.BranchId == branchId.Value);
+            var txsInPeriod = await txPeriodQ.ToListAsync();
 
             decimal otherIncome = txsInPeriod
                 .Where(t => t.TransactionType == FinancialTransactionTypes.Income &&
                             t.SourceType != SalesService.SourceSale &&
                             t.SourceType != SalesService.SourceSaleVoid &&
-                            t.SourceType != SalesService.SourceSaleReturn)
+                            t.SourceType != SalesService.SourceSaleReturn &&
+                            t.SourceType != SourcePaymentAr)
                 .Sum(t => t.Amount);
 
             decimal payrollExpenses = txsInPeriod
@@ -821,8 +966,13 @@ namespace Polarity.infrastructure.services
                             (t.Category == "Tax Payment" || t.Category == "VAT Payment"))
                 .Sum(t => t.Amount);
 
+            decimal apPayments = txsInPeriod
+                .Where(t => t.TransactionType == FinancialTransactionTypes.Expense && t.SourceType == SourcePaymentAp)
+                .Sum(t => t.Amount);
+
             decimal operatingExpenses = txsInPeriod
                 .Where(t => t.TransactionType == FinancialTransactionTypes.Expense &&
+                            t.SourceType != SourcePaymentAp &&
                             t.Category != "Payroll & Salaries" &&
                             t.Category != "Inventory Purchases" &&
                             t.Category != "Tax Payment" &&
@@ -837,27 +987,40 @@ namespace Polarity.infrastructure.services
                 ? Math.Round(operatingIncome * taxRate / 100m, 2, MidpointRounding.AwayFromZero)
                 : 0m;
 
-            decimal allIncome = await _db.FinancialTransactions.AsNoTracking()
-                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Income)
-                .SumAsync(t => (decimal?)t.Amount) ?? 0;
-            decimal allExpense = await _db.FinancialTransactions.AsNoTracking()
-                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Expense)
-                .SumAsync(t => (decimal?)t.Amount) ?? 0;
+            var allCashIncomeQ = _db.FinancialTransactions.AsNoTracking()
+                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Income && t.PaymentMethod != PaymentMethods.Credit);
+            if (branchId.HasValue) allCashIncomeQ = allCashIncomeQ.Where(t => t.BranchId == branchId.Value);
+            decimal allCashIncome = await allCashIncomeQ.SumAsync(t => (decimal?)t.Amount) ?? 0;
 
-            decimal invValue = await (
-                from i in _db.Inventories.AsNoTracking()
-                join p in _db.Products.AsNoTracking() on i.ProductId equals p.ProductId
-                select i.QuantityOnHand * (p.CostPrice > 0 ? p.CostPrice : p.UnitPrice)
-            ).SumAsync(x => (decimal?)x) ?? 0;
+            var allExpenseQ = _db.FinancialTransactions.AsNoTracking()
+                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Expense);
+            if (branchId.HasValue) allExpenseQ = allExpenseQ.Where(t => t.BranchId == branchId.Value);
+            decimal allExpense = await allExpenseQ.SumAsync(t => (decimal?)t.Amount) ?? 0;
 
-            decimal arBal = await _db.AccountsReceivable.AsNoTracking()
-                .Where(a => a.Status != BalanceStatus.Paid)
-                .SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0;
-            decimal apBal = await _db.AccountsPayable.AsNoTracking()
-                .Where(a => a.Status != BalanceStatus.Paid)
-                .SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0;
+            decimal invValue = branchId.HasValue
+                ? await (
+                    from bi in _db.BranchInventories.AsNoTracking()
+                    join p in _db.Products.AsNoTracking() on bi.ProductId equals p.ProductId
+                    where bi.BranchId == branchId.Value
+                    select bi.QuantityOnHand * (bi.AverageCost > 0 ? bi.AverageCost : (p.AverageCost > 0 ? p.AverageCost : p.CostPrice))
+                ).SumAsync(x => (decimal?)x) ?? 0
+                : await (
+                    from i in _db.Inventories.AsNoTracking()
+                    join p in _db.Products.AsNoTracking() on i.ProductId equals p.ProductId
+                    select i.QuantityOnHand * (p.AverageCost > 0 ? p.AverageCost : p.CostPrice)
+                ).SumAsync(x => (decimal?)x) ?? 0;
 
-            decimal cashIn = txsInPeriod.Where(t => t.TransactionType == FinancialTransactionTypes.Income).Sum(t => t.Amount);
+            var arQ = _db.AccountsReceivable.AsNoTracking().Where(a => a.Status != BalanceStatus.Paid);
+            if (branchId.HasValue) arQ = arQ.Where(a => a.BranchId == branchId.Value);
+            decimal arBal = await arQ.SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0;
+
+            var apQ = _db.AccountsPayable.AsNoTracking().Where(a => a.Status != BalanceStatus.Paid);
+            if (branchId.HasValue) apQ = apQ.Where(a => a.BranchId == branchId.Value);
+            decimal apBal = await apQ.SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0;
+
+            decimal cashIn = txsInPeriod
+                .Where(t => t.TransactionType == FinancialTransactionTypes.Income && t.PaymentMethod != PaymentMethods.Credit)
+                .Sum(t => t.Amount);
             decimal cashInv = txsInPeriod.Where(t => t.TransactionType == FinancialTransactionTypes.Expense && t.Category == "Inventory Purchases").Sum(t => t.Amount);
 
             var statements = new FinancialStatementsDto
@@ -878,13 +1041,13 @@ namespace Polarity.infrastructure.services
                 TaxAdjustments = totalAdjustments,
                 VatPaid = vatPaid,
                 IncomeTaxPaid = taxPaid,
-                CashAndBankBalance = allIncome - allExpense,
+                CashAndBankBalance = allCashIncome - allExpense,
                 InventoryAssetValue = invValue,
                 AccountsReceivableBalance = arBal,
                 AccountsPayableBalance = apBal,
                 TaxPayableBalance = Math.Max(0m, taxExpense - taxPaid),
                 CashFromSalesAndAr = cashIn,
-                CashPaidForExpensesAndAp = operatingExpenses,
+                CashPaidForExpensesAndAp = operatingExpenses + apPayments,
                 CashPaidForPayroll = payrollExpenses,
                 CashPaidForInventoryPurchases = cashInv,
                 CashPaidForTaxes = cashTaxPaidInPeriod
@@ -1024,6 +1187,381 @@ namespace Polarity.infrastructure.services
             }
 
             return tx.TransactionDate >= fromUtc && tx.TransactionDate < toUtc;
+        }
+
+        // ------------------------------------------------------------------ CATEGORIES, COSTING, AGING & BRANCH P&L
+
+        public async Task<List<ExpenseCategory>> EnsureDefaultCategoriesAsync()
+        {
+            var existing = await _db.ExpenseCategories.AsNoTracking().ToListAsync();
+            var defaults = new (string Name, string Type, bool Operating)[]
+            {
+                ("Sales Revenue", "Income", true),
+                ("Service Revenue", "Income", true),
+                ("Other Income", "Income", false),
+                ("Interest Income", "Income", false),
+                ("Payroll & Salaries", "Expense", true),
+                ("Inventory Purchases", "Expense", true),
+                ("Rent", "Expense", true),
+                ("Utilities", "Expense", true),
+                ("Transportation", "Expense", true),
+                ("Maintenance", "Expense", true),
+                ("Office Supplies", "Expense", true),
+                ("Taxes", "Expense", false),
+                ("Other Operating Expenses", "Expense", true)
+            };
+
+            bool added = false;
+            foreach (var d in defaults)
+            {
+                if (!existing.Any(e => e.CategoryName.Equals(d.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _db.ExpenseCategories.Add(new ExpenseCategory
+                    {
+                        CategoryName = d.Name,
+                        CategoryType = d.Type,
+                        IsOperating = d.Operating,
+                        IsSystem = true,
+                        IsActive = true
+                    });
+                    added = true;
+                }
+            }
+            if (added) await _db.SaveChangesAsync();
+
+            return await _db.ExpenseCategories.AsNoTracking()
+                .OrderBy(c => c.CategoryType)
+                .ThenBy(c => c.CategoryName)
+                .ToListAsync();
+        }
+
+        public async Task<List<ProductProfitabilityDto>> GetProductProfitabilityAsync(DateTime? fromUtc, DateTime? toUtc, int? branchId = null)
+        {
+            var products = await _db.Products.AsNoTracking().Where(p => p.IsActive).OrderBy(p => p.ProductName).ToListAsync();
+            var stockMap = branchId.HasValue
+                ? await _db.BranchInventories.AsNoTracking().Where(bi => bi.BranchId == branchId.Value).ToDictionaryAsync(bi => bi.ProductId, bi => bi.QuantityOnHand)
+                : await _db.Inventories.AsNoTracking().GroupBy(i => i.ProductId).ToDictionaryAsync(g => g.Key, g => g.Sum(x => x.QuantityOnHand));
+
+            var salesQuery = _db.Sales.AsNoTracking().Include(s => s.Items).Where(s => s.Status != SaleStatus.Voided);
+            if (fromUtc.HasValue) salesQuery = salesQuery.Where(s => s.SaleDate >= fromUtc.Value);
+            if (toUtc.HasValue) salesQuery = salesQuery.Where(s => s.SaleDate < toUtc.Value);
+            if (branchId.HasValue) salesQuery = salesQuery.Where(s => s.BranchId == branchId.Value);
+
+            var sales = await salesQuery.ToListAsync();
+            var salesByProd = sales.SelectMany(s => s.Items.Select(i => new { s, i }))
+                .GroupBy(x => x.i.ProductId)
+                .ToDictionary(g => g.Key, g => new
+                {
+                    Units = g.Sum(x => Math.Max(0m, x.i.Quantity - x.i.ReturnedQuantity)),
+                    Rev = g.Sum(x =>
+                    {
+                        decimal qtyNet = Math.Max(0m, x.i.Quantity - x.i.ReturnedQuantity);
+                        decimal ratio = x.i.Quantity > 0 ? qtyNet / x.i.Quantity : 0m;
+                        decimal taxRatio = x.s.IsTaxInclusive && x.s.TaxRate > 0 ? 1m / (1m + x.s.TaxRate / 100m) : 1m;
+                        return Math.Round(x.i.LineTotal * ratio * taxRatio, 2, MidpointRounding.AwayFromZero);
+                    }),
+                    Cogs = g.Sum(x => Math.Round(Math.Max(0m, x.i.Quantity - x.i.ReturnedQuantity) * x.i.UnitCost, 2, MidpointRounding.AwayFromZero))
+                });
+
+            return products.Select(p =>
+            {
+                decimal cost = p.AverageCost > 0 ? p.AverageCost : p.CostPrice;
+                stockMap.TryGetValue(p.ProductId, out var qoh);
+                salesByProd.TryGetValue(p.ProductId, out var stat);
+                return new ProductProfitabilityDto
+                {
+                    ProductId = p.ProductId,
+                    ProductCode = p.ProductCode,
+                    ProductName = p.ProductName,
+                    CostingMethod = p.CostingMethod,
+                    CurrentInventoryCost = Math.Round(cost, 2),
+                    LastPurchaseCost = Math.Round(p.LastPurchaseCost > 0 ? p.LastPurchaseCost : cost, 2),
+                    SellingPrice = p.UnitPrice,
+                    QuantityOnHand = qoh,
+                    UnitsSold = stat?.Units ?? 0m,
+                    TotalSalesRevenue = stat?.Rev ?? 0m,
+                    TotalCogs = stat?.Cogs ?? 0m
+                };
+            }).OrderByDescending(x => x.TotalSalesRevenue).ThenBy(x => x.ProductName).ToList();
+        }
+
+        public Task<List<ProductCostHistory>> GetCostHistoryAsync(int? productId = null, int? branchId = null)
+        {
+            var q = _db.ProductCostHistories.AsNoTracking().AsQueryable();
+            if (productId.HasValue) q = q.Where(x => x.ProductId == productId.Value);
+            if (branchId.HasValue) q = q.Where(x => x.BranchId == branchId.Value);
+            return q.OrderByDescending(x => x.RecordedAt).ThenByDescending(x => x.ProductCostHistoryId).Take(500).ToListAsync();
+        }
+
+        public async Task<ArApAgingSummaryDto> GetAgingAsync(string targetType, int? branchId = null)
+        {
+            var today = DateTime.UtcNow.Date;
+            var items = new List<AgingItemDto>();
+
+            if (string.Equals(targetType, "AR", StringComparison.OrdinalIgnoreCase))
+            {
+                var q = _db.AccountsReceivable.AsNoTracking()
+                    .Where(a => a.Status != BalanceStatus.Paid && a.TotalAmount > a.PaidAmount);
+                if (branchId.HasValue) q = q.Where(a => a.BranchId == branchId.Value);
+                var rows = await q
+                    .OrderBy(a => a.DueDate)
+                    .ToListAsync();
+
+                foreach (var a in rows)
+                {
+                    int daysOverdue = Math.Max(0, (today - a.DueDate.Date).Days);
+                    items.Add(new AgingItemDto
+                    {
+                        Id = a.AccountReceivableId,
+                        TargetType = "AR",
+                        ReferenceNumber = a.ReferenceNumber,
+                        PartyName = a.CustomerName,
+                        IssueDate = a.IssueDate,
+                        DueDate = a.DueDate,
+                        PaymentTerms = a.PaymentTerms,
+                        TotalAmount = a.TotalAmount,
+                        PaidAmount = a.PaidAmount,
+                        DaysOverdue = daysOverdue,
+                        AgingBucket = ClassifyAgingBucket(daysOverdue),
+                        Status = daysOverdue > 0 ? BalanceStatus.Overdue : a.Status
+                    });
+                }
+            }
+            else
+            {
+                var q = _db.AccountsPayable.AsNoTracking()
+                    .Where(a => a.Status != BalanceStatus.Paid && a.TotalAmount > a.PaidAmount);
+                if (branchId.HasValue) q = q.Where(a => a.BranchId == branchId.Value);
+                var rows = await q
+                    .OrderBy(a => a.DueDate)
+                    .ToListAsync();
+
+                foreach (var a in rows)
+                {
+                    int daysOverdue = Math.Max(0, (today - a.DueDate.Date).Days);
+                    items.Add(new AgingItemDto
+                    {
+                        Id = a.AccountPayableId,
+                        TargetType = "AP",
+                        ReferenceNumber = a.ReferenceNumber,
+                        PartyName = a.SupplierName,
+                        IssueDate = a.IssueDate,
+                        DueDate = a.DueDate,
+                        PaymentTerms = a.PaymentTerms,
+                        TotalAmount = a.TotalAmount,
+                        PaidAmount = a.PaidAmount,
+                        DaysOverdue = daysOverdue,
+                        AgingBucket = ClassifyAgingBucket(daysOverdue),
+                        Status = daysOverdue > 0 ? BalanceStatus.Overdue : a.Status
+                    });
+                }
+            }
+
+            return new ArApAgingSummaryDto
+            {
+                Current = items.Where(x => x.AgingBucket == "Current").Sum(x => x.Balance),
+                Days1To30 = items.Where(x => x.AgingBucket == "1-30 Days").Sum(x => x.Balance),
+                Days31To60 = items.Where(x => x.AgingBucket == "31-60 Days").Sum(x => x.Balance),
+                Days61To90 = items.Where(x => x.AgingBucket == "61-90 Days").Sum(x => x.Balance),
+                Days90Plus = items.Where(x => x.AgingBucket == "90+ Days").Sum(x => x.Balance),
+                OverdueCount = items.Count(x => x.DaysOverdue > 0),
+                Items = items
+            };
+        }
+
+        private static string ClassifyAgingBucket(int daysOverdue) => daysOverdue switch
+        {
+            <= 0 => "Current",
+            <= 30 => "1-30 Days",
+            <= 60 => "31-60 Days",
+            <= 90 => "61-90 Days",
+            _ => "90+ Days"
+        };
+
+        public async Task<List<BranchExpenseAllocationRule>> GetBranchAllocationsAsync()
+        {
+            var branches = await _db.Branches.AsNoTracking().Where(b => b.IsActive).OrderBy(b => b.BranchCode).ToListAsync();
+            var rules = await _db.BranchExpenseAllocationRules.AsNoTracking().ToListAsync();
+            if (branches.Count == 0) return new List<BranchExpenseAllocationRule>();
+
+            decimal equalWeight = Math.Round(100m / branches.Count, 2);
+            return branches.Select(b =>
+            {
+                var match = rules.FirstOrDefault(r => r.BranchId == b.BranchId);
+                return match ?? new BranchExpenseAllocationRule
+                {
+                    BranchId = b.BranchId,
+                    BranchName = b.BranchName,
+                    AllocationPercent = equalWeight,
+                    IsActive = true
+                };
+            }).ToList();
+        }
+
+        public async Task<List<BranchExpenseAllocationRule>> UpdateBranchAllocationsAsync(UpdateBranchAllocationsDto req, Actor actor)
+        {
+            if (req.Rules == null || req.Rules.Count == 0)
+                throw new BusinessRuleException("Provide at least one branch allocation weight.");
+            if (req.Rules.Any(r => r.AllocationPercent < 0))
+                throw new BusinessRuleException("Allocation percentages cannot be negative.");
+
+            decimal sum = req.Rules.Sum(r => r.AllocationPercent);
+            if (Math.Abs(sum - 100m) > 0.05m)
+                throw new BusinessRuleException($"Allocation percentages must total 100% (current total: {sum:0.##}%).");
+
+            var branchMap = await _db.Branches.AsNoTracking().ToDictionaryAsync(b => b.BranchId, b => b.BranchName);
+            foreach (var r in req.Rules)
+            {
+                if (!branchMap.TryGetValue(r.BranchId, out var bName))
+                    throw BusinessRuleException.NotFound($"Branch #{r.BranchId} not found.");
+
+                var existing = await _db.BranchExpenseAllocationRules.FirstOrDefaultAsync(x => x.BranchId == r.BranchId);
+                if (existing == null)
+                {
+                    _db.BranchExpenseAllocationRules.Add(new BranchExpenseAllocationRule
+                    {
+                        BranchId = r.BranchId,
+                        BranchName = bName,
+                        AllocationPercent = Math.Round(r.AllocationPercent, 2),
+                        IsActive = true,
+                        UpdatedAt = DateTime.UtcNow
+                    });
+                }
+                else
+                {
+                    existing.BranchName = bName;
+                    existing.AllocationPercent = Math.Round(r.AllocationPercent, 2);
+                    existing.IsActive = true;
+                    existing.UpdatedAt = DateTime.UtcNow;
+                }
+            }
+
+            AuditTrailService.Record(_db, actor, "Branch Expense Allocations Updated", "BranchExpenseAllocationRule", "ALL",
+                string.Join(", ", req.Rules.Select(r => $"{branchMap[r.BranchId]}={r.AllocationPercent:0.##}%")),
+                module: "Finance");
+            await _db.SaveChangesAsync();
+            return await GetBranchAllocationsAsync();
+        }
+
+        public async Task<List<BranchProfitabilityDto>> GetBranchProfitabilityAsync(DateTime? fromUtc, DateTime? toUtc)
+        {
+            var branches = await _db.Branches.AsNoTracking().OrderBy(b => b.BranchCode).ToListAsync();
+            var salesQuery = _db.Sales.AsNoTracking().Include(s => s.Items).Where(s => s.Status != SaleStatus.Voided);
+            var txQuery = _db.FinancialTransactions.AsNoTracking().AsQueryable();
+
+            if (fromUtc.HasValue)
+            {
+                salesQuery = salesQuery.Where(s => s.SaleDate >= fromUtc.Value);
+                txQuery = txQuery.Where(t => t.TransactionDate >= fromUtc.Value);
+            }
+            if (toUtc.HasValue)
+            {
+                salesQuery = salesQuery.Where(s => s.SaleDate < toUtc.Value);
+                txQuery = txQuery.Where(t => t.TransactionDate < toUtc.Value);
+            }
+
+            var sales = await salesQuery.ToListAsync();
+            var txs = await txQuery.ToListAsync();
+            var rules = await GetBranchAllocationsAsync();
+
+            decimal totalSharedPool = txs
+                .Where(t => t.BranchId == null &&
+                            t.TransactionType == FinancialTransactionTypes.Expense &&
+                            t.SourceType != SourcePaymentAp &&
+                            t.Category != "Inventory Purchases" &&
+                            t.Category != "Tax Payment" &&
+                            t.Category != "VAT Payment")
+                .Sum(t => t.Amount);
+
+            decimal totalRuleWeight = rules.Sum(r => r.AllocationPercent);
+            var result = new List<BranchProfitabilityDto>();
+
+            foreach (var b in branches)
+            {
+                var bSales = sales.Where(s => s.BranchId == b.BranchId).ToList();
+                decimal salesRev = bSales.Sum(s =>
+                {
+                    decimal ratio = s.Total > 0 ? Math.Max(0m, s.Total - s.RefundedAmount) / s.Total : 0m;
+                    return Math.Round((s.Total - s.TaxAmount) * ratio, 2, MidpointRounding.AwayFromZero);
+                });
+                decimal cogs = bSales.SelectMany(s => s.Items)
+                    .Sum(i => Math.Round((i.Quantity - i.ReturnedQuantity) * i.UnitCost, 2, MidpointRounding.AwayFromZero));
+
+                var bTxs = txs.Where(t => t.BranchId == b.BranchId).ToList();
+                decimal otherInc = bTxs
+                    .Where(t => t.TransactionType == FinancialTransactionTypes.Income &&
+                                t.SourceType != SalesService.SourceSale &&
+                                t.SourceType != SalesService.SourceSaleVoid &&
+                                t.SourceType != SalesService.SourceSaleReturn &&
+                                t.SourceType != SourcePaymentAr)
+                    .Sum(t => t.Amount);
+                decimal payroll = bTxs
+                    .Where(t => t.TransactionType == FinancialTransactionTypes.Expense && t.Category == "Payroll & Salaries")
+                    .Sum(t => t.Amount);
+                decimal opEx = bTxs
+                    .Where(t => t.TransactionType == FinancialTransactionTypes.Expense &&
+                                t.SourceType != SourcePaymentAp &&
+                                t.Category != "Payroll & Salaries" &&
+                                t.Category != "Inventory Purchases" &&
+                                t.Category != "Tax Payment" &&
+                                t.Category != "VAT Payment")
+                    .Sum(t => t.Amount);
+
+                decimal weight = rules.FirstOrDefault(r => r.BranchId == b.BranchId)?.AllocationPercent ?? 0m;
+                decimal shared = totalRuleWeight > 0 && b.IsActive
+                    ? Math.Round(totalSharedPool * (weight / totalRuleWeight), 2, MidpointRounding.AwayFromZero)
+                    : 0m;
+
+                result.Add(new BranchProfitabilityDto
+                {
+                    BranchId = b.BranchId,
+                    BranchCode = b.BranchCode,
+                    BranchName = b.BranchName,
+                    SalesRevenue = salesRev,
+                    OtherIncome = otherInc,
+                    CostOfGoodsSold = cogs,
+                    OperatingExpenses = opEx,
+                    PayrollExpenses = payroll,
+                    AllocatedSharedExpenses = shared,
+                    SalesCount = bSales.Count
+                });
+            }
+
+            // Include unallocated/unbranched activity explicitly when no active branch rules absorb it or if unassigned sales exist
+            var unbranchedSales = sales.Where(s => s.BranchId == null).ToList();
+            decimal unbranchedOtherInc = txs
+                .Where(t => t.BranchId == null && t.TransactionType == FinancialTransactionTypes.Income &&
+                            t.SourceType != SalesService.SourceSale &&
+                            t.SourceType != SalesService.SourceSaleVoid &&
+                            t.SourceType != SalesService.SourceSaleReturn &&
+                            t.SourceType != SourcePaymentAr)
+                .Sum(t => t.Amount);
+            if (unbranchedSales.Count > 0 || unbranchedOtherInc != 0 || (branches.Count == 0 && totalSharedPool != 0))
+            {
+                decimal uRev = unbranchedSales.Sum(s =>
+                {
+                    decimal ratio = s.Total > 0 ? Math.Max(0m, s.Total - s.RefundedAmount) / s.Total : 0m;
+                    return Math.Round((s.Total - s.TaxAmount) * ratio, 2, MidpointRounding.AwayFromZero);
+                });
+                decimal uCogs = unbranchedSales.SelectMany(s => s.Items)
+                    .Sum(i => Math.Round((i.Quantity - i.ReturnedQuantity) * i.UnitCost, 2, MidpointRounding.AwayFromZero));
+
+                result.Add(new BranchProfitabilityDto
+                {
+                    BranchId = null,
+                    BranchCode = "HO",
+                    BranchName = "Head Office / Unassigned",
+                    SalesRevenue = uRev,
+                    OtherIncome = unbranchedOtherInc,
+                    CostOfGoodsSold = uCogs,
+                    OperatingExpenses = branches.Count == 0 ? totalSharedPool : 0m,
+                    PayrollExpenses = 0m,
+                    AllocatedSharedExpenses = 0m,
+                    SalesCount = unbranchedSales.Count
+                });
+            }
+
+            return result;
         }
     }
 }

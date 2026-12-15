@@ -22,6 +22,8 @@ namespace Polarity.infrastructure.DependencyInjection
             services.AddScoped<ITenantDatabaseResolver, TenantDatabaseResolver>();
             services.AddScoped<TenantModuleService>();
             services.AddScoped<CloudBackupService>();
+            services.AddScoped<AuditTrailService>();
+            services.AddScoped<ApprovalService>();
 
             return services;
         }

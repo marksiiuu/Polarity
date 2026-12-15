@@ -40,6 +40,9 @@ namespace Polarity.domain.entities
 
         public string? TinNumber { get; set; }
 
+        public decimal CreditLimit { get; set; }
+        public int PaymentTermsDays { get; set; } = 30;
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 }

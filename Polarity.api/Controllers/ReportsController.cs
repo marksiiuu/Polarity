@@ -11,12 +11,24 @@ namespace Polarity.api.Controllers
     public record ReportColumn(string Key, string Header);
     public record ReportSummaryCardDto(string Label, string Value);
     public record ReportChartBarDto(string Label, decimal Value);
+    public record ReportExecutiveSummaryDto(
+        bool IncludeFinancials,
+        decimal Income,
+        decimal Expenses,
+        decimal Profit,
+        decimal ProductsSoldUnits,
+        int SalesTransactions,
+        int ApprovedProductsCount,
+        int ApprovedOrdersCount,
+        int PendingApprovalsCount,
+        string QuickSummaryText);
     public record ReportResultDto(
         string Title,
         List<ReportSummaryCardDto> Cards,
         List<ReportChartBarDto> Chart,
         List<ReportColumn> Columns,
-        List<Dictionary<string, string>> Rows);
+        List<Dictionary<string, string>> Rows,
+        ReportExecutiveSummaryDto? ExecutiveSummary = null);
 
     [ApiController]
     [Route("tenant/{companyId:int}")]
@@ -37,40 +49,175 @@ namespace Polarity.api.Controllers
         [HttpGet("reports/{type}")]
         public async Task<IActionResult> GetReport(
             int companyId, string type,
-            [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] string? search)
+            [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] string? search,
+            [FromQuery] string? user = null, [FromQuery] string? module = null,
+            [FromQuery] string? action = null, [FromQuery] int? branchId = null)
         {
-            string? requiredModule = type.ToLowerInvariant() switch
+            string lowerType = type.ToLowerInvariant();
+            string? requiredModule = lowerType switch
             {
-                "procurement" => ErpModules.Procurement,
+                "procurement" or "supplier_purchases" or "purchase_cost_history" or "procurement_approvals" => ErpModules.Procurement,
                 "deliveries" => ErpModules.Deliveries,
-                "finance" or "vat" or "tax" => ErpModules.Finance,
-                "payroll" => ErpModules.Payroll,
-                "stock_movements" => ErpModules.Inventory,
+                "finance" or "vat" or "tax" or "income_breakdown" or "expense_breakdown" or "income_statement"
+                    or "cash_flow" or "ar_aging" or "ap_aging" or "product_profitability" or "branch_profitability" => ErpModules.Finance,
+                "payroll" or "payroll_deductions" or "sss_contributions" or "philhealth_contributions"
+                    or "pagibig_contributions" or "withholding_tax" or "payroll_approvals" or "unreleased_payroll" => ErpModules.Payroll,
+                "stock_movements" or "low_stock" or "inventory_valuation" => ErpModules.Inventory,
+                "sales_by_branch" or "employees_by_branch" => ErpModules.Branches,
                 _ => null
             };
             if (requiredModule != null && !await _moduleService.IsModuleEnabledAsync(companyId, requiredModule))
                 throw new BusinessRuleException($"The '{requiredModule}' module is not enabled for your organization.", 403);
+
+            if (lowerType == "branch_profitability" && !await _moduleService.IsModuleEnabledAsync(companyId, ErpModules.Branches))
+                throw new BusinessRuleException("The 'Branches' module is not enabled for your organization.", 403);
+
+            bool isAdminOrAbove = User.IsInRole(Roles.Administrator) || User.IsInRole(Roles.SuperAdmin);
+            bool isManagerOrAbove = isAdminOrAbove || User.IsInRole(Roles.Manager);
+
+            if (!isManagerOrAbove && lowerType is not ("sales" or "inventory" or "stock_movements" or "low_stock" or "deliveries" or "movements" or "audit"))
+                throw new BusinessRuleException("You do not have permission to view this management report.", 403);
+
             await using var db = await _factory.CreateAsync(companyId);
             var startUtc = (from ?? DateTime.Today.AddDays(-30)).ToUniversalTime();
             var endUtc = (to ?? DateTime.Today.AddDays(1)).ToUniversalTime();
             var term = search?.Trim() ?? "";
-            bool isAdminOrAbove = User.IsInRole(Roles.Administrator) || User.IsInRole(Roles.SuperAdmin);
-            bool isManagerOrAbove = isAdminOrAbove || User.IsInRole(Roles.Manager);
+            var enabled = await _moduleService.GetEnabledModulesAsync(companyId);
 
-            return type.ToLowerInvariant() switch
+            ReportResultDto? result = lowerType switch
             {
-                "sales" => Ok(await BuildSalesReport(db, startUtc, endUtc, term)),
-                "inventory" => Ok(await BuildInventoryReport(db, term)),
-                "stock_movements" => Ok(await BuildStockMovementsReport(db, await _moduleService.GetEnabledModulesAsync(companyId), isManagerOrAbove, startUtc, endUtc, term)),
-                "movements" or "audit" => Ok(await BuildAllMovementsReport(db, await _moduleService.GetEnabledModulesAsync(companyId), isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, term)),
-                "procurement" => Ok(await BuildProcurementReport(db, startUtc, endUtc, term)),
-                "deliveries" => Ok(await BuildDeliveryReport(db, startUtc, endUtc, term)),
-                "finance" => Ok(await BuildFinanceReport(db, startUtc, endUtc, term)),
-                "vat" or "tax" => Ok(await BuildVatTaxReport(db, startUtc, endUtc, term)),
-                "payroll" => Ok(await BuildPayrollReport(db, startUtc, endUtc, term)),
-                "employees" => Ok(await BuildEmployeeReport(db, term)),
-                _ => BadRequest("Unknown report type.")
+                "sales" => await BuildSalesReport(db, startUtc, endUtc, term, branchId),
+                "sales_by_product" => await ReportBuildersExtended.BuildSalesByProductAsync(db, startUtc, endUtc, term, branchId),
+                "sales_by_employee" => await ReportBuildersExtended.BuildSalesByEmployeeAsync(db, startUtc, endUtc, term, branchId),
+                "sales_by_branch" => await ReportBuildersExtended.BuildSalesByBranchAsync(db, startUtc, endUtc, term, branchId),
+
+                "inventory" or "inventory_valuation" => await BuildInventoryReport(db, term, branchId),
+                "stock_movements" => await BuildStockMovementsReport(db, enabled, isManagerOrAbove, startUtc, endUtc, term, branchId),
+                "low_stock" => await ReportBuildersExtended.BuildLowStockReportAsync(db, term, branchId),
+                "product_profitability" => await ReportBuildersExtended.BuildProductProfitabilityReportAsync(db, startUtc, endUtc, term, branchId),
+
+                "procurement" => await BuildProcurementReport(db, startUtc, endUtc, term, branchId),
+                "supplier_purchases" => await ReportBuildersExtended.BuildSupplierPurchasesReportAsync(db, startUtc, endUtc, term, branchId),
+                "purchase_cost_history" => await ReportBuildersExtended.BuildPurchaseCostHistoryReportAsync(db, startUtc, endUtc, term, branchId),
+                "procurement_approvals" => await ReportBuildersExtended.BuildApprovalReportAsync(db, enabled, isManagerOrAbove, startUtc, endUtc, branchId, term, "Procurement"),
+
+                "deliveries" => await BuildDeliveryReport(db, startUtc, endUtc, term, branchId),
+
+                "finance" => await BuildFinanceReport(db, startUtc, endUtc, term, branchId),
+                "income_breakdown" => await ReportBuildersExtended.BuildFinanceCategoryReportAsync(db, FinancialTransactionTypes.Income, startUtc, endUtc, term, branchId),
+                "expense_breakdown" => await ReportBuildersExtended.BuildFinanceCategoryReportAsync(db, FinancialTransactionTypes.Expense, startUtc, endUtc, term, branchId),
+                "income_statement" or "cash_flow" => await ReportBuildersExtended.BuildFinancialStatementReportAsync(db, lowerType, startUtc, endUtc, branchId),
+                "ar_aging" => await ReportBuildersExtended.BuildAgingReportAsync(db, "AR", term, branchId),
+                "ap_aging" => await ReportBuildersExtended.BuildAgingReportAsync(db, "AP", term, branchId),
+                "branch_profitability" => await ReportBuildersExtended.BuildBranchProfitabilityReportAsync(db, startUtc, endUtc, term, branchId),
+                "vat" or "tax" => await BuildVatTaxReport(db, startUtc, endUtc, term, branchId),
+
+                "payroll" => await BuildPayrollReport(db, startUtc, endUtc, term, branchId),
+                "payroll_deductions" or "sss_contributions" or "philhealth_contributions"
+                    or "pagibig_contributions" or "withholding_tax"
+                    => await ReportBuildersExtended.BuildPayrollStatutoryReportAsync(db, lowerType, startUtc, endUtc, term, branchId),
+                "payroll_approvals" => await ReportBuildersExtended.BuildPayrollWorkflowReportAsync(db, false, startUtc, endUtc, term, branchId),
+                "unreleased_payroll" => await ReportBuildersExtended.BuildPayrollWorkflowReportAsync(db, true, startUtc, endUtc, term, branchId),
+
+                "employees" => await BuildEmployeeReport(db, term, branchId),
+                "hiring_history" or "termination_history" => await ReportBuildersExtended.BuildEmployeeLifecycleReportAsync(db, lowerType, startUtc, endUtc, term),
+                "employees_by_dept" => await ReportBuildersExtended.BuildEmployeesByGroupAsync(db, false, term),
+                "employees_by_branch" => await ReportBuildersExtended.BuildEmployeesByGroupAsync(db, true, term),
+
+                "approvals" => await ReportBuildersExtended.BuildApprovalReportAsync(db, enabled, isManagerOrAbove, startUtc, endUtc, branchId, term),
+                "user_activity" => await ReportBuildersExtended.BuildUserActivityReportAsync(db, startUtc, endUtc, term),
+                "voided_transactions" => await ReportBuildersExtended.BuildVoidedTransactionsReportAsync(db, startUtc, endUtc, term),
+                "movements" or "audit" => await BuildAllMovementsReport(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, term, user, module, action, branchId),
+                _ => null
             };
+
+            if (result == null) return BadRequest("Unknown report type.");
+
+            var exec = await BuildExecutiveSummaryAsync(db, enabled, isManagerOrAbove, startUtc, endUtc, branchId);
+            return Ok(result with { ExecutiveSummary = exec });
+        }
+
+        private static async Task<ReportExecutiveSummaryDto> BuildExecutiveSummaryAsync(
+            TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove,
+            DateTime fromUtc, DateTime toUtc, int? branchId)
+        {
+            var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var salesQ = db.Sales.AsNoTracking().Include(s => s.Items)
+                .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc && s.Status != SaleStatus.Voided);
+            if (branchId.HasValue) salesQ = salesQ.Where(s => s.BranchId == branchId.Value);
+            var periodSales = await salesQ.ToListAsync();
+
+            int salesTxCount = periodSales.Count;
+            decimal unitsSold = periodSales.SelectMany(s => s.Items)
+                .Sum(i => Math.Max(0m, i.Quantity - i.ReturnedQuantity));
+
+            int activeProducts = await db.Products.AsNoTracking().CountAsync(p => p.IsActive);
+
+            int approvedPos = 0;
+            if (enabledSet.Contains(ErpModules.Procurement))
+            {
+                var poQ = db.PurchaseOrders.AsNoTracking()
+                    .Where(p => p.OrderDate >= fromUtc && p.OrderDate < toUtc &&
+                                (p.Status == PurchaseOrderStatus.Approved ||
+                                 p.Status == PurchaseOrderStatus.PartiallyReceived ||
+                                 p.Status == PurchaseOrderStatus.Received));
+                if (branchId.HasValue) poQ = poQ.Where(p => p.BranchId == branchId.Value);
+                approvedPos = await poQ.CountAsync();
+            }
+
+            int pendingApprovals = 0;
+            if (isManagerOrAbove)
+            {
+                var appSummary = await new ApprovalService().GetSummaryAsync(db, enabledModules, isManagerOrAbove, null, null, branchId);
+                pendingApprovals = appSummary.Pending;
+            }
+
+            decimal income;
+            decimal expenses = 0m;
+            decimal profit = 0m;
+            bool includeFinancials = isManagerOrAbove;
+
+            if (!isManagerOrAbove)
+            {
+                income = periodSales.Sum(s => s.Total - s.RefundedAmount);
+            }
+            else if (enabledSet.Contains(ErpModules.Finance))
+            {
+                var fin = await new FinanceService(db).GetSummaryAsync(fromUtc, toUtc, 480, branchId);
+                income = fin.TotalRevenue;
+                expenses = fin.CostOfGoodsSold + fin.TotalExpenses;
+                profit = fin.NetProfit;
+            }
+            else
+            {
+                income = periodSales.Sum(s => s.Total - s.RefundedAmount);
+                expenses = periodSales.SelectMany(s => s.Items)
+                    .Sum(i => Math.Round(Math.Max(0m, i.Quantity - i.ReturnedQuantity) * i.UnitCost, 2, MidpointRounding.AwayFromZero));
+                profit = income - expenses;
+            }
+
+            var summaryParts = new List<string>
+            {
+                $"Products Sold: {unitsSold:#,##0.##} units ({salesTxCount:#,##0} orders)",
+                $"Approved/Active Products: {activeProducts:#,##0}"
+            };
+            if (enabledSet.Contains(ErpModules.Procurement))
+                summaryParts.Add($"Approved POs: {approvedPos:#,##0}");
+            if (isManagerOrAbove)
+                summaryParts.Add($"Pending Approvals: {pendingApprovals:#,##0}");
+
+            return new ReportExecutiveSummaryDto(
+                includeFinancials,
+                Math.Round(income, 2, MidpointRounding.AwayFromZero),
+                Math.Round(expenses, 2, MidpointRounding.AwayFromZero),
+                Math.Round(profit, 2, MidpointRounding.AwayFromZero),
+                unitsSold,
+                salesTxCount,
+                activeProducts,
+                approvedPos,
+                pendingApprovals,
+                string.Join("  |  ", summaryParts));
         }
 
         [HttpGet("backup/export")]
@@ -125,10 +272,11 @@ namespace Polarity.api.Controllers
         public async Task<IActionResult> RestoreFromCloudBackup(int companyId) =>
             Ok(await _cloudBackup.RestoreTenantFromCloudAsync(companyId, User.ToActor()));
 
-        private static async Task<ReportResultDto> BuildSalesReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
+        private static async Task<ReportResultDto> BuildSalesReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
             var q = db.Sales.AsNoTracking().Include(s => s.Items)
                 .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc);
+            if (branchId.HasValue) q = q.Where(s => s.BranchId == branchId.Value);
             if (!string.IsNullOrEmpty(term))
                 q = q.Where(s => s.SaleNumber.Contains(term) ||
                                  (s.CustomerName != null && s.CustomerName.Contains(term)) ||
@@ -172,21 +320,39 @@ namespace Polarity.api.Controllers
             return new("Sales Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildInventoryReport(TenantErpDbContext db, string term)
+        private static async Task<ReportResultDto> BuildInventoryReport(TenantErpDbContext db, string term, int? branchId = null)
         {
-            var data = await (
-                from p in db.Products.AsNoTracking()
-                join i in db.Inventories.AsNoTracking() on p.ProductId equals i.ProductId into invs
-                from i in invs.DefaultIfEmpty()
-                join c in db.ProductCategories.AsNoTracking() on p.CategoryId equals c.CategoryId into cats
-                from c in cats.DefaultIfEmpty()
-                select new
-                {
-                    p.ProductCode, p.ProductName,
-                    Category = c != null ? c.CategoryName : "Uncategorized",
-                    Qty = i != null ? i.QuantityOnHand : 0, Reorder = i != null ? i.ReorderLevel : 0,
-                    p.CostPrice, p.UnitPrice, p.IsActive
-                }).ToListAsync();
+            var data = branchId.HasValue
+                ? await (
+                    from p in db.Products.AsNoTracking()
+                    join bi in db.BranchInventories.AsNoTracking().Where(x => x.BranchId == branchId.Value) on p.ProductId equals bi.ProductId into binvs
+                    from bi in binvs.DefaultIfEmpty()
+                    join i in db.Inventories.AsNoTracking() on p.ProductId equals i.ProductId into invs
+                    from i in invs.DefaultIfEmpty()
+                    join c in db.ProductCategories.AsNoTracking() on p.CategoryId equals c.CategoryId into cats
+                    from c in cats.DefaultIfEmpty()
+                    select new
+                    {
+                        p.ProductCode, p.ProductName,
+                        Category = c != null ? c.CategoryName : "Uncategorized",
+                        Qty = bi != null ? bi.QuantityOnHand : 0m,
+                        Reorder = (bi != null && bi.ReorderLevel > 0) ? bi.ReorderLevel : (i != null ? i.ReorderLevel : 0m),
+                        CostPrice = (bi != null && bi.AverageCost > 0) ? bi.AverageCost : p.CostPrice,
+                        p.UnitPrice, p.IsActive
+                    }).ToListAsync()
+                : await (
+                    from p in db.Products.AsNoTracking()
+                    join i in db.Inventories.AsNoTracking() on p.ProductId equals i.ProductId into invs
+                    from i in invs.DefaultIfEmpty()
+                    join c in db.ProductCategories.AsNoTracking() on p.CategoryId equals c.CategoryId into cats
+                    from c in cats.DefaultIfEmpty()
+                    select new
+                    {
+                        p.ProductCode, p.ProductName,
+                        Category = c != null ? c.CategoryName : "Uncategorized",
+                        Qty = i != null ? i.QuantityOnHand : 0m, Reorder = i != null ? i.ReorderLevel : 0m,
+                        p.CostPrice, p.UnitPrice, p.IsActive
+                    }).ToListAsync();
 
             if (!string.IsNullOrEmpty(term))
                 data = data.Where(x => x.ProductCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -221,10 +387,11 @@ namespace Polarity.api.Controllers
             return new("Inventory Valuation Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildProcurementReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
+        private static async Task<ReportResultDto> BuildProcurementReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
             var q = db.PurchaseOrders.AsNoTracking().Include(p => p.Items)
                 .Where(p => p.OrderDate >= fromUtc && p.OrderDate < toUtc);
+            if (branchId.HasValue) q = q.Where(p => p.BranchId == branchId.Value);
             if (!string.IsNullOrEmpty(term))
                 q = q.Where(p => p.PoNumber.Contains(term) || p.SupplierName.Contains(term) ||
                                  (p.LinkedDeliveryNumber != null && p.LinkedDeliveryNumber.Contains(term)) ||
@@ -310,9 +477,11 @@ namespace Polarity.api.Controllers
             return new("Procurement Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildDeliveryReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
+        private static async Task<ReportResultDto> BuildDeliveryReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
             var q = db.DeliveryOrders.AsNoTracking().Where(d => d.CreatedAt >= fromUtc && d.CreatedAt < toUtc);
+            if (branchId.HasValue)
+                q = q.Where(d => d.BranchId == branchId.Value || d.SourceBranchId == branchId.Value || d.TargetBranchId == branchId.Value);
             if (!string.IsNullOrEmpty(term))
                 q = q.Where(d => d.DeliveryNumber.Contains(term) || d.CustomerName.Contains(term) ||
                                  (d.PoNumber != null && d.PoNumber.Contains(term)) ||
@@ -339,15 +508,16 @@ namespace Polarity.api.Controllers
             var rows = list.Select(d =>
             {
                 bool isIn = d.DeliveryType == DeliveryTypes.InboundProcurement;
+                bool isTx = d.DeliveryType == DeliveryTypes.BranchTransfer;
                 string delayStr = d.IsDelayed
                     ? (d.DelayDiscountAmount > 0m ? $"Delayed (-₱{d.DelayDiscountAmount:#,##0.00})" : "Delayed")
                     : "On Time";
                 return new Dictionary<string, string>
                 {
                     ["num"] = d.DeliveryNumber,
-                    ["type"] = isIn ? "Inbound PO" : "Outbound Sale",
-                    ["ref"] = isIn ? (d.PoNumber ?? "—") : (d.SaleNumber ?? "—"),
-                    ["party"] = isIn ? (d.SupplierName ?? d.CustomerName) : d.CustomerName,
+                    ["type"] = isIn ? "Inbound PO" : (isTx ? "Branch Transfer" : "Outbound Sale"),
+                    ["ref"] = isIn ? (d.PoNumber ?? "—") : (isTx ? (d.TransferProductName ?? "Stock Transfer") : (d.SaleNumber ?? "—")),
+                    ["party"] = isTx ? $"{d.SupplierName ?? "Main"} -> {d.CustomerName}" : (isIn ? (d.SupplierName ?? d.CustomerName) : d.CustomerName),
                     ["driver"] = d.AssignedPersonnel ?? "—",
                     ["sched"] = d.ScheduledDate.ToLocalTime().ToString("yyyy-MM-dd"),
                     ["deliv"] = d.DeliveredDate?.ToLocalTime().ToString("yyyy-MM-dd") ?? "—",
@@ -359,9 +529,10 @@ namespace Polarity.api.Controllers
             return new("Delivery Operations Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildFinanceReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
+        private static async Task<ReportResultDto> BuildFinanceReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
             var q = db.FinancialTransactions.AsNoTracking().Where(t => t.TransactionDate >= fromUtc && t.TransactionDate < toUtc);
+            if (branchId.HasValue) q = q.Where(t => t.BranchId == branchId.Value);
             if (!string.IsNullOrEmpty(term))
                 q = q.Where(t => t.Category.Contains(term) || (t.Reference != null && t.Reference.Contains(term)) || (t.Description != null && t.Description.Contains(term)));
             var list = await q.OrderByDescending(t => t.TransactionDate).ToListAsync();
@@ -391,9 +562,9 @@ namespace Polarity.api.Controllers
             return new("Financial Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildVatTaxReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
+        private static async Task<ReportResultDto> BuildVatTaxReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
-            var ws = await new FinanceService(db).GetTaxWorkspaceAsync(fromUtc, toUtc, "Custom", null, null);
+            var ws = await new FinanceService(db).GetTaxWorkspaceAsync(fromUtc, toUtc, "Custom", null, null, 480, branchId);
             var sum = ws.Summary;
 
             var cards = new List<ReportSummaryCardDto>
@@ -470,12 +641,18 @@ namespace Polarity.api.Controllers
             return new("Philippine VAT & Tax Summary Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildPayrollReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
+        private static async Task<ReportResultDto> BuildPayrollReport(TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
-            var periods = await db.PayrollPeriods.AsNoTracking().Include(p => p.Records)
-                .Where(p => p.StartDate >= fromUtc.Date && p.StartDate <= toUtc.Date)
-                .OrderByDescending(p => p.StartDate).ToListAsync();
-            var records = periods.SelectMany(p => p.Records.Select(r => new { p.PeriodCode, Record = r })).ToList();
+            var qPeriods = db.PayrollPeriods.AsNoTracking().Include(p => p.Records)
+                .Where(p => p.StartDate >= fromUtc.Date && p.StartDate <= toUtc.Date);
+            if (branchId.HasValue) qPeriods = qPeriods.Where(p => p.BranchId == branchId.Value || p.BranchId == null);
+            var periods = await qPeriods.OrderByDescending(p => p.StartDate).ToListAsync();
+            Dictionary<int, int?>? empBranches = null;
+            if (branchId.HasValue)
+                empBranches = await db.Employees.AsNoTracking().ToDictionaryAsync(e => e.EmployeeId, e => e.BranchId);
+            var records = periods.SelectMany(p => p.Records.Select(r => new { p.PeriodCode, Record = r }))
+                .Where(x => !branchId.HasValue || (empBranches != null && empBranches.TryGetValue(x.Record.EmployeeId, out var bId) && bId == branchId.Value))
+                .ToList();
             if (!string.IsNullOrEmpty(term))
                 records = records.Where(x => x.Record.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                                              x.PeriodCode.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -503,9 +680,10 @@ namespace Polarity.api.Controllers
             return new("Payroll Report", cards, chart, cols, rows);
         }
 
-        private static async Task<ReportResultDto> BuildEmployeeReport(TenantErpDbContext db, string term)
+        private static async Task<ReportResultDto> BuildEmployeeReport(TenantErpDbContext db, string term, int? branchId = null)
         {
             var q = db.Employees.AsNoTracking().AsQueryable();
+            if (branchId.HasValue) q = q.Where(e => e.BranchId == branchId.Value);
             if (!string.IsNullOrEmpty(term))
                 q = q.Where(e => e.FullName.Contains(term) || e.EmployeeCode.Contains(term) || e.Position.Contains(term));
             var list = await q.OrderBy(e => e.FullName).ToListAsync();
@@ -533,13 +711,15 @@ namespace Polarity.api.Controllers
         }
 
         private static async Task<ReportResultDto> BuildStockMovementsReport(
-            TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, DateTime fromUtc, DateTime toUtc, string term)
+            TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, DateTime fromUtc, DateTime toUtc, string term, int? branchId = null)
         {
             var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
             bool canSeeProcurement = isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement);
 
-            var movements = await db.StockMovements.AsNoTracking()
-                .Where(m => m.MovementDate >= fromUtc && m.MovementDate < toUtc)
+            var qMov = db.StockMovements.AsNoTracking()
+                .Where(m => m.MovementDate >= fromUtc && m.MovementDate < toUtc);
+            if (branchId.HasValue) qMov = qMov.Where(m => m.BranchId == branchId.Value);
+            var movements = await qMov
                 .OrderByDescending(m => m.MovementDate)
                 .ThenByDescending(m => m.StockMovementId)
                 .ToListAsync();
@@ -710,11 +890,13 @@ namespace Polarity.api.Controllers
             string VatAmount,
             string ImpactAmount,
             bool IsApprovalOrReceipt,
-            bool IsTaxable);
+            bool IsTaxable,
+            int? BranchId = null);
 
         private static async Task<ReportResultDto> BuildAllMovementsReport(
             TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, bool isAdminOrAbove,
-            DateTime fromUtc, DateTime toUtc, string term)
+            DateTime fromUtc, DateTime toUtc, string term,
+            string? userFilter = null, string? moduleFilter = null, string? actionFilter = null, int? branchFilter = null)
         {
             var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -725,6 +907,7 @@ namespace Polarity.api.Controllers
                 .ToListAsync();
 
             var auditedPoIds = new HashSet<int>();
+            var auditedGrIds = new HashSet<int>();
             var auditedPrIds = new HashSet<int>();
             var auditedSaleIds = new HashSet<int>();
             var auditedDelivIds = new HashSet<int>();
@@ -742,6 +925,7 @@ namespace Polarity.api.Controllers
                 switch (log.EntityType)
                 {
                     case "PurchaseOrder": auditedPoIds.Add(eid); break;
+                    case "GoodsReceipt": auditedGrIds.Add(eid); break;
                     case "PurchaseRequest": auditedPrIds.Add(eid); break;
                     case "Sale": auditedSaleIds.Add(eid); break;
                     case "DeliveryOrder": auditedDelivIds.Add(eid); break;
@@ -771,13 +955,14 @@ namespace Polarity.api.Controllers
             var poMap = pos.ToDictionary(p => p.PurchaseOrderId);
 
             var poIdsLoaded = poMap.Keys.ToList();
-            var receipts = allowProcurement && poIdsLoaded.Count > 0
+            var receipts = allowProcurement && (poIdsLoaded.Count > 0 || auditedGrIds.Count > 0)
                 ? await db.GoodsReceipts.AsNoTracking().Include(g => g.Items)
-                    .Where(g => poIdsLoaded.Contains(g.PurchaseOrderId))
+                    .Where(g => poIdsLoaded.Contains(g.PurchaseOrderId) || auditedGrIds.Contains(g.GoodsReceiptId))
                     .OrderByDescending(g => g.ReceivedDate)
                     .ToListAsync()
                 : new List<GoodsReceipt>();
             var receiptsByPo = receipts.GroupBy(g => g.PurchaseOrderId).ToDictionary(g => g.Key, g => g.ToList());
+            var receiptMap = receipts.ToDictionary(g => g.GoodsReceiptId);
 
             var supIds = pos.Select(p => p.SupplierId).Distinct().ToList();
             var supVat = supIds.Count == 0
@@ -917,6 +1102,20 @@ namespace Polarity.api.Controllers
                         }
                         break;
 
+                    case "GoodsReceipt" when receiptMap.TryGetValue(eid, out var grEntry):
+                        bool grSupVat = !supVat.TryGetValue(grEntry.SupplierId, out var gsv) || gsv;
+                        taxStatus = FormatTaxableStatus(grEntry.TaxClassification, grSupVat);
+                        isTaxable = taxStatus.StartsWith("Taxable", StringComparison.OrdinalIgnoreCase);
+                        actor = string.IsNullOrWhiteSpace(grEntry.ReceivedBy) ? actor : grEntry.ReceivedBy;
+                        reference = $"{grEntry.ReceiptNumber} ({grEntry.PoNumber})";
+                        poMap.TryGetValue(grEntry.PurchaseOrderId, out var parentPo);
+                        details = $"Supplier: {grEntry.SupplierName}" +
+                                  (string.IsNullOrWhiteSpace(parentPo?.ApprovedBy) ? "" : $" | PO Appr: {parentPo.ApprovedBy}") +
+                                  $" | Received: {FormatGrItems(grEntry)}";
+                        vatAmt = $"₱{grEntry.InputVatAmount:#,##0.00}";
+                        impact = $"₱{grEntry.TotalCost:#,##0.00}";
+                        break;
+
                     case "PurchaseRequest" when prs.TryGetValue(eid, out var pr):
                         reference = pr.RequestNumber;
                         details = $"Req by {pr.RequestedBy} ({pr.Status}) | Items: {FormatPrItems(pr)}";
@@ -1031,7 +1230,7 @@ namespace Polarity.api.Controllers
                         break;
                 }
 
-                items.Add(new MovementRow(log.Timestamp, modLabel, log.Action, reference, actor, details, taxStatus, vatAmt, impact, isApproval, isTaxable));
+                items.Add(new MovementRow(log.Timestamp, modLabel, log.Action, reference, actor, details, taxStatus, vatAmt, impact, isApproval, isTaxable, log.BranchId));
             }
 
             // Include historical/seeded records from core tables in the date window that don't have AuditLog rows yet
@@ -1145,6 +1344,14 @@ namespace Polarity.api.Controllers
             }
 
             var sorted = items.OrderByDescending(x => x.TimestampUtc).ToList();
+            if (!string.IsNullOrWhiteSpace(userFilter))
+                sorted = sorted.Where(x => x.Actor.Contains(userFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            if (!string.IsNullOrWhiteSpace(moduleFilter))
+                sorted = sorted.Where(x => x.Module.Contains(moduleFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            if (!string.IsNullOrWhiteSpace(actionFilter))
+                sorted = sorted.Where(x => x.Action.Contains(actionFilter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+            if (branchFilter.HasValue)
+                sorted = sorted.Where(x => x.BranchId == branchFilter.Value).ToList();
             if (!string.IsNullOrEmpty(term))
             {
                 sorted = sorted.Where(x =>
