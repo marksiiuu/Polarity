@@ -232,9 +232,91 @@ namespace Polarity.Ui
             return lbl;
         }
 
+        /// <summary>
+        /// Ensures a ComboBox dropdown and (outside fixed UiKit.Field wrappers) control width fit its items at the active DPI.
+        /// </summary>
+        public static void AttachComboAutoFit(ComboBox combo, int minWidth = 0, int maxWidth = 440)
+        {
+            if (combo == null) return;
+            int resolvedMin = minWidth > 0 ? minWidth : combo.Width;
+            void Fit()
+            {
+                if (combo.IsDisposed || combo.Items.Count == 0) return;
+                float scale = combo.IsHandleCreated ? combo.DeviceDpi / 96f : 1f;
+                int maxItemW = 0;
+                using (var g = combo.IsHandleCreated ? combo.CreateGraphics() : null)
+                {
+                    foreach (var item in combo.Items)
+                    {
+                        if (item == null) continue;
+                        string text = combo.GetItemText(item) ?? string.Empty;
+                        if (string.IsNullOrEmpty(text)) continue;
+                        int w = g != null
+                            ? TextRenderer.MeasureText(g, text, combo.Font, new Size(int.MaxValue, combo.Height), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width
+                            : TextRenderer.MeasureText(text, combo.Font, new Size(int.MaxValue, combo.Height), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                        if (w > maxItemW) maxItemW = w;
+                    }
+                }
+                int neededDropdown = maxItemW + 30;
+                if (combo.DropDownWidth < neededDropdown)
+                    combo.DropDownWidth = neededDropdown;
+
+                if (combo.Parent?.Tag as string == "UiKitField") return;
+                if (combo.Dock is DockStyle.Fill or DockStyle.Top or DockStyle.Bottom) return;
+
+                int scaledMin = (int)Math.Ceiling(resolvedMin * scale);
+                int scaledMax = (int)Math.Ceiling(maxWidth * scale);
+                int targetW = Math.Min(scaledMax, Math.Max(scaledMin, maxItemW + 36));
+                if (combo.Width < targetW)
+                    combo.Width = targetW;
+            }
+            combo.HandleCreated += (_, _) => Fit();
+            combo.DpiChangedAfterParent += (_, _) => Fit();
+            Fit();
+        }
+
+        /// <summary>
+        /// Ensures a DateTimePicker outside fixed UiKit.Field wrappers widens cleanly for its date format at scaled DPIs.
+        /// </summary>
+        public static void AttachDatePickerAutoFit(DateTimePicker dt, int minWidth = 0)
+        {
+            if (dt == null) return;
+            int resolvedMin = minWidth > 0 ? minWidth : dt.Width;
+            void Fit()
+            {
+                if (dt.IsDisposed) return;
+                if (dt.Parent?.Tag as string == "UiKitField") return;
+                if (dt.Dock is DockStyle.Fill or DockStyle.Top or DockStyle.Bottom) return;
+                float scale = dt.IsHandleCreated ? dt.DeviceDpi / 96f : 1f;
+                string sample = dt.Format == DateTimePickerFormat.Custom && !string.IsNullOrEmpty(dt.CustomFormat) && dt.CustomFormat.Contains("MMMM")
+                    ? "September 2026"
+                    : dt.Format == DateTimePickerFormat.Long
+                        ? "Wednesday, September 30, 2026"
+                        : "12/30/2026";
+                int textW;
+                if (dt.IsHandleCreated)
+                {
+                    using var g = dt.CreateGraphics();
+                    textW = TextRenderer.MeasureText(g, sample, dt.Font, new Size(int.MaxValue, dt.Height), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                }
+                else
+                {
+                    textW = TextRenderer.MeasureText(sample, dt.Font, new Size(int.MaxValue, dt.Height), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                }
+                int iconAllowance = dt.ShowUpDown ? 40 : 44;
+                int targetW = Math.Max((int)Math.Ceiling(resolvedMin * scale), textW + iconAllowance);
+                if (dt.Width < targetW)
+                    dt.Width = targetW;
+            }
+            dt.HandleCreated += (_, _) => Fit();
+            dt.DpiChangedAfterParent += (_, _) => Fit();
+            dt.FormatChanged += (_, _) => Fit();
+            Fit();
+        }
+
         public static ComboBox Combo(int width = 180)
         {
-            return new ComboBox
+            var c = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = Theme.Body,
@@ -244,6 +326,8 @@ namespace Polarity.Ui
                 FlatStyle = FlatStyle.Flat,
                 Margin = new Padding(0, 0, 10, 0)
             };
+            AttachComboAutoFit(c, width);
+            return c;
         }
 
         public static NumericUpDown Number(decimal min = 0, decimal max = 100_000_000m,
@@ -320,7 +404,7 @@ namespace Polarity.Ui
 
         public static DateTimePicker DatePicker(int width = 140)
         {
-            return new DateTimePicker
+            var dt = new DateTimePicker
             {
                 Format = DateTimePickerFormat.Short,
                 Font = Theme.Body,
@@ -328,6 +412,8 @@ namespace Polarity.Ui
                 CalendarMonthBackground = Theme.Input,
                 Margin = new Padding(0, 0, 10, 0)
             };
+            AttachDatePickerAutoFit(dt, width);
+            return dt;
         }
 
         /// <summary>Dark themed, read-only, full-row-select grid that fills its parent.</summary>
@@ -490,13 +576,15 @@ namespace Polarity.Ui
 
             var vLbl = value;
             var cLbl = caption;
-            card.SizeChanged += (_, _) =>
+            void SyncCardWidths()
             {
-                int maxW = Math.Max(60, card.ClientSize.Width - 24);
-                t.MaximumSize = new Size(maxW, 20);
-                vLbl.MaximumSize = new Size(maxW, 34);
-                cLbl.MaximumSize = new Size(maxW, 22);
-            };
+                int maxW = Math.Max(60, card.ClientSize.Width - 26);
+                t.MaximumSize = new Size(maxW, 22);
+                vLbl.MaximumSize = new Size(maxW, 36);
+                cLbl.MaximumSize = new Size(maxW, 24);
+            }
+            card.SizeChanged += (_, _) => SyncCardWidths();
+            card.HandleCreated += (_, _) => SyncCardWidths();
 
             card.Controls.Add(t);
             card.Controls.Add(value);
@@ -552,10 +640,95 @@ namespace Polarity.Ui
             input.Margin = Padding.Empty;
 
             int panelHeight = Math.Max(64, inputTop + input.Height + 6);
-            var p = new Panel { Width = width, Height = panelHeight, Margin = new Padding(0, 0, 18, 8), BackColor = Color.Transparent };
+            var p = new Panel { Width = width, Height = panelHeight, Margin = new Padding(0, 0, 18, 8), BackColor = Color.Transparent, Tag = "UiKitField" };
             p.Controls.Add(l);
             p.Controls.Add(input);
             return p;
+        }
+
+        /// <summary>Dark-themed owner-painted TabControl that blends seamlessly with Theme.Navy and Theme.Card without Win32 white chrome.</summary>
+        public static TabControl Tabs(int minItemWidth = 170, int itemHeight = 36)
+        {
+            var tabs = new DarkTabControl(minItemWidth, itemHeight)
+            {
+                Dock = DockStyle.Fill,
+                Font = Theme.BodyBold
+            };
+            return tabs;
+        }
+
+        private sealed class DarkTabControl : TabControl
+        {
+            private readonly int _minItemWidth;
+            private readonly int _itemHeight;
+
+            public DarkTabControl(int minItemWidth, int itemHeight)
+            {
+                _minItemWidth = minItemWidth;
+                _itemHeight = itemHeight;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.DoubleBuffer | ControlStyles.ResizeRedraw, true);
+                DrawMode = TabDrawMode.OwnerDrawFixed;
+                SizeMode = TabSizeMode.Fixed;
+                Appearance = TabAppearance.Normal;
+                Padding = new Point(14, 5);
+                ItemSize = new Size(minItemWidth, itemHeight);
+                BackColor = Theme.Navy;
+                HandleCreated += (_, _) => FitTabSizes();
+                DpiChangedAfterParent += (_, _) => FitTabSizes();
+                ControlAdded += (_, _) => FitTabSizes();
+            }
+
+            public void FitTabSizes()
+            {
+                if (IsDisposed || TabPages.Count == 0) return;
+                float scale = IsHandleCreated ? DeviceDpi / 96f : 1f;
+                int maxW = (int)Math.Ceiling(_minItemWidth * scale);
+                using var g = IsHandleCreated ? CreateGraphics() : null;
+                foreach (TabPage tp in TabPages)
+                {
+                    int w = (g != null
+                        ? TextRenderer.MeasureText(g, tp.Text, Font, new Size(int.MaxValue, _itemHeight), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width
+                        : TextRenderer.MeasureText(tp.Text, Font, new Size(int.MaxValue, _itemHeight), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width) + 32;
+                    if (w > maxW) maxW = w;
+                }
+                int h = Math.Max(34, (int)Math.Ceiling(_itemHeight * scale));
+                if (ItemSize.Width != maxW || ItemSize.Height != h)
+                    ItemSize = new Size(maxW, h);
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs pevent)
+            {
+                using var bg = new SolidBrush(Theme.Navy);
+                pevent.Graphics.FillRectangle(bg, ClientRectangle);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                using var bg = new SolidBrush(Theme.Navy);
+                g.FillRectangle(bg, ClientRectangle);
+
+                using var borderPen = new Pen(Theme.Border, 1);
+                int dividerY = TabCount > 0 ? GetTabRect(0).Bottom : ItemSize.Height;
+                g.DrawLine(borderPen, 0, dividerY, Width, dividerY);
+
+                for (int i = 0; i < TabCount; i++)
+                {
+                    bool sel = i == SelectedIndex;
+                    var rect = GetTabRect(i);
+                    var tabRect = new Rectangle(rect.X, rect.Y, Math.Max(1, rect.Width - 2), rect.Height);
+                    using var tabBg = new SolidBrush(sel ? Theme.Gold : Theme.Card);
+                    g.FillRectangle(tabBg, tabRect);
+                    g.DrawRectangle(borderPen, tabRect.X, tabRect.Y, tabRect.Width - 1, tabRect.Height - 1);
+                    TextRenderer.DrawText(
+                        g,
+                        TabPages[i].Text,
+                        Font,
+                        tabRect,
+                        sel ? Theme.Navy : Theme.Text,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+            }
         }
 
         private static readonly Dictionary<string, string> AuditKeyLabels = new(StringComparer.OrdinalIgnoreCase)

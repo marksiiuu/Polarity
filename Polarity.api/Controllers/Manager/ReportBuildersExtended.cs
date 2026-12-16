@@ -950,12 +950,13 @@ namespace Polarity.api.Controllers
 
         public static async Task<ReportResultDto> BuildAllPendingModulesReportAsync(
             TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, bool isAdminOrAbove,
-            DateTime fromUtc, DateTime toUtc, int? branchId, string term)
+            DateTime fromUtc, DateTime toUtc, int? branchId, string term, string? moduleFilter = null)
         {
+            bool IncludeModule(string name) => string.IsNullOrEmpty(moduleFilter) || moduleFilter.Equals(name, StringComparison.OrdinalIgnoreCase);
             var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var entries = new List<(DateTime DateUtc, string Module, string DocType, string Ref, string Owner, string Details, decimal Value, string Status)>();
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
+            if (IncludeModule("Procurement") && isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
             {
                 var prs = await db.PurchaseRequests.AsNoTracking().Include(x => x.Items)
                     .Where(p => p.RequestDate >= fromUtc && p.RequestDate < toUtc &&
@@ -981,7 +982,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (enabledSet.Contains(ErpModules.Deliveries))
+            if (IncludeModule("Deliveries") && enabledSet.Contains(ErpModules.Deliveries))
             {
                 var dels = await db.DeliveryOrders.AsNoTracking()
                     .Where(d => d.CreatedAt >= fromUtc && d.CreatedAt < toUtc &&
@@ -996,7 +997,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
+            if (IncludeModule("Payroll") && isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
             {
                 var periods = await db.PayrollPeriods.AsNoTracking()
                     .Where(p => p.CreatedAt >= fromUtc && p.CreatedAt < toUtc &&
@@ -1013,7 +1014,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
+            if (IncludeModule("Leave & Attendance") && isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
             {
                 var leaves = await db.LeaveRequests.AsNoTracking()
                     .Where(l => l.CreatedAt >= fromUtc && l.CreatedAt < toUtc &&
@@ -1027,7 +1028,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
+            if (IncludeModule("Finance & Tax") && isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
             {
                 var aps = await db.AccountsPayable.AsNoTracking()
                     .Where(x => x.IssueDate >= fromUtc && x.IssueDate < toUtc && x.Status != BalanceStatus.Paid &&
@@ -1052,7 +1053,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (enabledSet.Contains(ErpModules.Inventory))
+            if (IncludeModule("Inventory") && enabledSet.Contains(ErpModules.Inventory))
             {
                 var invRows = await GetScopedInventorySnapshotAsync(db, branchId);
                 foreach (var item in invRows.Where(x => x.ReorderLevel > 0 ? x.QuantityOnHand <= x.ReorderLevel : x.QuantityOnHand <= 0))
@@ -1076,16 +1077,25 @@ namespace Polarity.api.Controllers
             }
 
             entries = entries.OrderByDescending(e => e.DateUtc).ToList();
-            var byModule = entries.GroupBy(e => e.Module).OrderByDescending(g => g.Count()).ToList();
+            bool scoped = !string.IsNullOrEmpty(moduleFilter);
+            var chartGroups = entries.GroupBy(e => scoped ? e.DocType : e.Module).OrderByDescending(g => g.Count()).ToList();
 
-            var cards = new List<ReportSummaryCardDto>
-            {
-                new("Total Pending Items", entries.Count.ToString("#,##0")),
-                new("Modules With Pending", byModule.Count.ToString("#,##0")),
-                new("Workflow Approvals", entries.Count(e => e.Module is "Procurement" or "Payroll" or "Leave & Attendance").ToString("#,##0")),
-                new("Pending Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
-            };
-            var chart = byModule.Select(g => new ReportChartBarDto(g.Key, g.Count())).ToList();
+            var cards = scoped
+                ? new List<ReportSummaryCardDto>
+                {
+                    new("Pending Items", entries.Count.ToString("#,##0")),
+                    new("Pending Categories", chartGroups.Count.ToString("#,##0")),
+                    new("Returned / Urgent", entries.Count(e => e.Status.Contains("Return", StringComparison.OrdinalIgnoreCase) || e.Status == "Out of Stock" || e.Status == BalanceStatus.Overdue).ToString("#,##0")),
+                    new("Pending Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
+                }
+                : new List<ReportSummaryCardDto>
+                {
+                    new("Total Pending Items", entries.Count.ToString("#,##0")),
+                    new("Modules With Pending", chartGroups.Count.ToString("#,##0")),
+                    new("Workflow Approvals", entries.Count(e => e.Module is "Procurement" or "Payroll" or "Leave & Attendance").ToString("#,##0")),
+                    new("Pending Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
+                };
+            var chart = chartGroups.Select(g => new ReportChartBarDto(g.Key, g.Count())).ToList();
             var cols = new List<ReportColumn>
             {
                 new("date", "Date"), new("mod", "Module"), new("docType", "Doc Type"),
@@ -1104,17 +1114,19 @@ namespace Polarity.api.Controllers
                 ["status"] = e.Status
             }).ToList();
 
-            return new("All Pending Reports (Each Module)", cards, chart, cols, rows);
+            string title = scoped ? $"{moduleFilter} — Pending Reports" : "All Pending Reports (Each Module)";
+            return new(title, cards, chart, cols, rows);
         }
 
         public static async Task<ReportResultDto> BuildAllApprovedModulesReportAsync(
             TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, bool isAdminOrAbove,
-            DateTime fromUtc, DateTime toUtc, int? branchId, string term)
+            DateTime fromUtc, DateTime toUtc, int? branchId, string term, string? moduleFilter = null)
         {
+            bool IncludeModule(string name) => string.IsNullOrEmpty(moduleFilter) || moduleFilter.Equals(name, StringComparison.OrdinalIgnoreCase);
             var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var entries = new List<(DateTime DateUtc, string Module, string DocType, string Ref, string ReqBy, string ApprBy, string Details, decimal Value, string Status)>();
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
+            if (IncludeModule("Procurement") && isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
             {
                 var prs = await db.PurchaseRequests.AsNoTracking().Include(x => x.Items)
                     .Where(p => (p.ApprovedAt ?? p.RequestDate) >= fromUtc && (p.ApprovedAt ?? p.RequestDate) < toUtc &&
@@ -1141,7 +1153,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (enabledSet.Contains(ErpModules.Deliveries))
+            if (IncludeModule("Deliveries") && enabledSet.Contains(ErpModules.Deliveries))
             {
                 var dels = await db.DeliveryOrders.AsNoTracking()
                     .Where(d => (d.DeliveredDate ?? d.CreatedAt) >= fromUtc && (d.DeliveredDate ?? d.CreatedAt) < toUtc &&
@@ -1156,7 +1168,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
+            if (IncludeModule("Payroll") && isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
             {
                 var periods = await db.PayrollPeriods.AsNoTracking()
                     .Where(p => (p.ReleasedAt ?? p.FinalizedAt ?? p.ApprovedAt ?? p.CreatedAt) >= fromUtc &&
@@ -1174,7 +1186,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
+            if (IncludeModule("Leave & Attendance") && isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
             {
                 var leaves = await db.LeaveRequests.AsNoTracking()
                     .Where(l => (l.ReviewedAt ?? l.CreatedAt) >= fromUtc && (l.ReviewedAt ?? l.CreatedAt) < toUtc &&
@@ -1189,7 +1201,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (enabledSet.Contains(ErpModules.Sales) || enabledSet.Contains(ErpModules.Pos))
+            if (IncludeModule("Sales & POS") && (enabledSet.Contains(ErpModules.Sales) || enabledSet.Contains(ErpModules.Pos)))
             {
                 var sales = await db.Sales.AsNoTracking().Include(s => s.Items)
                     .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc && s.Status == SaleStatus.Completed &&
@@ -1203,7 +1215,7 @@ namespace Polarity.api.Controllers
                 }
             }
 
-            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
+            if (IncludeModule("Finance & Tax") && isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
             {
                 var taxPays = await db.TaxPayments.AsNoTracking()
                     .Where(x => x.PaymentDate >= fromUtc && x.PaymentDate < toUtc)
@@ -1212,6 +1224,37 @@ namespace Polarity.api.Controllers
                 {
                     entries.Add((tp.PaymentDate, "Finance & Tax", $"Tax Filing ({tp.TaxType})", tp.PaymentNumber,
                         tp.RecordedBy, tp.RecordedBy, $"Period {tp.TaxPeriod} • {tp.PaymentMethod}", tp.AmountPaid, "Paid"));
+                }
+
+                var payRecs = await db.PaymentRecords.AsNoTracking()
+                    .Where(p => p.PaymentDate >= fromUtc && p.PaymentDate < toUtc)
+                    .ToListAsync();
+                if (payRecs.Count > 0)
+                {
+                    var apMap = await db.AccountsPayable.AsNoTracking()
+                        .ToDictionaryAsync(a => a.AccountPayableId, a => (a.SupplierName, a.BranchId));
+                    var arMap = await db.AccountsReceivable.AsNoTracking()
+                        .ToDictionaryAsync(a => a.AccountReceivableId, a => (a.CustomerName, a.BranchId));
+                    foreach (var pr in payRecs)
+                    {
+                        string party = pr.TargetReference;
+                        int? recBranchId = null;
+                        if (pr.TargetType == "AP" && apMap.TryGetValue(pr.TargetId, out var apInfo))
+                        {
+                            party = apInfo.SupplierName;
+                            recBranchId = apInfo.BranchId;
+                        }
+                        else if (pr.TargetType == "AR" && arMap.TryGetValue(pr.TargetId, out var arInfo))
+                        {
+                            party = arInfo.CustomerName;
+                            recBranchId = arInfo.BranchId;
+                        }
+                        if (branchId.HasValue && recBranchId != branchId.Value) continue;
+
+                        entries.Add((pr.PaymentDate, "Finance & Tax", pr.TargetType == "AP" ? "AP Settlement" : "AR Collection",
+                            pr.PaymentNumber, party, pr.RecordedBy,
+                            $"Ref {pr.TargetReference} • {pr.PaymentMethod}", pr.Amount, "Approved"));
+                    }
                 }
             }
 
@@ -1228,16 +1271,25 @@ namespace Polarity.api.Controllers
             }
 
             entries = entries.OrderByDescending(e => e.DateUtc).ToList();
-            var byModule = entries.GroupBy(e => e.Module).OrderByDescending(g => g.Count()).ToList();
+            bool scoped = !string.IsNullOrEmpty(moduleFilter);
+            var chartGroups = entries.GroupBy(e => scoped ? e.DocType : e.Module).OrderByDescending(g => g.Count()).ToList();
 
-            var cards = new List<ReportSummaryCardDto>
-            {
-                new("Total Approved Items", entries.Count.ToString("#,##0")),
-                new("Modules With Approved", byModule.Count.ToString("#,##0")),
-                new("Workflow Approvals", entries.Count(e => e.Module is "Procurement" or "Payroll" or "Leave & Attendance").ToString("#,##0")),
-                new("Approved Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
-            };
-            var chart = byModule.Select(g => new ReportChartBarDto(g.Key, g.Count())).ToList();
+            var cards = scoped
+                ? new List<ReportSummaryCardDto>
+                {
+                    new("Approved Items", entries.Count.ToString("#,##0")),
+                    new("Document Types", chartGroups.Count.ToString("#,##0")),
+                    new("Completed / Released", entries.Count(e => e.Status is "Approved" or "Delivered" or "Released" or "Paid" or "Completed" or "Received" or "Converted to PO").ToString("#,##0")),
+                    new("Approved Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
+                }
+                : new List<ReportSummaryCardDto>
+                {
+                    new("Total Approved Items", entries.Count.ToString("#,##0")),
+                    new("Modules With Approved", chartGroups.Count.ToString("#,##0")),
+                    new("Workflow Approvals", entries.Count(e => e.Module is "Procurement" or "Payroll" or "Leave & Attendance").ToString("#,##0")),
+                    new("Approved Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
+                };
+            var chart = chartGroups.Select(g => new ReportChartBarDto(g.Key, g.Count())).ToList();
             var cols = new List<ReportColumn>
             {
                 new("date", "Date"), new("mod", "Module"), new("docType", "Doc Type"),
@@ -1258,7 +1310,8 @@ namespace Polarity.api.Controllers
                 ["status"] = e.Status
             }).ToList();
 
-            return new("All Approved Reports (Each Module)", cards, chart, cols, rows);
+            string title = scoped ? $"{moduleFilter} — Approved Reports" : "All Approved Reports (Each Module)";
+            return new(title, cards, chart, cols, rows);
         }
 
         private static Dictionary<string, string> MakeSummaryRow(

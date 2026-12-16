@@ -167,7 +167,8 @@ namespace Polarity.Ui
 
         private void BuildFilters()
         {
-            _cboView = UiKit.Combo(215);
+            _cboView = UiKit.Combo(268);
+            _cboView.DropDownWidth = 320;
             _cboView.Items.AddRange(new object[]
             {
                 "Transaction Ledger",
@@ -189,7 +190,7 @@ namespace Polarity.Ui
                 await LoadAsync();
             };
 
-            _cboPeriodMode = UiKit.Combo(106);
+            _cboPeriodMode = UiKit.Combo(120);
             _cboPeriodMode.Items.AddRange(new object[] { "Monthly", "Quarterly", "Annual", "Custom" });
             _cboPeriodMode.SelectedIndex = 0;
             _cboPeriodMode.SelectedIndexChanged += async (_, _) =>
@@ -205,10 +206,11 @@ namespace Polarity.Ui
                 CustomFormat = "MMMM yyyy",
                 ShowUpDown = true,
                 Font = Theme.Body,
-                Width = 138,
+                Width = 185,
                 Value = monthStart,
                 Margin = new Padding(0, 0, 8, 0)
             };
+            UiKit.AttachDatePickerAutoFit(_dtMonth, 185);
             _dtMonth.ValueChanged += async (_, _) =>
             {
                 if (_syncingPeriod) return;
@@ -216,7 +218,7 @@ namespace Polarity.Ui
                 await LoadAsync();
             };
 
-            _cboQuarter = UiKit.Combo(64);
+            _cboQuarter = UiKit.Combo(74);
             _cboQuarter.Items.AddRange(new object[] { "Q1", "Q2", "Q3", "Q4" });
             _cboQuarter.SelectedIndex = (DateTime.Today.Month - 1) / 3;
             _cboQuarter.SelectedIndexChanged += async (_, _) =>
@@ -226,7 +228,7 @@ namespace Polarity.Ui
                 await LoadAsync();
             };
 
-            _numYear = UiKit.Number(2000m, 2100m, 0, 74, DateTime.Today.Year);
+            _numYear = UiKit.Number(2000m, 2100m, 0, 88, DateTime.Today.Year);
             _numYear.ValueChanged += async (_, _) =>
             {
                 if (_syncingPeriod) return;
@@ -234,12 +236,12 @@ namespace Polarity.Ui
                 await LoadAsync();
             };
 
-            _dtFrom = UiKit.DatePicker(104);
-            _dtTo = UiKit.DatePicker(104);
+            _dtFrom = UiKit.DatePicker(128);
+            _dtTo = UiKit.DatePicker(128);
             _dtFrom.Value = monthStart;
             _dtTo.Value = monthStart.AddMonths(1).AddDays(-1);
 
-            _cboAgingType = UiKit.Combo(105);
+            _cboAgingType = UiKit.Combo(145);
             _cboAgingType.Items.AddRange(new object[] { "AR (Receivable)", "AP (Payable)" });
             _cboAgingType.SelectedIndex = 0;
             _cboAgingType.Visible = false;
@@ -248,7 +250,7 @@ namespace Polarity.Ui
             _btnAllocations = UiKit.Button("Allocations", ButtonKind.Secondary, 112, OnConfigureAllocations);
             _btnAllocations.Visible = false;
 
-            _txtSearch = UiKit.SearchBox("Search ref, desc, product…", 160);
+            _txtSearch = UiKit.SearchBox("Search ref, desc, product…", 215);
             _txtSearch.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) await LoadAsync(); };
             var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 72, async (_, _) => await LoadAsync());
             var btnPdf = UiKit.Button("Export PDF", ButtonKind.Secondary, 100, OnExportPdf);
@@ -329,31 +331,7 @@ namespace Polarity.Ui
 
         private TabControl BuildTaxWorkspaceTabs()
         {
-            var tabs = new TabControl
-            {
-                Dock = DockStyle.Fill,
-                DrawMode = TabDrawMode.OwnerDrawFixed,
-                SizeMode = TabSizeMode.Fixed,
-                ItemSize = new Size(195, 36),
-                Font = Theme.BodyBold,
-                Padding = new Point(14, 5)
-            };
-            tabs.DrawItem += (_, e) =>
-            {
-                bool sel = e.Index == tabs.SelectedIndex;
-                using var bg = new SolidBrush(sel ? Theme.Gold : Theme.Card);
-                using var border = new Pen(Theme.Border, 1);
-                e.Graphics.FillRectangle(bg, e.Bounds);
-                e.Graphics.DrawRectangle(border, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
-                TextRenderer.DrawText(
-                    e.Graphics,
-                    tabs.TabPages[e.Index].Text,
-                    Theme.BodyBold,
-                    e.Bounds,
-                    sel ? Theme.Navy : Theme.Text,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            };
-
+            var tabs = UiKit.Tabs(150, 34);
             tabs.TabPages.Add(BuildStatementsTab());
             tabs.TabPages.Add(BuildVatSummaryTab());
             tabs.TabPages.Add(BuildTaxTransactionsTab());
@@ -396,7 +374,7 @@ namespace Polarity.Ui
             var page = new TabPage("1. VAT Summary") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 110));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -451,11 +429,15 @@ namespace Polarity.Ui
 
             actionStrip.Controls.Add(_lblVatBanner, 0, 0);
             actionStrip.Controls.Add(stripBtns, 1, 0);
-            actionStrip.SizeChanged += (_, _) =>
+            void SyncVatBannerWidth()
             {
+                if (actionStrip.ClientSize.Width <= 0) return;
                 int w = Math.Max(220, actionStrip.ClientSize.Width - stripBtns.Width - 40);
                 _lblVatBanner.MaximumSize = new Size(w, 0);
-            };
+            }
+            actionStrip.SizeChanged += (_, _) => SyncVatBannerWidth();
+            actionStrip.HandleCreated += (_, _) => SyncVatBannerWidth();
+            stripBtns.SizeChanged += (_, _) => SyncVatBannerWidth();
 
             var bodySplit = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -611,7 +593,14 @@ namespace Polarity.Ui
             btnPay.Margin = Padding.Empty;
             bar.Controls.Add(note, 0, 0);
             bar.Controls.Add(btnPay, 1, 0);
-            bar.SizeChanged += (_, _) => note.MaximumSize = new Size(Math.Max(260, bar.ClientSize.Width - btnPay.Width - 44), 0);
+            void SyncTaxPayNoteWidth()
+            {
+                if (bar.ClientSize.Width <= 0) return;
+                note.MaximumSize = new Size(Math.Max(260, bar.ClientSize.Width - btnPay.Width - 44), 0);
+            }
+            bar.SizeChanged += (_, _) => SyncTaxPayNoteWidth();
+            bar.HandleCreated += (_, _) => SyncTaxPayNoteWidth();
+            btnPay.SizeChanged += (_, _) => SyncTaxPayNoteWidth();
 
             _gridTaxPayments = UiKit.Grid();
             _gridTaxPayments.Columns.Add("PayNo", "Payment #");
@@ -652,18 +641,22 @@ namespace Polarity.Ui
             var page = new TabPage("4. Tax Configuration") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 278));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             var cfgSec = UiKit.Section(
                 "Tenant VAT & Corporate Tax Configuration",
                 "Saving creates a new effective-dated record while preserving historical rates for past transactions.",
                 out var cfgBody);
+            cfgSec.Dock = DockStyle.Top;
+            cfgSec.AutoSize = true;
+            cfgSec.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
             var cfgStack = new FlowLayoutPanel
             {
-                Dock = DockStyle.Fill,
-                AutoScroll = true,
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 Padding = new Padding(0, 4, 0, 0)
@@ -721,12 +714,15 @@ namespace Polarity.Ui
             row2.Controls.Add(UiKit.Field("Change Notes", _txtCfgNotes, 305));
             row2.Controls.Add(_btnSaveCfg);
 
-            cfgBody.SizeChanged += (_, _) =>
+            void SyncCfgRowWidths()
             {
+                if (cfgBody.ClientSize.Width <= 0) return;
                 int rowW = Math.Max(480, cfgBody.ClientSize.Width - 20);
                 row1.MaximumSize = new Size(rowW, 0);
                 row2.MaximumSize = new Size(rowW, 0);
-            };
+            }
+            cfgBody.SizeChanged += (_, _) => SyncCfgRowWidths();
+            cfgBody.HandleCreated += (_, _) => SyncCfgRowWidths();
 
             cfgStack.Controls.Add(row1);
             cfgStack.Controls.Add(row2);
@@ -1460,7 +1456,7 @@ namespace Polarity.Ui
             int w = _chartPanel.ClientSize.Width, h = _chartPanel.ClientSize.Height;
             if (w < 100 || h < 60) return;
 
-            int left = 60, right = 16, top = 8, bottom = 26;
+            int left = 74, right = 18, top = 10, bottom = 28;
             int plotW = w - left - right, plotH = h - top - bottom;
             decimal max = _cashFlow.Count > 0 ? Math.Max(_cashFlow.Max(x => x.Income), _cashFlow.Max(x => x.Expense)) : 0;
             if (max <= 0) max = 1000m;
@@ -1470,13 +1466,15 @@ namespace Polarity.Ui
             using var lblFont = Theme.Font(8);
             using var incBrush = new SolidBrush(Theme.Success);
             using var expBrush = new SolidBrush(Theme.Danger);
+            using var rightFmt = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
 
             for (int i = 0; i <= 2; i++)
             {
                 int y = top + i * plotH / 2;
                 g.DrawLine(gridPen, left, y, w - right, y);
                 decimal v = max * (2 - i) / 2m;
-                g.DrawString(v >= 1000 ? $"₱{v / 1000m:0.#}k" : $"₱{v:0}", lblFont, lblBrush, 4, y - 7);
+                string txt = v >= 1000 ? $"₱{v / 1000m:0.#}k" : $"₱{v:0}";
+                g.DrawString(txt, lblFont, lblBrush, new RectangleF(2, y - 9, left - 8, 18), rightFmt);
             }
 
             if (_cashFlow.Count == 0) return;

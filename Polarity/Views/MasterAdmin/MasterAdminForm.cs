@@ -1560,6 +1560,7 @@ namespace Polarity
         private readonly Label _lblQuickSummary = UiKit.Label("Loading platform summary…", 9f, Theme.Gold, true);
         private readonly DataGridView _grid = UiKit.Grid();
         private readonly GridPager _pager;
+        private MasterBiDto? _lastBi;
 
         private sealed record ReportOpt(string Key, string Label) { public override string ToString() => Label; }
 
@@ -1633,6 +1634,7 @@ namespace Polarity
             try
             {
                 var bi = await _api.GetMasterBiAsync();
+                _lastBi = bi;
                 _lblTotal.Text = bi.TotalTenants.ToString("#,##0");
                 _lblActive.Text = bi.ActiveTenants.ToString("#,##0");
                 _lblMrr.Text = Theme.Money(bi.MonthlyRecurringRevenue);
@@ -1761,18 +1763,52 @@ namespace Polarity
 
         private string PeriodLabel => $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd} (Master Admin Portal)";
 
+        private ReportDataDto BuildPlatformReportDto(string title)
+        {
+            var dto = ReportExport.FromGrid(_grid, title,
+                ("Total Tenants", _lblTotal.Text),
+                ("Active Tenants", _lblActive.Text),
+                ("Monthly Recurring Revenue", _lblMrr.Text),
+                ("Annual Run Rate", _lblArr.Text));
+
+            if (_lastBi is { } bi)
+            {
+                int billableCount = bi.TenantMetrics.Count(t => t.IsActive && t.Status is "Active" or "Past Due");
+                decimal arpa = billableCount > 0 ? Math.Round(bi.MonthlyRecurringRevenue / billableCount, 2) : 0m;
+
+                dto.SummarySectionTitle = "REVENUE SUMMARY (PLATFORM SUBSCRIPTIONS)";
+                dto.SummaryLines.Add($"Monthly Recurring Revenue (MRR): PHP {bi.MonthlyRecurringRevenue:#,##0.00}   |   Annual Run Rate (ARR): PHP {bi.AnnualRunRate:#,##0.00}");
+                dto.SummaryLines.Add($"Billable Tenants (Active + Past Due): {billableCount} / {bi.TotalTenants} total   |   Avg Monthly Revenue / Billable Tenant: PHP {arpa:#,##0.00}");
+                dto.SummaryLines.Add($"Tenant Status Mix: Active: {bi.ActiveTenants}, Trial: {bi.TrialTenants}, Past Due: {bi.PastDueTenants}, Suspended/Cancelled: {bi.SuspendedOrCancelledTenants}   |   Seats: {bi.TotalUsers}/{bi.TotalSeatCapacity} ({bi.SeatUtilizationPercent:0.#}%)");
+
+                if (bi.PlanBreakdown.Count > 0)
+                {
+                    string planText = string.Join("   |   ", bi.PlanBreakdown.Select(p =>
+                    {
+                        decimal share = bi.MonthlyRecurringRevenue > 0m
+                            ? Math.Round(p.Mrr * 100m / bi.MonthlyRecurringRevenue, 1)
+                            : 0m;
+                        return $"{p.PlanName} ({p.TenantCount} tenant{(p.TenantCount == 1 ? "" : "s")}): PHP {p.Mrr:#,##0.00}/mo (PHP {p.Mrr * 12m:#,##0.00}/yr, {share:0.#}%)";
+                    }));
+                    dto.SummaryLines.Add($"Revenue by Plan Tier: {planText}");
+                }
+            }
+            return dto;
+        }
+
         private void OnExportPdf(object? sender, EventArgs e)
         {
+            if (_grid.Columns.Count == 0)
+            {
+                Dialogs.Warn(this, "No data table loaded to export.");
+                return;
+            }
             var opt = _cboType.SelectedItem as ReportOpt;
             string title = opt?.Label ?? "Platform Report";
             try
             {
-                ReportExport.ExportGridPdf(
-                    this, _grid, title, PeriodLabel, null,
-                    ("Total Tenants", _lblTotal.Text),
-                    ("Active Tenants", _lblActive.Text),
-                    ("Monthly Recurring Revenue", _lblMrr.Text),
-                    ("Annual Run Rate", _lblArr.Text));
+                var dto = BuildPlatformReportDto(title);
+                ReportExport.SavePdfWithDialog(this, dto, PeriodLabel);
             }
             catch (Exception ex) { Dialogs.Error(this, "Unable to export platform report PDF.", ex); }
         }
@@ -1783,11 +1819,7 @@ namespace Polarity
             string title = opt?.Label ?? "Platform Report";
             try
             {
-                var dto = ReportExport.FromGrid(_grid, title,
-                    ("Total Tenants", _lblTotal.Text),
-                    ("Active Tenants", _lblActive.Text),
-                    ("Monthly Recurring Revenue", _lblMrr.Text),
-                    ("Annual Run Rate", _lblArr.Text));
+                var dto = BuildPlatformReportDto(title);
                 ReportExport.PrintReport(this, dto, PeriodLabel);
             }
             catch (Exception ex) { Dialogs.Error(this, "Unable to print platform report.", ex); }

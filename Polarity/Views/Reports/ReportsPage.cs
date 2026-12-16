@@ -10,11 +10,12 @@ namespace Polarity.Ui
     public class ReportsPage : PageBase
     {
         private readonly ReportApiService _api = new();
-        private readonly ComboBox _cboType = UiKit.Combo(200);
-        private readonly ComboBox _cboPreset = UiKit.Combo(120);
-        private readonly DateTimePicker _dtFrom = UiKit.DatePicker(112);
-        private readonly DateTimePicker _dtTo = UiKit.DatePicker(112);
-        private readonly TextBox _txtSearch = UiKit.SearchBox("Filter results…", 165);
+        private readonly ComboBox _cboType = UiKit.Combo(335);
+        private readonly ComboBox _cboPreset = UiKit.Combo(142);
+        private readonly DateTimePicker _dtFrom = UiKit.DatePicker(132);
+        private readonly DateTimePicker _dtTo = UiKit.DatePicker(132);
+        private readonly TextBox _txtSearch = UiKit.SearchBox("Filter results…", 185);
+        private FlowLayoutPanel _detailFlow = null!;
 
         private readonly Label[] _cardTitles = new Label[4];
         private readonly Label[] _cardValues = new Label[4];
@@ -54,12 +55,13 @@ namespace Polarity.Ui
             }
             SetCards(cards);
 
-            _cboType.Width = 290;
-            _cboType.DropDownWidth = 350;
+            _cboType.Width = 335;
+            _cboType.DropDownWidth = 420;
             _cboType.Items.Add(new ReportTypeOpt("summary", "Summary — All Modules Overview"));
             _cboType.Items.Add(new ReportTypeOpt("pending_modules", "Pending — All Pending Reports (Each Module)"));
             _cboType.Items.Add(new ReportTypeOpt("approved_modules", "Approved — All Approved Reports (Each Module)"));
             _cboType.Items.Add(new ReportTypeOpt("sales", "Sales — Sales Summary"));
+            _cboType.Items.Add(new ReportTypeOpt("sales_approved", "Sales — Approved / Completed Sales"));
             if (Session.IsManagerOrAbove)
             {
                 _cboType.Items.Add(new ReportTypeOpt("sales_by_product", "Sales — Sales by Product"));
@@ -71,6 +73,7 @@ namespace Polarity.Ui
             _cboType.Items.Add(new ReportTypeOpt("inventory", "Inventory — Valuation & Stock"));
             if (Session.IsModuleEnabled(ErpModules.Inventory))
             {
+                _cboType.Items.Add(new ReportTypeOpt("inventory_pending", "Inventory — Pending Reorders (Low Stock)"));
                 _cboType.Items.Add(new ReportTypeOpt("stock_movements", "Inventory — Stock Movements"));
                 _cboType.Items.Add(new ReportTypeOpt("low_stock", "Inventory — Low Stock Alerts"));
             }
@@ -88,16 +91,24 @@ namespace Polarity.Ui
             if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Procurement))
             {
                 _cboType.Items.Add(new ReportTypeOpt("procurement", "Procurement — Purchase Orders"));
+                _cboType.Items.Add(new ReportTypeOpt("procurement_pending", "Procurement — Pending Requests & Orders"));
+                _cboType.Items.Add(new ReportTypeOpt("procurement_approved", "Procurement — Approved Requests & Orders"));
                 _cboType.Items.Add(new ReportTypeOpt("supplier_purchases", "Procurement — Supplier Purchases"));
                 _cboType.Items.Add(new ReportTypeOpt("purchase_cost_history", "Procurement — Purchase Cost History"));
                 _cboType.Items.Add(new ReportTypeOpt("procurement_approvals", "Procurement — Approval History"));
             }
             if (Session.IsModuleEnabled(ErpModules.Deliveries))
+            {
                 _cboType.Items.Add(new ReportTypeOpt("deliveries", "Operations — Delivery Report"));
+                _cboType.Items.Add(new ReportTypeOpt("deliveries_pending", "Deliveries — Pending & In-Transit"));
+                _cboType.Items.Add(new ReportTypeOpt("deliveries_approved", "Deliveries — Approved / Delivered"));
+            }
 
             if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Finance))
             {
                 _cboType.Items.Add(new ReportTypeOpt("finance", "Finance — Transaction Ledger"));
+                _cboType.Items.Add(new ReportTypeOpt("finance_pending", "Finance — Pending Payables & Receivables"));
+                _cboType.Items.Add(new ReportTypeOpt("finance_approved", "Finance — Approved / Settled Payments"));
                 _cboType.Items.Add(new ReportTypeOpt("income_statement", "Finance — Income Statement (P&L)"));
                 _cboType.Items.Add(new ReportTypeOpt("income_breakdown", "Finance — Income Breakdown"));
                 _cboType.Items.Add(new ReportTypeOpt("expense_breakdown", "Finance — Expense Breakdown"));
@@ -112,6 +123,8 @@ namespace Polarity.Ui
             if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Payroll))
             {
                 _cboType.Items.Add(new ReportTypeOpt("payroll", "Payroll — Payroll Summary"));
+                _cboType.Items.Add(new ReportTypeOpt("payroll_pending", "Payroll — Pending Approval / Release"));
+                _cboType.Items.Add(new ReportTypeOpt("payroll_approved", "Payroll — Approved & Released Payroll"));
                 _cboType.Items.Add(new ReportTypeOpt("payroll_deductions", "Payroll — Deductions Breakdown"));
                 _cboType.Items.Add(new ReportTypeOpt("sss_contributions", "Payroll — SSS Contributions"));
                 _cboType.Items.Add(new ReportTypeOpt("philhealth_contributions", "Payroll — PhilHealth Contributions"));
@@ -124,6 +137,11 @@ namespace Polarity.Ui
             if (Session.IsManagerOrAbove)
             {
                 _cboType.Items.Add(new ReportTypeOpt("employees", "HR — Employee Summary"));
+                if (Session.IsModuleEnabled(ErpModules.LeaveAttendance))
+                {
+                    _cboType.Items.Add(new ReportTypeOpt("leave_pending", "Leave & Attendance — Pending Requests"));
+                    _cboType.Items.Add(new ReportTypeOpt("leave_approved", "Leave & Attendance — Approved Requests"));
+                }
                 _cboType.Items.Add(new ReportTypeOpt("hiring_history", "HR — Hiring History"));
                 _cboType.Items.Add(new ReportTypeOpt("termination_history", "HR — Termination History"));
                 _cboType.Items.Add(new ReportTypeOpt("employees_by_dept", "HR — Employees per Department"));
@@ -149,13 +167,15 @@ namespace Polarity.Ui
 
             var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Navy };
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            split.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            split.RowStyles.Add(new RowStyle(SizeType.Absolute, 145));
+            split.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            split.RowStyles.Add(new RowStyle(SizeType.Absolute, 152));
             split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             var summaryStrip = new Panel
             {
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Theme.Card,
                 Margin = new Padding(0, 0, 0, 10),
                 Padding = new Padding(12, 8, 12, 8)
@@ -165,19 +185,30 @@ namespace Polarity.Ui
                 using var pen = new Pen(Theme.Border, 1);
                 e.Graphics.DrawRectangle(pen, 0, 0, summaryStrip.Width - 1, summaryStrip.Height - 1);
             };
-            _lblQuickSummary.Location = new Point(12, 7);
+            var summaryStack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                BackColor = Theme.Card,
+                Margin = Padding.Empty
+            };
+            _lblQuickSummary.UseMnemonic = false;
             _lblQuickSummary.AutoSize = true;
             _lblQuickSummary.ForeColor = Theme.Gold;
-            summaryStrip.Controls.Add(_lblQuickSummary);
+            _lblQuickSummary.Margin = new Padding(0, 0, 0, 4);
+            summaryStack.Controls.Add(_lblQuickSummary);
 
-            var detailFlow = new FlowLayoutPanel
+            _detailFlow = new FlowLayoutPanel
             {
-                Location = new Point(10, 31),
-                Size = new Size(920, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Theme.Card,
-                WrapContents = false,
-                Margin = Padding.Empty
+                WrapContents = true,
+                Margin = Padding.Empty,
+                Visible = false
             };
             for (int i = 0; i < 4; i++)
             {
@@ -185,19 +216,31 @@ namespace Polarity.Ui
                 var lnk = new LinkLabel
                 {
                     AutoSize = true,
+                    UseMnemonic = false,
                     Font = Theme.Font(8.5f),
                     LinkColor = Theme.Text,
                     ActiveLinkColor = Theme.Gold,
                     VisitedLinkColor = Theme.Text,
                     LinkBehavior = LinkBehavior.HoverUnderline,
-                    Margin = new Padding(0, 2, 18, 0),
+                    Margin = new Padding(0, 2, 18, 2),
                     Visible = false
                 };
                 lnk.Click += (_, _) => OnDetailMetricClicked(idx);
                 _detailLinks[i] = lnk;
-                detailFlow.Controls.Add(lnk);
+                _detailFlow.Controls.Add(lnk);
             }
-            summaryStrip.Controls.Add(detailFlow);
+            summaryStack.Controls.Add(_detailFlow);
+            summaryStrip.Controls.Add(summaryStack);
+
+            void SyncSummaryWidths()
+            {
+                if (summaryStrip.ClientSize.Width <= 0) return;
+                int w = Math.Max(280, summaryStrip.ClientSize.Width - 28);
+                _lblQuickSummary.MaximumSize = new Size(w, 0);
+                _detailFlow.MaximumSize = new Size(w, 0);
+            }
+            summaryStrip.SizeChanged += (_, _) => SyncSummaryWidths();
+            summaryStrip.HandleCreated += (_, _) => SyncSummaryWidths();
 
             var chartSec = UiKit.Section("Report Chart", null, out var chartBody);
             chartSec.Margin = new Padding(0, 0, 0, 10);
@@ -276,8 +319,8 @@ namespace Polarity.Ui
 
                         _cardTitles[2].Text = "QUICK SUMMARY (SOLD / APR)";
                         _cardValues[2].Text = Session.IsModuleEnabled(ErpModules.Procurement)
-                            ? $"{ex.ProductsSoldUnits:#,##0.##} Sold • {ex.ApprovedOrdersCount:#,##0} Apr POs"
-                            : $"{ex.ProductsSoldUnits:#,##0.##} Sold • {ex.ApprovedProductsCount:#,##0} SKUs";
+                            ? $"{ex.ProductsSoldUnits:#,##0.##} Sold / {ex.ApprovedOrdersCount:#,##0} Apr"
+                            : $"{ex.ProductsSoldUnits:#,##0.##} Sold / {ex.ApprovedProductsCount:#,##0} SKUs";
                         _cardValues[2].ForeColor = Theme.Info;
 
                         _cardTitles[3].Text = "NET PROFIT (PERIOD)";
@@ -310,6 +353,7 @@ namespace Polarity.Ui
                         : $"[{branchBadge}]  SUMMARY:  Sales: {Theme.Money(ex.Income)}  |  {ex.QuickSummaryText}")
                     : $"[{branchBadge}]  {_current.Title}";
 
+                bool hasAnyLink = false;
                 for (int i = 0; i < 4; i++)
                 {
                     if (i < _current.Cards.Count)
@@ -317,12 +361,14 @@ namespace Polarity.Ui
                         _detailLinks[i].Text = $"{_current.Cards[i].Label}: {_current.Cards[i].Value}";
                         _detailLinks[i].Tag = _current.Cards[i].Label;
                         _detailLinks[i].Visible = true;
+                        hasAnyLink = true;
                     }
                     else
                     {
                         _detailLinks[i].Visible = false;
                     }
                 }
+                _detailFlow.Visible = hasAnyLink;
 
                 _grid.Columns.Clear();
                 _grid.ScrollBars = ScrollBars.Both;
@@ -473,8 +519,9 @@ namespace Polarity.Ui
             int w = _chartPanel.ClientSize.Width, h = _chartPanel.ClientSize.Height;
             if (_current == null || _current.Chart.Count == 0 || w < 100 || h < 60) return;
 
-            int left = 64, right = 18, top = 10, bottom = 26;
+            int left = 72, right = 18, top = 10, bottom = 30;
             int plotW = w - left - right, plotH = h - top - bottom;
+            if (plotW <= 20 || plotH <= 20) return;
             decimal max = _current.Chart.Max(x => x.Value);
             if (max <= 0) max = 100;
 
@@ -482,18 +529,22 @@ namespace Polarity.Ui
             using var lblBrush = new SolidBrush(Theme.Muted);
             using var barBrush = new SolidBrush(Theme.Gold);
             using var lblFont = Theme.Font(8);
+            using var rightFmt = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+            using var centerFmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
             for (int i = 0; i <= 2; i++)
             {
                 int y = top + i * plotH / 2;
                 g.DrawLine(gridPen, left, y, w - right, y);
                 decimal v = max * (2 - i) / 2m;
-                g.DrawString(v >= 1000 ? $"{v / 1000m:0.#}k" : $"{v:0.#}", lblFont, lblBrush, 4, y - 7);
+                string yTxt = v >= 1000 ? $"{v / 1000m:0.#}k" : $"{v:0.#}";
+                g.DrawString(yTxt, lblFont, lblBrush, new RectangleF(2, y - 9, left - 8, 18), rightFmt);
             }
 
             int n = _current.Chart.Count;
             float slot = (float)plotW / n;
             float bw = Math.Max(10, Math.Min(38, slot * 0.55f));
+            int labelStep = Math.Max(1, (int)Math.Ceiling(64f / Math.Max(1f, slot)));
             for (int i = 0; i < n; i++)
             {
                 var b = _current.Chart[i];
@@ -501,8 +552,13 @@ namespace Polarity.Ui
                 float x = left + i * slot + (slot - bw) / 2f;
                 if (bh > 0) g.FillRectangle(barBrush, x, top + plotH - bh, bw, bh);
 
-                string lbl = b.Label.Length > 10 ? b.Label[..9] + "…" : b.Label;
-                g.DrawString(lbl, lblFont, lblBrush, x, top + plotH + 6);
+                if (i % labelStep == 0)
+                {
+                    float slotW = Math.Max(slot * labelStep, 48f);
+                    float lblX = Math.Max(left - 8, left + i * slot + (slot - slotW) / 2f);
+                    lblX = Math.Min(lblX, w - slotW - 2);
+                    g.DrawString(b.Label, lblFont, lblBrush, new RectangleF(lblX, top + plotH + 6, slotW, 20), centerFmt);
+                }
             }
         }
     }

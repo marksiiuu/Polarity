@@ -83,7 +83,9 @@ namespace Polarity.Ui
             string path, ReportDataDto report, string dateRangeLabel, string? approvalInfo = null)
         {
             string companyName = Session.IsSignedIn
-                ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName) ? Session.Current.CompanyName! : $"Company #{Session.Current.CompanyId}")
+                ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName)
+                    ? Session.Current.CompanyName!
+                    : (Session.Current.CompanyId.HasValue ? $"Company #{Session.Current.CompanyId}" : "Master Admin Portal"))
                 : "Polarity ERP";
             string branchLabel = Session.IsSignedIn
                 ? (Session.ActiveBranchName ?? Session.Current.Branch ?? "All Branches (Consolidated)")
@@ -120,6 +122,17 @@ namespace Polarity.Ui
                 string metrics = "REPORT METRICS: " + string.Join("   |   ", report.Cards.Select(c => $"{c.Label}: {c.Value}"));
                 foreach (var w in WrapLine(metrics, maxLineChars, "                "))
                     lines.Add(w);
+                lines.Add(new string('-', maxLineChars));
+            }
+
+            if (report.SummaryLines.Count > 0)
+            {
+                lines.Add(NormalizePdfText(string.IsNullOrWhiteSpace(report.SummarySectionTitle) ? "REVENUE SUMMARY" : report.SummarySectionTitle));
+                foreach (var item in report.SummaryLines)
+                {
+                    foreach (var w in WrapLine($"  {item}", maxLineChars, "    "))
+                        lines.Add(w);
+                }
                 lines.Add(new string('-', maxLineChars));
             }
 
@@ -161,11 +174,16 @@ namespace Polarity.Ui
             }
 
             var report = FromGrid(grid, reportTitle, summaryCards);
+            SavePdfWithDialog(owner, report, periodLabel, approvalInfo);
+        }
 
+        public static void SavePdfWithDialog(
+            IWin32Window owner, ReportDataDto report, string periodLabel, string? approvalInfo = null)
+        {
             using var sfd = new SaveFileDialog
             {
                 Filter = "PDF Document (*.pdf)|*.pdf",
-                FileName = $"{SanitizeFileName(reportTitle)}_{DateTime.Now:yyyyMMdd}.pdf"
+                FileName = $"{SanitizeFileName(report.Title)}_{DateTime.Now:yyyyMMdd}.pdf"
             };
             if (sfd.ShowDialog(owner) != DialogResult.OK) return;
 
@@ -256,7 +274,9 @@ namespace Polarity.Ui
                 using var pen = new Pen(Color.Gray, 1);
 
                 string companyName = Session.IsSignedIn
-                    ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName) ? Session.Current.CompanyName! : $"Company #{Session.Current.CompanyId}")
+                    ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName)
+                        ? Session.Current.CompanyName!
+                        : (Session.Current.CompanyId.HasValue ? $"Company #{Session.Current.CompanyId}" : "Master Admin Portal"))
                     : "Polarity ERP";
                 string preparedBy = Session.IsSignedIn
                     ? $"{Session.Current.FullName} ({Session.PrimaryRole})"
@@ -265,14 +285,27 @@ namespace Polarity.Ui
                 g.DrawString($"POLARITY ERP — {companyName} — {report.Title}", fTitle, brush, x, y); y += 26;
                 g.DrawString($"Period: {dateRangeLabel}   |   Printed: {DateTime.Now:yyyy-MM-dd HH:mm}   |   Prepared By: {preparedBy}", fReg, brush, x, y); y += 20;
 
-                if (rowIdx == 0 && report.ExecutiveSummary is { } ex)
+                if (rowIdx == 0 && (report.ExecutiveSummary != null || report.SummaryLines.Count > 0))
                 {
                     g.DrawLine(pen, x, y, x + w, y); y += 5;
-                    string finRow = ex.IncludeFinancials
-                        ? $"Income: ₱{ex.Income:#,##0.00}    |    Expenses: ₱{ex.Expenses:#,##0.00}    |    Profit: ₱{ex.Profit:#,##0.00}"
-                        : $"Sales Income: ₱{ex.Income:#,##0.00}";
-                    g.DrawString(finRow, fBold, brush, x, y); y += 18;
-                    g.DrawString($"Summary: {ex.QuickSummaryText}", fReg, brush, new RectangleF(x, y, w, 28)); y += 24;
+                    if (report.ExecutiveSummary is { } ex)
+                    {
+                        string finRow = ex.IncludeFinancials
+                            ? $"Income: ₱{ex.Income:#,##0.00}    |    Expenses: ₱{ex.Expenses:#,##0.00}    |    Profit: ₱{ex.Profit:#,##0.00}"
+                            : $"Sales Income: ₱{ex.Income:#,##0.00}";
+                        g.DrawString(finRow, fBold, brush, x, y); y += 18;
+                        g.DrawString($"Summary: {ex.QuickSummaryText}", fReg, brush, new RectangleF(x, y, w, 28)); y += 24;
+                    }
+                    if (report.SummaryLines.Count > 0)
+                    {
+                        g.DrawString(string.IsNullOrWhiteSpace(report.SummarySectionTitle) ? "REVENUE SUMMARY" : report.SummarySectionTitle, fBold, brush, x, y); y += 16;
+                        foreach (var line in report.SummaryLines)
+                        {
+                            var measured = g.MeasureString(line, fReg, (int)w);
+                            g.DrawString(line, fReg, brush, new RectangleF(x, y, w, measured.Height + 2));
+                            y += (float)Math.Ceiling(measured.Height) + 2;
+                        }
+                    }
                     if (report.Cards.Count > 0)
                     {
                         g.DrawString(string.Join("  |  ", report.Cards.Select(c => $"{c.Label}: {c.Value}")), fReg, brush, new RectangleF(x, y, w, 18));

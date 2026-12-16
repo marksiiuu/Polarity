@@ -29,6 +29,8 @@ namespace Polarity.Services
         public List<ReportColumnDto> Columns { get; set; } = new();
         public List<Dictionary<string, string>> Rows { get; set; } = new();
         public ReportExecutiveSummaryDto? ExecutiveSummary { get; set; }
+        public string? SummarySectionTitle { get; set; }
+        public List<string> SummaryLines { get; set; } = new();
     }
 
     public class ReportApiService : ApiClientBase

@@ -31,7 +31,8 @@ namespace Polarity.Ui
             _lblHeader.Dock = DockStyle.Top;
             _lblHeader.Height = 28;
 
-            var tabs = new TabControl { Dock = DockStyle.Fill, Font = Theme.Body };
+            var tabs = UiKit.Tabs(190, 34);
+            tabs.Font = Theme.Body;
             var tabAudit = new TabPage("Audit Trail Events") { BackColor = Theme.Card };
             var tabApproval = new TabPage("Approval Decision History") { BackColor = Theme.Card };
             var tabStock = new TabPage("Stock Movements") { BackColor = Theme.Card };

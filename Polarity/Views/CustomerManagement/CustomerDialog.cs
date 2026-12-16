@@ -10,7 +10,7 @@ namespace Polarity.Ui
         private readonly SalesApiService _api = new();
         private readonly Customer? _editing;
         private readonly TextBox _code = UiKit.TextBox("Auto-generated (CUS-0001)", 400);
-        private readonly TextBox _name = UiKit.TextBox("Full name (letters only)", 400);
+        private readonly TextBox _name = UiKit.NameBox("Full name (letters only)", 400);
         private readonly TextBox _phone = UiKit.ContactBox("09XXXXXXXXX (11 digits)", 400);
         private readonly TextBox _email = UiKit.TextBox("Email address", 400);
         private readonly TextBox _address = UiKit.TextBox("Address", 400);

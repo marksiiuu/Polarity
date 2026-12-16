@@ -14,6 +14,7 @@ namespace Polarity.Ui
         private readonly bool _canVoidOrReturn;
         private SaleDetailDto? _detail;
 
+        private readonly Panel _metaCard;
         private readonly Label _lblMeta;
         private readonly DataGridView _dgvItems;
         private readonly Button _btnPrint;
@@ -22,14 +23,34 @@ namespace Polarity.Ui
 
         public bool Changed { get; private set; }
 
-        public SaleDetailDialog(int saleId) : base("Sale Details", 760, 560)
+        public SaleDetailDialog(int saleId) : base("Sale Details", 880, 580)
         {
             _saleId = saleId;
             _canVoidOrReturn = Session.IsManagerOrAbove;
 
+            _metaCard = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.CardAlt,
+                Padding = new Padding(14, 10, 14, 10)
+            };
             _lblMeta = UiKit.Label("Loading…", 9.5f, Theme.Muted);
-            _lblMeta.Dock = DockStyle.Top;
-            _lblMeta.Height = 68;
+            _lblMeta.UseMnemonic = false;
+            _lblMeta.AutoSize = true;
+            _lblMeta.BackColor = Theme.CardAlt;
+            _metaCard.Controls.Add(_lblMeta);
+
+            void SyncMetaWidth()
+            {
+                if (_metaCard.ClientSize.Width <= 0) return;
+                _lblMeta.MaximumSize = new Size(Math.Max(360, _metaCard.ClientSize.Width - 28), 0);
+            }
+            _metaCard.SizeChanged += (_, _) => SyncMetaWidth();
+            _metaCard.HandleCreated += (_, _) => SyncMetaWidth();
+
+            var spacer = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = Theme.Navy };
 
             _dgvItems = UiKit.Grid();
             _dgvItems.Columns.Add("Code", "SKU");
@@ -38,9 +59,18 @@ namespace Polarity.Ui
             _dgvItems.Columns.Add("Qty", "Qty");
             _dgvItems.Columns.Add("Returned", "Returned");
             _dgvItems.Columns.Add("Total", "Line Total");
+            UiKit.ConfigureAuditGrid(_dgvItems,
+                ("Code", 82f, 95, false),
+                ("Name", 210f, 200, true),
+                ("Price", 95f, 100, false),
+                ("Qty", 54f, 58, false),
+                ("Returned", 66f, 74, false),
+                ("Total", 98f, 105, false));
+            UiKit.EnableRowDetailPreview(_dgvItems, "Sale Line Item");
 
             Body.Controls.Add(_dgvItems);
-            Body.Controls.Add(_lblMeta);
+            Body.Controls.Add(spacer);
+            Body.Controls.Add(_metaCard);
 
             _btnPrint = AddFooterButton("Print Receipt", ButtonKind.Primary, (_, _) =>
             {
@@ -73,8 +103,8 @@ namespace Polarity.Ui
                 _lblMeta.Text =
                     $"Invoice: {s.SaleNumber}   |   Date: {s.SaleDate.ToLocalTime():yyyy-MM-dd HH:mm}   |   Cashier: {s.CashierName}\n" +
                     $"Customer: {s.CustomerName ?? "Walk-in"}   |   Payment: {s.PaymentMethod}   |   Status: {s.Status}\n" +
-                    $"Subtotal: {Theme.Money(s.Subtotal)}   |   Discount: {Theme.Money(s.DiscountAmount)}   |   " +
-                    $"{taxLabel}: {Theme.Money(s.TaxAmount)}   |   Total: {Theme.Money(s.Total)}   |   Refunded: {Theme.Money(s.RefundedAmount)}";
+                    $"Subtotal: {Theme.Money(s.Subtotal)}   |   Discount: {Theme.Money(s.DiscountAmount)}   |   {taxLabel}: {Theme.Money(s.TaxAmount)}\n" +
+                    $"Total: {Theme.Money(s.Total)}   |   Refunded: {Theme.Money(s.RefundedAmount)}";
 
                 _dgvItems.Rows.Clear();
                 foreach (var it in s.Items)

@@ -56,13 +56,17 @@ namespace Polarity.api.Controllers
             string lowerType = type.ToLowerInvariant();
             string? requiredModule = lowerType switch
             {
-                "procurement" or "supplier_purchases" or "purchase_cost_history" or "procurement_approvals" => ErpModules.Procurement,
-                "deliveries" => ErpModules.Deliveries,
+                "procurement" or "supplier_purchases" or "purchase_cost_history" or "procurement_approvals" or "procurement_pending" or "procurement_approved" => ErpModules.Procurement,
+                "deliveries" or "deliveries_pending" or "deliveries_approved" => ErpModules.Deliveries,
                 "finance" or "vat" or "tax" or "income_breakdown" or "expense_breakdown" or "income_statement"
-                    or "cash_flow" or "ar_aging" or "ap_aging" or "product_profitability" or "branch_profitability" => ErpModules.Finance,
+                    or "cash_flow" or "ar_aging" or "ap_aging" or "product_profitability" or "branch_profitability"
+                    or "finance_pending" or "finance_approved" => ErpModules.Finance,
                 "payroll" or "payroll_deductions" or "sss_contributions" or "philhealth_contributions"
-                    or "pagibig_contributions" or "withholding_tax" or "payroll_approvals" or "unreleased_payroll" => ErpModules.Payroll,
-                "stock_movements" or "low_stock" or "inventory_valuation" => ErpModules.Inventory,
+                    or "pagibig_contributions" or "withholding_tax" or "payroll_approvals" or "unreleased_payroll"
+                    or "payroll_pending" or "payroll_approved" => ErpModules.Payroll,
+                "leave_pending" or "leave_approved" => ErpModules.LeaveAttendance,
+                "stock_movements" or "low_stock" or "inventory_valuation" or "inventory_pending" => ErpModules.Inventory,
+                "sales_approved" => ErpModules.Sales,
                 "sales_by_branch" or "employees_by_branch" => ErpModules.Branches,
                 _ => null
             };
@@ -75,7 +79,7 @@ namespace Polarity.api.Controllers
             bool isAdminOrAbove = User.IsInRole(Roles.Administrator) || User.IsInRole(Roles.SuperAdmin);
             bool isManagerOrAbove = isAdminOrAbove || User.IsInRole(Roles.Manager);
 
-            if (!isManagerOrAbove && lowerType is not ("summary" or "pending_modules" or "approved_modules" or "sales" or "inventory" or "stock_movements" or "low_stock" or "deliveries" or "movements" or "audit" or "audit_logs"))
+            if (!isManagerOrAbove && lowerType is not ("summary" or "pending_modules" or "approved_modules" or "sales" or "sales_approved" or "inventory" or "stock_movements" or "low_stock" or "inventory_pending" or "deliveries" or "deliveries_pending" or "deliveries_approved" or "movements" or "audit" or "audit_logs"))
                 throw new BusinessRuleException("You do not have permission to view this management report.", 403);
 
             await using var db = await _factory.CreateAsync(companyId);
@@ -136,6 +140,18 @@ namespace Polarity.api.Controllers
                 "summary" => await ReportBuildersExtended.BuildExecutiveModuleSummaryReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term),
                 "pending_modules" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term),
                 "approved_modules" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term),
+                "procurement_pending" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Procurement"),
+                "procurement_approved" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Procurement"),
+                "deliveries_pending" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Deliveries"),
+                "deliveries_approved" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Deliveries"),
+                "finance_pending" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Finance & Tax"),
+                "finance_approved" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Finance & Tax"),
+                "payroll_pending" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Payroll"),
+                "payroll_approved" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Payroll"),
+                "leave_pending" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Leave & Attendance"),
+                "leave_approved" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Leave & Attendance"),
+                "inventory_pending" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Inventory"),
+                "sales_approved" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term, "Sales & POS"),
 
                 "approvals" => await ReportBuildersExtended.BuildApprovalReportAsync(db, enabled, isManagerOrAbove, startUtc, endUtc, branchId, term),
                 "user_activity" => await ReportBuildersExtended.BuildUserActivityReportAsync(db, startUtc, endUtc, term),
