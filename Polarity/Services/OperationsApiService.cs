@@ -125,8 +125,14 @@ namespace Polarity.Services
 
         public async Task<decimal> GetAvailableSourceStockAsync(int fromBranchId, int productId)
         {
+            var res = await GetSourceStockInfoAsync(fromBranchId, productId);
+            return res.AvailableQuantity;
+        }
+
+        public async Task<BranchAvailableStockDto> GetSourceStockInfoAsync(int fromBranchId, int productId)
+        {
             var res = await GetAsync<BranchAvailableStockDto>(Tenant("branches/available-stock") + Query(("fromBranchId", fromBranchId), ("productId", productId)));
-            return res?.AvailableQuantity ?? 0m;
+            return res ?? new BranchAvailableStockDto { FromBranchId = fromBranchId, ProductId = productId };
         }
 
         public Task<BranchTransferResponseDto> TransferBranchStockAsync(
@@ -154,6 +160,10 @@ namespace Polarity.Services
             public int FromBranchId { get; set; }
             public int ProductId { get; set; }
             public decimal AvailableQuantity { get; set; }
+            public decimal OnHandQuantity { get; set; }
+            public decimal ReservedOutQuantity { get; set; }
+            public decimal ReorderLevel { get; set; }
+            public decimal UnallocatedWarehouseQuantity { get; set; }
         }
 
         public class BranchTransferResponseDto
@@ -249,6 +259,13 @@ namespace Polarity.Services
         public Task DecideApprovalAsync(string entityType, string entityId, string action, string? remarks) =>
             SendAsync<object>(HttpMethod.Post, Tenant($"approvals/{Uri.EscapeDataString(entityType)}/{Uri.EscapeDataString(entityId)}/decide"),
                 new ApprovalDecisionRequest { Action = action, Remarks = remarks });
+
+        // Tenant Subscription & Upgrades
+        public Task<TenantSubscriptionOverviewDto> GetTenantSubscriptionAsync() =>
+            GetAsync<TenantSubscriptionOverviewDto>(Tenant("subscription"));
+
+        public Task<UpgradeSubscriptionResultDto> UpgradeTenantSubscriptionAsync(UpgradeSubscriptionRequest req) =>
+            SendAsync<UpgradeSubscriptionResultDto>(HttpMethod.Post, Tenant("subscription/upgrade"), req);
     }
 }
 

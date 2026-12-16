@@ -36,8 +36,8 @@ namespace Polarity.Ui
             UiKit.ColorStatusColumn(_grid, "Status");
             if (Session.IsManagerOrAbove)
             {
-                _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 76));
-                _grid.Columns.Add(UiKit.GridButton("Archive", "", 105));
+                _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 78));
+                _grid.Columns.Add(UiKit.GridButton("Archive", "", 116));
                 _grid.CellContentClick += OnCustomerGridClick;
             }
 

@@ -56,10 +56,19 @@ namespace Polarity.Ui
                 return;
             }
 
-            decimal delta = _rbAdd.Checked ? _numQty.Value : -_numQty.Value;
-            if (_currentQty + delta < 0)
+            if (!UiKit.TryCommitNumber(_numQty, "Quantity", out decimal qty, this))
+                return;
+
+            if (_rbRemove.Checked && _currentQty <= 0m)
             {
-                Dialogs.Warn(this, $"Cannot remove {_numQty.Value:0.##}; only {_currentQty:0.##} on hand.");
+                Dialogs.Warn(this, $"Cannot remove stock for '{_product.ProductName}' because current stock on hand is 0.");
+                return;
+            }
+
+            decimal delta = _rbAdd.Checked ? qty : -qty;
+            if (_currentQty + delta < 0m)
+            {
+                Dialogs.Warn(this, $"Cannot remove {qty:0.##} unit(s) of '{_product.ProductName}'; only {_currentQty:0.##} on hand.");
                 return;
             }
 

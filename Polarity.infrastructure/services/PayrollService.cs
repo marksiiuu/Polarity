@@ -103,10 +103,17 @@ namespace Polarity.infrastructure.services
 
         // ------------------------------------------------------------------ LOANS
 
-        public Task<List<EmployeeLoan>> GetLoansAsync(int? employeeId = null)
+        public Task<List<EmployeeLoan>> GetLoansAsync(int? employeeId = null, int? branchId = null)
         {
             var q = _db.EmployeeLoans.AsNoTracking().AsQueryable();
             if (employeeId.HasValue) q = q.Where(l => l.EmployeeId == employeeId.Value);
+            if (branchId.HasValue)
+            {
+                q = from l in q
+                    join e in _db.Employees.AsNoTracking() on l.EmployeeId equals e.EmployeeId
+                    where e.BranchId == branchId.Value
+                    select l;
+            }
             return q.OrderByDescending(l => l.GrantedDate).ThenByDescending(l => l.EmployeeLoanId).ToListAsync();
         }
 
@@ -180,7 +187,7 @@ namespace Polarity.infrastructure.services
             if (freq == "Monthly" && (spanDays < 28 || spanDays > 31))
                 throw new BusinessRuleException("Monthly payroll periods must span 28 to 31 days.");
 
-            int? effectiveBranchId = branchId ?? actor.BranchId;
+            int? effectiveBranchId = branchId;
             string? branchName = null;
             if (effectiveBranchId.HasValue)
             {
@@ -197,11 +204,18 @@ namespace Polarity.infrastructure.services
                 throw BusinessRuleException.Conflict($"Payroll period '{code}' already exists.");
 
             bool overlaps = await _db.PayrollPeriods.AnyAsync(p =>
-                p.BranchId == effectiveBranchId &&
                 p.Status != PayrollStatus.Rejected &&
-                start <= p.EndDate.Date && end >= p.StartDate.Date);
+                start <= p.EndDate.Date && end >= p.StartDate.Date &&
+                (effectiveBranchId.HasValue
+                    ? (p.BranchId == effectiveBranchId.Value || p.BranchId == null)
+                    : true));
             if (overlaps)
-                throw BusinessRuleException.Conflict($"This {freq.ToLowerInvariant()} period ({start:yyyy-MM-dd} to {end:yyyy-MM-dd}) overlaps an existing payroll period.");
+            {
+                string scopeMsg = effectiveBranchId.HasValue
+                    ? $"Branch '{branchName}' already has an overlapping or company-wide payroll period for {start:yyyy-MM-dd} to {end:yyyy-MM-dd}."
+                    : $"A payroll period already exists between {start:yyyy-MM-dd} and {end:yyyy-MM-dd}. Choose a specific branch or 'All Active Branches (Per-Branch)' instead.";
+                throw BusinessRuleException.Conflict(scopeMsg);
+            }
 
             var empQuery = _db.Employees.Where(e => e.IsActive);
             if (effectiveBranchId.HasValue)
@@ -359,14 +373,63 @@ namespace Polarity.infrastructure.services
             period.TotalNet = period.Records.Sum(r => r.NetSalary);
 
             await using var tx = await _db.Database.BeginTransactionAsync();
-            _db.PayrollPeriods.Add(period);
-            await _db.SaveChangesAsync();
-            AuditTrailService.Record(_db, actor, "Payroll Computed", "PayrollPeriod", period.PayrollPeriodId.ToString(),
-                $"{period.PeriodCode} • {period.Records.Count} employee(s) • Gross ₱{period.TotalGross:N2} • Net ₱{period.TotalNet:N2} • ER Cost ₱{period.TotalEmployerContributions:N2}",
-                module: "Payroll", transactionReference: period.PeriodCode, branchId: period.BranchId);
-            await _db.SaveChangesAsync();
-            await tx.CommitAsync();
-            return period;
+            try
+            {
+                _db.PayrollPeriods.Add(period);
+                await _db.SaveChangesAsync();
+                AuditTrailService.Record(_db, actor, "Payroll Computed", "PayrollPeriod", period.PayrollPeriodId.ToString(),
+                    $"{period.PeriodCode} • {period.Records.Count} employee(s) • Gross ₱{period.TotalGross:N2} • Net ₱{period.TotalNet:N2} • ER Cost ₱{period.TotalEmployerContributions:N2}",
+                    module: "Payroll", transactionReference: period.PeriodCode, branchId: period.BranchId);
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+                return period;
+            }
+            catch
+            {
+                try { await tx.RollbackAsync(); } catch { }
+                _db.ChangeTracker.Clear();
+                throw;
+            }
+        }
+
+        public async Task<(List<PayrollPeriod> Periods, List<string> Skipped, string Message)> CreateAndComputeAllBranchesAsync(
+            DateTime startDate, DateTime endDate, Actor actor, string payFrequency = "Biweekly")
+        {
+            var start = startDate.Date;
+            var end = endDate.Date;
+            if (end < start)
+                throw new BusinessRuleException("End date cannot be earlier than start date.");
+
+            var branches = await _db.Branches.AsNoTracking()
+                .Where(b => b.IsActive)
+                .OrderByDescending(b => b.IsHeadOffice)
+                .ThenBy(b => b.BranchId)
+                .ToListAsync();
+            if (branches.Count == 0)
+                throw new BusinessRuleException("No active branches found.");
+
+            var created = new List<PayrollPeriod>();
+            var skipped = new List<string>();
+            foreach (var br in branches)
+            {
+                try
+                {
+                    var p = await CreateAndComputePeriodAsync(start, end, actor, payFrequency, br.BranchId);
+                    created.Add(p);
+                }
+                catch (BusinessRuleException ex)
+                {
+                    skipped.Add($"{br.BranchCode} ({br.BranchName}): {ex.Message}");
+                }
+            }
+
+            if (created.Count == 0)
+                throw BusinessRuleException.Conflict(string.Join("\n", skipped));
+
+            string msg = skipped.Count == 0
+                ? $"Computed {created.Count} branch payroll run(s): {string.Join(", ", created.Select(p => p.BranchName ?? p.PeriodCode))}."
+                : $"Computed {created.Count} branch payroll run(s). Skipped {skipped.Count}:\n• " + string.Join("\n• ", skipped);
+            return (created, skipped, msg);
         }
 
         // ------------------------------------------------------------------ 3-STAGE WORKFLOW
@@ -634,7 +697,7 @@ namespace Polarity.infrastructure.services
 
         // ------------------------------------------------------------------ REMITTANCE & PAYSLIPS
 
-        public async Task<object> GetRemittanceSummaryAsync(DateTime? fromUtc, DateTime? toUtc)
+        public async Task<object> GetRemittanceSummaryAsync(DateTime? fromUtc, DateTime? toUtc, int? branchId = null)
         {
             var q = _db.PayrollPeriods.AsNoTracking()
                 .Include(p => p.Records)
@@ -642,6 +705,7 @@ namespace Polarity.infrastructure.services
 
             if (fromUtc.HasValue) q = q.Where(p => p.EndDate >= fromUtc.Value.Date);
             if (toUtc.HasValue) q = q.Where(p => p.StartDate <= toUtc.Value.Date);
+            if (branchId.HasValue) q = q.Where(p => p.BranchId == branchId.Value);
 
             var periods = await q.OrderByDescending(p => p.EndDate).ToListAsync();
             var empLookup = await _db.Employees.AsNoTracking()

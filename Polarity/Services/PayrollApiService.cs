@@ -55,14 +55,26 @@ namespace Polarity.Services
         public List<RemittanceLineDto> Lines { get; set; } = new();
     }
 
+    public class ComputeAllBranchesResultDto
+    {
+        public List<PayrollPeriod> Periods { get; set; } = new();
+        public int Count { get; set; }
+        public List<string> Skipped { get; set; } = new();
+        public string Message { get; set; } = "";
+    }
+
     public class PayrollApiService : ApiClientBase
     {
-        public Task<List<PayrollPeriod>> GetPeriodsAsync() =>
-            GetAsync<List<PayrollPeriod>>(Tenant("payroll/periods"));
+        public Task<List<PayrollPeriod>> GetPeriodsAsync(int? branchId = null) =>
+            GetAsync<List<PayrollPeriod>>(Tenant("payroll/periods") + Query(("branchId", branchId)));
 
         public Task<PayrollPeriod> ComputePeriodAsync(DateTime start, DateTime end, string payFrequency = "Biweekly", int? branchId = null) =>
             SendAsync<PayrollPeriod>(HttpMethod.Post, Tenant("payroll/periods"),
                 new { StartDate = start.Date, EndDate = end.Date, PayFrequency = payFrequency, BranchId = branchId });
+
+        public Task<ComputeAllBranchesResultDto> ComputeAllBranchPeriodsAsync(DateTime start, DateTime end, string payFrequency = "Biweekly") =>
+            SendAsync<ComputeAllBranchesResultDto>(HttpMethod.Post, Tenant("payroll/periods/compute-all-branches"),
+                new { StartDate = start.Date, EndDate = end.Date, PayFrequency = payFrequency });
 
         public Task<PayrollPeriod> SubmitPeriodAsync(int periodId) =>
             SendAsync<PayrollPeriod>(HttpMethod.Post, Tenant($"payroll/periods/{periodId}/submit"));
@@ -89,8 +101,8 @@ namespace Polarity.Services
         public Task<PayrollContributionConfig> SaveContributionConfigAsync(PayrollContributionConfig cfg) =>
             SendAsync<PayrollContributionConfig>(HttpMethod.Put, Tenant("payroll/contribution-config"), cfg);
 
-        public Task<List<EmployeeLoan>> GetLoansAsync(int? employeeId = null) =>
-            GetAsync<List<EmployeeLoan>>(Tenant("payroll/loans") + Query(("employeeId", employeeId)));
+        public Task<List<EmployeeLoan>> GetLoansAsync(int? employeeId = null, int? branchId = null) =>
+            GetAsync<List<EmployeeLoan>>(Tenant("payroll/loans") + Query(("employeeId", employeeId), ("branchId", branchId)));
 
         public Task<EmployeeLoan> CreateLoanAsync(CreateEmployeeLoanDto req) =>
             SendAsync<EmployeeLoan>(HttpMethod.Post, Tenant("payroll/loans"), req);
@@ -98,11 +110,11 @@ namespace Polarity.Services
         public Task<EmployeeLoan> CancelLoanAsync(int loanId) =>
             SendAsync<EmployeeLoan>(HttpMethod.Put, Tenant($"payroll/loans/{loanId}/cancel"));
 
-        public Task<RemittanceReportDto> GetRemittanceReportAsync(DateTime? from = null, DateTime? to = null) =>
-            GetAsync<RemittanceReportDto>(Tenant("payroll/remittance-report") + Query(("from", from), ("to", to)));
+        public Task<RemittanceReportDto> GetRemittanceReportAsync(DateTime? from = null, DateTime? to = null, int? branchId = null) =>
+            GetAsync<RemittanceReportDto>(Tenant("payroll/remittance-report") + Query(("from", from), ("to", to), ("branchId", branchId)));
 
-        public Task<List<AttendanceRecord>> GetAttendanceAsync(DateTime? from = null, DateTime? to = null) =>
-            GetAsync<List<AttendanceRecord>>(Tenant("payroll/attendance") + Query(("from", from), ("to", to)));
+        public Task<List<AttendanceRecord>> GetAttendanceAsync(DateTime? from = null, DateTime? to = null, int? branchId = null) =>
+            GetAsync<List<AttendanceRecord>>(Tenant("payroll/attendance") + Query(("from", from), ("to", to), ("branchId", branchId)));
 
         public Task<AttendanceRecord> LogAttendanceAsync(AttendanceRecord rec) =>
             SendAsync<AttendanceRecord>(HttpMethod.Post, Tenant("payroll/attendance"), rec);

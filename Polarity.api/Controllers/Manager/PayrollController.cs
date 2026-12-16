@@ -35,11 +35,16 @@ namespace Polarity.api.Controllers
 
         [HttpGet("periods")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> GetPeriods(int companyId)
+        public async Task<IActionResult> GetPeriods(int companyId, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await db.PayrollPeriods.AsNoTracking().Include(p => p.Records)
-                .OrderByDescending(p => p.StartDate).ToListAsync());
+            var q = db.PayrollPeriods.AsNoTracking().Include(p => p.Records).AsQueryable();
+            if (branchId.HasValue) q = q.Where(p => p.BranchId == branchId.Value);
+            return Ok(await q
+                .OrderByDescending(p => p.StartDate)
+                .ThenBy(p => p.BranchId ?? 0)
+                .ThenByDescending(p => p.PayrollPeriodId)
+                .ToListAsync());
         }
 
         [HttpPost("periods")]
@@ -50,6 +55,17 @@ namespace Polarity.api.Controllers
             var period = await new PayrollService(db, _approvals).CreateAndComputePeriodAsync(
                 req.StartDate, req.EndDate, User.ToActor(), req.PayFrequency, req.BranchId);
             return Created($"/tenant/{companyId}/payroll/periods/{period.PayrollPeriodId}", period);
+        }
+
+        [HttpPost("periods/compute-all-branches")]
+        [Authorize(Policy = Policies.ManagerOrAbove)]
+        [RequiresModule(ErpModules.Branches)]
+        public async Task<IActionResult> ComputeAllBranchPeriods(int companyId, [FromBody] CreatePayrollPeriodRequest req)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var (periods, skipped, message) = await new PayrollService(db, _approvals)
+                .CreateAndComputeAllBranchesAsync(req.StartDate, req.EndDate, User.ToActor(), req.PayFrequency);
+            return Ok(new { Periods = periods, periods.Count, Skipped = skipped, Message = message });
         }
 
         [HttpPost("periods/{periodId:int}/submit")]
@@ -124,10 +140,10 @@ namespace Polarity.api.Controllers
 
         [HttpGet("loans")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> GetLoans(int companyId, [FromQuery] int? employeeId)
+        public async Task<IActionResult> GetLoans(int companyId, [FromQuery] int? employeeId, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await new PayrollService(db, _approvals).GetLoansAsync(employeeId));
+            return Ok(await new PayrollService(db, _approvals).GetLoansAsync(employeeId, branchId));
         }
 
         [HttpPost("loans")]
@@ -149,10 +165,10 @@ namespace Polarity.api.Controllers
 
         [HttpGet("remittance-report")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> GetRemittanceReport(int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        public async Task<IActionResult> GetRemittanceReport(int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            return Ok(await new PayrollService(db, _approvals).GetRemittanceSummaryAsync(from?.ToUniversalTime(), to?.ToUniversalTime()));
+            return Ok(await new PayrollService(db, _approvals).GetRemittanceSummaryAsync(from?.ToUniversalTime(), to?.ToUniversalTime(), branchId));
         }
 
         [HttpGet("my-payslips")]
@@ -204,12 +220,19 @@ namespace Polarity.api.Controllers
 
         [HttpGet("attendance")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> GetAttendance(int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        public async Task<IActionResult> GetAttendance(int companyId, [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] int? branchId = null)
         {
             await using var db = await _factory.CreateAsync(companyId);
             var q = db.AttendanceRecords.AsNoTracking().AsQueryable();
             if (from.HasValue) q = q.Where(a => a.WorkDate >= from.Value.Date);
             if (to.HasValue) q = q.Where(a => a.WorkDate <= to.Value.Date);
+            if (branchId.HasValue)
+            {
+                q = from a in q
+                    join e in db.Employees.AsNoTracking() on a.EmployeeId equals e.EmployeeId
+                    where e.BranchId == branchId.Value
+                    select a;
+            }
             return Ok(await q.OrderByDescending(a => a.WorkDate).Take(500).ToListAsync());
         }
 

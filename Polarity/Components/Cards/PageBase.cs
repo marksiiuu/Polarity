@@ -129,7 +129,12 @@ namespace Polarity.Ui
             _retry = UiKit.Button("Retry", ButtonKind.Secondary, 110);
             _retry.Visible = false;
             _retry.Anchor = AnchorStyles.None;
-            _retry.Click += async (_, _) => { if (_retryAction != null) await _retryAction(); };
+            _retry.Click += async (_, _) =>
+            {
+                if (_retryAction == null) return;
+                try { await _retryAction(); }
+                catch (Exception ex) { ShowError("Unable to complete action: " + ex.Message, _retryAction); }
+            };
             _content.Controls.Add(_retry);
             _content.Controls.Add(_state);
             _content.Resize += (_, _) => _retry.Location = new Point(

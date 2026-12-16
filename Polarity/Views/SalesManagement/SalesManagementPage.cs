@@ -103,6 +103,11 @@ namespace Polarity.Ui
 
         public override async Task LoadAsync()
         {
+            if (_dtFrom.Value.Date > _dtTo.Value.Date)
+            {
+                Dialogs.Warn(this, "'From' date cannot be later than 'To' date.");
+                return;
+            }
             ShowLoading("Loading sales transactions…");
             try
             {

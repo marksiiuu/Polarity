@@ -44,9 +44,19 @@ namespace Polarity
                 ? $"Company #{Session.CompanyId} • {DateTime.Now:dddd, MMM dd, yyyy}"
                 : DateTime.Now.ToString("dddd, MMM dd, yyyy");
 
-            _cboBranch.Width = 245;
-            _cboBranch.DropDownWidth = 285;
-            _cboBranch.Left = Math.Max(450, pnlTopbar.Width - _cboBranch.Width - 190);
+            _cboBranch.Width = 290;
+            _cboBranch.DropDownWidth = 340;
+            void PositionTopBranchCombo()
+            {
+                int rightAnchor = btnTerms.Left - 14;
+                int minLeft = lblContext.Right + 16;
+                int targetWidth = Math.Max(180, Math.Min(290, rightAnchor - minLeft));
+                _cboBranch.Width = targetWidth;
+                _cboBranch.Left = Math.Max(minLeft, rightAnchor - _cboBranch.Width);
+            }
+            PositionTopBranchCombo();
+            pnlTopbar.Resize += (_, _) => PositionTopBranchCombo();
+            lblContext.SizeChanged += (_, _) => PositionTopBranchCombo();
             _cboBranch.SelectedIndexChanged += OnTopBranchChanged;
             if (_cboBranch.Items.Count > 0)
                 _cboBranch.SelectedIndex = 0;
@@ -57,6 +67,7 @@ namespace Polarity
         {
             if (!Session.IsSignedIn || !Session.IsModuleEnabled(ErpModules.Branches)) return;
             _loadingBranches = true;
+            int? previousBranchId = Session.ActiveBranchId;
             try
             {
                 var branches = await _opsApi.GetBranchesAsync();
@@ -86,12 +97,26 @@ namespace Polarity
                 if (Session.IsAdminOrAbove || matchedUserBranch == null)
                     selectIdx = 0;
 
+                if (isMainBranchOrAdmin && previousBranchId.HasValue)
+                {
+                    for (int i = 0; i < _cboBranch.Items.Count; i++)
+                    {
+                        if (_cboBranch.Items[i] is TopBranchOpt opt && opt.BranchId == previousBranchId.Value)
+                        {
+                            selectIdx = i;
+                            break;
+                        }
+                    }
+                }
+
                 _cboBranch.Enabled = isMainBranchOrAdmin || Session.IsManagerOrAbove;
                 _cboBranch.SelectedIndex = selectIdx;
                 if (_cboBranch.SelectedItem is TopBranchOpt sel)
                 {
                     Session.ActiveBranchId = sel.BranchId;
                     Session.ActiveBranchName = sel.BranchId.HasValue ? sel.Label : null;
+                    if (Session.ActiveBranchId != previousBranchId && _pnlContent.Controls.Count > 0 && _pnlContent.Controls[0] is PageBase activePage)
+                        _ = activePage.LoadAsync();
                 }
             }
             catch { }
@@ -112,9 +137,16 @@ namespace Polarity
 
         private async void btnTerms_Click(object? sender, EventArgs e)
         {
-            using var dlg = new TermsViewerDialog();
-            await dlg.LoadTermsAsync();
-            dlg.ShowDialog(this);
+            try
+            {
+                using var dlg = new TermsViewerDialog();
+                await dlg.LoadTermsAsync();
+                dlg.ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to open Terms & Conditions.", ex);
+            }
         }
 
         private void btnSignOut_Click(object? sender, EventArgs e)
@@ -154,15 +186,35 @@ namespace Polarity
                 "departments" => new DepartmentPage(),
                 "leave_attendance" => new LeaveAttendancePage(),
                 "users" => new UserManagementPage(),
-                "branches" => new BranchManagementPage(),
+                "branches" => new BranchManagementPage(RefreshTopBranchesAsync),
                 "modules" => new ModuleManagementPage(),
                 "reports" => new ReportsPage(),
                 "backup" => new BackupRestorePage(),
-                "settings" => new SettingsPage(),
+                "settings" => new SettingsPage(RefreshAfterSubscriptionUpgradeAsync),
                 _ => new DashboardPage(Navigate)
             };
 
             ShowPage(page);
+        }
+
+        public Task RefreshTopBranchesAsync() => LoadTopBranchesAsync();
+
+        public async Task RefreshAfterSubscriptionUpgradeAsync(string[] enabledModules)
+        {
+            if (Session.IsSignedIn)
+                Session.Current.EnabledModules = enabledModules ?? Array.Empty<string>();
+
+            var oldSidebar = _sidebar;
+            pnlSidebarHost.Controls.Clear();
+            _sidebar = new SidebarNav { Dock = DockStyle.Fill };
+            _sidebar.ItemSelected += Navigate;
+            pnlSidebarHost.Controls.Add(_sidebar);
+            _sidebar.SetActive("settings");
+            oldSidebar?.Dispose();
+
+            _cboBranch.Visible = Session.IsModuleEnabled(ErpModules.Branches);
+            if (_cboBranch.Visible)
+                await LoadTopBranchesAsync();
         }
 
         private void ShowPage(PageBase page)

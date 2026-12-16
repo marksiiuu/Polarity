@@ -304,7 +304,7 @@ namespace Polarity
                     ReorderLevel = numReorderLevel.Value,
                     LastUpdatedAt = DateTime.UtcNow
                 };
-                await _inventoryApi.AddInventoryAsync(inventory);
+                await _inventoryApi.AddInventoryAsync(inventory, Session.ActiveBranchId);
 
                 if (_imageBytes != null && _imageContentType != null)
                     await _catalogApi.UploadProductImageAsync(savedProduct.ProductId, _imageBytes, _imageContentType);

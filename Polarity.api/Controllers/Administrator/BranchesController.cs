@@ -130,15 +130,29 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> GetAvailableSourceStock(int companyId, [FromQuery] int fromBranchId, [FromQuery] int productId)
         {
+            if (productId <= 0)
+                throw new BusinessRuleException("A valid product must be selected to check available stock.");
             await using var db = await _factory.CreateAsync(companyId);
-            decimal available = await new BranchTransferService(db).GetAvailableSourceStockAsync(fromBranchId, productId);
-            return Ok(new { FromBranchId = fromBranchId, ProductId = productId, AvailableQuantity = available });
+            var info = await new BranchTransferService(db).GetSourceStockDetailsAsync(fromBranchId, productId);
+            return Ok(new
+            {
+                FromBranchId = fromBranchId,
+                ProductId = productId,
+                info.AvailableQuantity,
+                info.OnHandQuantity,
+                info.ReservedOutQuantity,
+                info.ReorderLevel,
+                info.UnallocatedWarehouseQuantity
+            });
         }
 
         [HttpPost("transfer-stock")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> TransferStock(int companyId, [FromBody] TransferBranchStockRequest req)
+        public async Task<IActionResult> TransferStock(int companyId, [FromBody] TransferBranchStockRequest? req)
         {
+            if (req == null)
+                throw new BusinessRuleException("Transfer request payload is required.");
+
             await using var db = await _factory.CreateAsync(companyId);
             var svc = new BranchTransferService(db);
             var actor = User.ToActor();

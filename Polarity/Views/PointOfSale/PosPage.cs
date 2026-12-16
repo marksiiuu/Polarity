@@ -175,10 +175,10 @@ namespace Polarity.Ui
         {
             var p = new Panel { Height = 336, BackColor = Theme.CardAlt, Padding = new Padding(16, 10, 16, 10) };
 
-            _numDiscount = UiKit.Number(0, 10_000_000m, 2, 95);
+            _numDiscount = UiKit.Number(0, 10_000_000m, 2, 82);
             _numDiscount.ValueChanged += (_, _) => RecalculateTotals();
 
-            _cboTaxClass = UiKit.Combo(115);
+            _cboTaxClass = UiKit.Combo(104);
             _cboTaxClass.Items.AddRange(TaxClassifications.All);
             _cboTaxClass.SelectedIndex = 0;
             _cboTaxClass.SelectedIndexChanged += (_, _) => OnTaxClassChanged();
@@ -199,42 +199,47 @@ namespace Polarity.Ui
             };
             _chkVatInclusive.CheckedChanged += (_, _) => RecalculateTotals();
 
-            _cboPayment = UiKit.Combo(115);
+            _cboPayment = UiKit.Combo(110);
             _cboPayment.Items.AddRange(PaymentMethods.All);
             _cboPayment.SelectedIndex = 0;
             _cboPayment.SelectedIndexChanged += (_, _) => OnPaymentMethodChanged();
 
-            _txtPayRef = UiKit.TextBox("Ref # (optional)", 140);
+            _txtPayRef = UiKit.TextBox("Ref # (optional)", 130);
             _txtPayRef.Visible = false;
 
-            _numReceived = UiKit.Number(0, 100_000_000m, 2, 130);
+            _numReceived = UiKit.Number(0, 100_000_000m, 2, 132);
             _numReceived.ValueChanged += (_, _) => RecalculateTotals();
 
-            // Row 1: Discount & Classification
+            // Compute left column X from label widths so text never collides with inputs at 100%–150% DPI
             var lDisc = UiKit.Label("Discount (₱):", 9, Theme.Muted);
-            lDisc.Location = new Point(16, 14);
-            _numDiscount.Location = new Point(104, 10);
-
+            var lTax = UiKit.Label("Tax (%):", 9, Theme.Muted);
+            var lPay = UiKit.Label("Payment:", 9, Theme.Muted);
+            var lRec = UiKit.Label("Received (₱):", 9, Theme.Muted);
             var lClass = UiKit.Label("Class:", 9, Theme.Muted);
-            lClass.Location = new Point(206, 14);
-            _cboTaxClass.Location = new Point(252, 10);
+
+            int xInput = Math.Max(124, 16 + Math.Max(Math.Max(lDisc.PreferredWidth, lRec.PreferredWidth), Math.Max(lTax.PreferredWidth, lPay.PreferredWidth)) + 14);
+
+            // Row 1: Discount & Classification
+            lDisc.Location = new Point(16, 14);
+            _numDiscount.Location = new Point(xInput, 10);
+
+            int xClassLbl = _numDiscount.Right + 12;
+            lClass.Location = new Point(xClassLbl, 14);
+            _cboTaxClass.Location = new Point(xClassLbl + Math.Max(46, lClass.PreferredWidth + 8), 10);
 
             // Row 2: Tax Rate & Inclusive Mode
-            var lTax = UiKit.Label("Tax (%):", 9, Theme.Muted);
             lTax.Location = new Point(16, 50);
-            _numTaxRate.Location = new Point(104, 46);
-            _chkVatInclusive.Location = new Point(184, 49);
+            _numTaxRate.Location = new Point(xInput, 46);
+            _chkVatInclusive.Location = new Point(_numTaxRate.Right + 12, 49);
 
             // Row 3: Payment Method & Ref
-            var lPay = UiKit.Label("Payment:", 9, Theme.Muted);
             lPay.Location = new Point(16, 86);
-            _cboPayment.Location = new Point(104, 82);
-            _txtPayRef.Location = new Point(226, 82);
+            _cboPayment.Location = new Point(xInput, 82);
+            _txtPayRef.Location = new Point(_cboPayment.Right + 10, 82);
 
             // Row 4: Received Amount
-            var lRec = UiKit.Label("Received (₱):", 9, Theme.Muted);
             lRec.Location = new Point(16, 122);
-            _numReceived.Location = new Point(104, 118);
+            _numReceived.Location = new Point(xInput, 118);
 
             // Divider
             var sep = new Panel { Location = new Point(16, 154), Height = 1, Width = 360, BackColor = Theme.Border, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
@@ -598,8 +603,17 @@ namespace Polarity.Ui
                 return;
             }
 
+            if (!UiKit.TryCommitNumber(_numDiscount, "Discount", out decimal discount, this))
+                return;
+            if (!UiKit.TryCommitNumber(_numTaxRate, "Tax Rate (%)", out decimal rawTaxRate, this))
+                return;
+
+            string method = _cboPayment.SelectedItem?.ToString() ?? PaymentMethods.Cash;
+            decimal receivedAmt = 0m;
+            if (method == PaymentMethods.Cash && !UiKit.TryCommitNumber(_numReceived, "Amount Received", out receivedAmt, this))
+                return;
+
             decimal subtotal = _cart.Sum(l => l.LineTotal);
-            decimal discount = _numDiscount.Value;
             if (discount > subtotal)
             {
                 Dialogs.Warn(this, "Discount cannot exceed the subtotal.");
@@ -608,21 +622,20 @@ namespace Polarity.Ui
 
             decimal taxable = subtotal - discount;
             string cls = _cboTaxClass.SelectedItem?.ToString() ?? TaxClassifications.Vatable;
-            decimal taxRate = _tenantVatRegistered && cls == TaxClassifications.Vatable ? _numTaxRate.Value : 0m;
+            decimal taxRate = _tenantVatRegistered && cls == TaxClassifications.Vatable ? rawTaxRate : 0m;
             decimal total = taxRate <= 0m || _chkVatInclusive.Checked
                 ? taxable
                 : taxable + Math.Round(taxable * taxRate / 100m, 2, MidpointRounding.AwayFromZero);
 
-            string method = _cboPayment.SelectedItem?.ToString() ?? PaymentMethods.Cash;
             var custId = (_cboCustomer.SelectedItem as CustOpt)?.Id;
             if (method == PaymentMethods.Credit && custId == null)
             {
                 Dialogs.Warn(this, "Please select a customer before completing a Credit sale.");
                 return;
             }
-            if (method == PaymentMethods.Cash && _numReceived.Value < total)
+            if (method == PaymentMethods.Cash && receivedAmt < total)
             {
-                Dialogs.Warn(this, $"Amount received ({Theme.Money(_numReceived.Value)}) is less than total ({Theme.Money(total)}).");
+                Dialogs.Warn(this, $"Amount received ({Theme.Money(receivedAmt)}) is less than total ({Theme.Money(total)}).");
                 return;
             }
 

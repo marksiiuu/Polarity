@@ -54,7 +54,7 @@ namespace Polarity.api.Controllers
 
         [HttpPost]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> CreateInventory(int companyId, [FromBody] Inventory inventory)
+        public async Task<IActionResult> CreateInventory(int companyId, [FromBody] Inventory inventory, [FromQuery] int? branchId = null)
         {
             if (inventory.QuantityOnHand < 0 || inventory.ReorderLevel < 0)
                 throw new BusinessRuleException("Stock values cannot be negative.");
@@ -72,6 +72,7 @@ namespace Polarity.api.Controllers
             inventory.LastUpdatedAt = DateTime.UtcNow;
 
             var actor = User.ToActor();
+            int? effectiveBranchId = branchId ?? actor.BranchId;
             await using var tx = await db.Database.BeginTransactionAsync();
             db.Inventories.Add(inventory);
             await db.SaveChangesAsync();
@@ -79,14 +80,20 @@ namespace Polarity.api.Controllers
             if (initialQty != 0)
             {
                 await StockLedger.ChangeStockAsync(db, inventory.ProductId, initialQty,
-                    StockMovementTypes.InitialStock, actor, notes: "Initial stock setup");
+                    StockMovementTypes.InitialStock, actor, notes: "Initial stock setup", branchId: effectiveBranchId);
                 inventory.QuantityOnHand = initialQty;
+                if (effectiveBranchId.HasValue && inventory.ReorderLevel > 0)
+                {
+                    var bi = await db.BranchInventories.FirstOrDefaultAsync(x => x.BranchId == effectiveBranchId.Value && x.ProductId == inventory.ProductId);
+                    if (bi != null) bi.ReorderLevel = inventory.ReorderLevel;
+                }
             }
 
             AuditTrailService.Record(db, actor, "Inventory Created", "Inventory", inventory.ProductId.ToString(),
                 $"{product.ProductCode} • {product.ProductName} • Qty {initialQty:0.##}, Reorder {inventory.ReorderLevel:0.##}",
                 module: "Inventory", transactionReference: product.ProductCode,
-                newValues: AuditTrailService.Snapshot(new { QuantityOnHand = initialQty, inventory.ReorderLevel }));
+                newValues: AuditTrailService.Snapshot(new { QuantityOnHand = initialQty, inventory.ReorderLevel, BranchId = effectiveBranchId }),
+                branchId: effectiveBranchId);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Created($"/tenant/{companyId}/inventory/{inventory.InventoryId}", inventory);
@@ -94,7 +101,7 @@ namespace Polarity.api.Controllers
 
         [HttpPut("{productId:int}")]
         [Authorize(Policy = Policies.ManagerOrAbove)]
-        public async Task<IActionResult> UpdateInventory(int companyId, int productId, [FromBody] Inventory updatedInventory)
+        public async Task<IActionResult> UpdateInventory(int companyId, int productId, [FromBody] Inventory updatedInventory, [FromQuery] int? branchId = null)
         {
             if (updatedInventory.QuantityOnHand < 0 || updatedInventory.ReorderLevel < 0)
                 throw new BusinessRuleException("Stock values cannot be negative.");
@@ -104,32 +111,72 @@ namespace Polarity.api.Controllers
             if (inventory == null) return NotFound("Inventory record not found.");
             var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.ProductId == productId);
 
-            decimal oldQty = inventory.QuantityOnHand;
-            decimal oldReorder = inventory.ReorderLevel;
-            decimal difference = updatedInventory.QuantityOnHand - oldQty;
             var actor = User.ToActor();
+            int? effectiveBranchId = branchId ?? actor.BranchId;
+            if (effectiveBranchId.HasValue && !await db.Branches.AsNoTracking().AnyAsync(b => b.BranchId == effectiveBranchId.Value))
+                effectiveBranchId = null;
+
+            BranchInventory? branchInv = effectiveBranchId.HasValue
+                ? await db.BranchInventories.FirstOrDefaultAsync(x => x.BranchId == effectiveBranchId.Value && x.ProductId == productId)
+                : null;
+
+            decimal oldQty = effectiveBranchId.HasValue ? (branchInv?.QuantityOnHand ?? 0m) : inventory.QuantityOnHand;
+            decimal oldReorder = branchInv != null && branchInv.ReorderLevel > 0 ? branchInv.ReorderLevel : inventory.ReorderLevel;
+            decimal difference = updatedInventory.QuantityOnHand - oldQty;
 
             await using var tx = await db.Database.BeginTransactionAsync();
-            inventory.ReorderLevel = updatedInventory.ReorderLevel;
+            if (!effectiveBranchId.HasValue || inventory.ReorderLevel == 0)
+                inventory.ReorderLevel = updatedInventory.ReorderLevel;
             inventory.LastUpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync();
 
+            decimal afterQty = oldQty;
             if (difference != 0)
             {
-                await StockLedger.ChangeStockAsync(db, productId, difference,
-                    StockMovementTypes.Adjustment, actor, notes: "Edited from inventory management");
-                inventory.QuantityOnHand = updatedInventory.QuantityOnHand;
+                afterQty = await StockLedger.ChangeStockAsync(db, productId, difference,
+                    StockMovementTypes.Adjustment, actor, notes: "Edited from inventory management", branchId: effectiveBranchId);
+                if (!effectiveBranchId.HasValue)
+                    inventory.QuantityOnHand = afterQty;
+            }
+
+            if (effectiveBranchId.HasValue)
+            {
+                branchInv ??= await db.BranchInventories.FirstOrDefaultAsync(x => x.BranchId == effectiveBranchId.Value && x.ProductId == productId);
+                if (branchInv != null)
+                {
+                    branchInv.ReorderLevel = updatedInventory.ReorderLevel;
+                    branchInv.LastUpdatedAt = DateTime.UtcNow;
+                }
+                else if (updatedInventory.ReorderLevel > 0)
+                {
+                    db.BranchInventories.Add(new BranchInventory
+                    {
+                        BranchId = effectiveBranchId.Value,
+                        ProductId = productId,
+                        QuantityOnHand = 0m,
+                        ReorderLevel = updatedInventory.ReorderLevel,
+                        LastUpdatedAt = DateTime.UtcNow
+                    });
+                }
             }
 
             AuditTrailService.Record(db, actor, "Inventory Updated", "Inventory", productId.ToString(),
-                $"Qty {inventory.QuantityOnHand:0.##} ({difference:+0.##;-0.##;0}), reorder level {inventory.ReorderLevel:0.##}",
+                $"Qty {updatedInventory.QuantityOnHand:0.##} ({difference:+0.##;-0.##;0}), reorder level {updatedInventory.ReorderLevel:0.##}",
                 module: "Inventory", transactionReference: product?.ProductCode,
-                oldValues: AuditTrailService.Snapshot(new { QuantityOnHand = oldQty, ReorderLevel = oldReorder }),
-                newValues: AuditTrailService.Snapshot(new { inventory.QuantityOnHand, inventory.ReorderLevel }));
+                oldValues: AuditTrailService.Snapshot(new { QuantityOnHand = oldQty, ReorderLevel = oldReorder, BranchId = effectiveBranchId }),
+                newValues: AuditTrailService.Snapshot(new { updatedInventory.QuantityOnHand, updatedInventory.ReorderLevel, BranchId = effectiveBranchId }),
+                branchId: effectiveBranchId);
 
             await db.SaveChangesAsync();
             await tx.CommitAsync();
-            return Ok(inventory);
+            return Ok(new
+            {
+                inventory.InventoryId,
+                inventory.ProductId,
+                QuantityOnHand = updatedInventory.QuantityOnHand,
+                updatedInventory.ReorderLevel,
+                LastUpdatedAt = DateTime.UtcNow
+            });
         }
 
         [HttpPost("{productId:int}/adjust")]

@@ -54,21 +54,22 @@ namespace Polarity.Ui
             _grid.Columns.Add("Salary", "Basic Salary");
             _grid.Columns.Add("Status", "Status");
 
-            _grid.Columns["Code"]!.FillWeight = 65;
+            _grid.Columns["Code"]!.FillWeight = 78;
+            _grid.Columns["Code"]!.MinimumWidth = 88;
             _grid.Columns["Name"]!.FillWeight = 105;
-            _grid.Columns["Branch"]!.FillWeight = 75;
-            _grid.Columns["Dept"]!.FillWeight = 80;
-            _grid.Columns["Pos"]!.FillWeight = 110;
-            _grid.Columns["Phone"]!.FillWeight = 75;
-            _grid.Columns["Salary"]!.FillWeight = 75;
+            _grid.Columns["Branch"]!.FillWeight = 72;
+            _grid.Columns["Dept"]!.FillWeight = 76;
+            _grid.Columns["Pos"]!.FillWeight = 102;
+            _grid.Columns["Phone"]!.FillWeight = 78;
+            _grid.Columns["Salary"]!.FillWeight = 74;
             _grid.Columns["Status"]!.FillWeight = 68;
 
             UiKit.ColorStatusColumn(_grid, "Status");
 
-            _grid.Columns.Add(UiKit.GridButton("View", "Profile", 70));
-            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 60));
-            _grid.Columns.Add(UiKit.GridButton("Separate", "Separate", 78));
-            _grid.Columns.Add(UiKit.GridButton("Toggle", "", 95));
+            _grid.Columns.Add(UiKit.GridButton("View", "Profile", 86));
+            _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 72));
+            _grid.Columns.Add(UiKit.GridButton("Separate", "Separate", 108));
+            _grid.Columns.Add(UiKit.GridButton("Toggle", "", 120));
             _grid.CellContentClick += OnGridClick;
 
             SetContent(_grid);

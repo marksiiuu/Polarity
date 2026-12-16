@@ -70,11 +70,20 @@ namespace Polarity.Ui
 
         public static void Error(IWin32Window? owner, string message, Exception? ex = null, string title = "Something went wrong")
         {
-            var detail = ex is Services.ApiException api ? api.Message
-                : ex is HttpRequestException ? "Unable to reach the Polarity server. Check your connection and that the API is running."
-                : ex?.Message;
-            MessageBox.Show(owner, detail == null ? message : message + "\n\n" + detail, title,
+            var root = UnwrapException(ex);
+            var detail = root is Services.ApiException api ? api.Message
+                : root is HttpRequestException ? "Unable to reach the Polarity server. Check your connection and that the API is running."
+                : root is TaskCanceledException or TimeoutException ? "The request timed out. Make sure the Polarity server and database are running and try again."
+                : root?.Message;
+            MessageBox.Show(owner, string.IsNullOrWhiteSpace(detail) ? message : message + "\n\n" + detail, title,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        private static Exception? UnwrapException(Exception? ex)
+        {
+            while (ex != null && (ex is AggregateException or System.Reflection.TargetInvocationException) && ex.InnerException != null)
+                ex = ex.InnerException;
+            return ex;
         }
 
         /// <summary>Asks for a required text value (e.g. a reason). Returns null if cancelled.</summary>

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Polarity.api.Middleware;
 using Polarity.api.Security;
+using Polarity.api.Services;
 using Polarity.domain.entities;
 using Polarity.infrastructure.data;
 using Polarity.infrastructure.DependencyInjection;
@@ -13,6 +14,7 @@ using Polarity.infrastructure.services;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddHostedService<CloudBackupHostedService>();
 
 builder.Services.AddControllers();
 

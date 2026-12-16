@@ -636,10 +636,16 @@ namespace Polarity.Ui
 
             private async void OnConfirm(object? sender, EventArgs e)
             {
+                string receiver = (_cboReceiver.Text ?? "").Trim();
+                if (string.IsNullOrWhiteSpace(receiver))
+                {
+                    Dialogs.Warn(this, "Please select who receives the branch transfer.");
+                    return;
+                }
+
                 _btnReceive.Enabled = false;
                 try
                 {
-                    var receiver = _cboReceiver.SelectedItem?.ToString() ?? Session.Current.FullName;
                     var res = await _api.ReceiveBranchTransferAsync(_delivery.DeliveryOrderId, new ReceiveBranchTransferDto
                     {
                         ReceivedBy = receiver,

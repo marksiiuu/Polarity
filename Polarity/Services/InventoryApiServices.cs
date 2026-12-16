@@ -17,14 +17,14 @@ namespace Polarity.Services
         public Task<Product?> AddProductAsync(Product product) =>
             SendAsync<Product?>(HttpMethod.Post, Tenant("products"), product);
 
-        public Task<Inventory?> AddInventoryAsync(Inventory inventory) =>
-            SendAsync<Inventory?>(HttpMethod.Post, Tenant("inventory"), inventory);
+        public Task<Inventory?> AddInventoryAsync(Inventory inventory, int? branchId = null) =>
+            SendAsync<Inventory?>(HttpMethod.Post, Tenant("inventory") + Query(("branchId", branchId)), inventory);
 
         public Task<Product?> UpdateProductAsync(int productId, Product product) =>
             SendAsync<Product?>(HttpMethod.Put, Tenant($"products/{productId}"), product);
 
-        public Task<Inventory?> UpdateInventoryAsync(int productId, Inventory inventory) =>
-            SendAsync<Inventory?>(HttpMethod.Put, Tenant($"inventory/{productId}"), inventory);
+        public Task<Inventory?> UpdateInventoryAsync(int productId, Inventory inventory, int? branchId = null) =>
+            SendAsync<Inventory?>(HttpMethod.Put, Tenant($"inventory/{productId}") + Query(("branchId", branchId)), inventory);
 
         public Task<Product?> DeactivateProductAsync(int productId) =>
             SendAsync<Product?>(HttpMethod.Put, Tenant($"products/{productId}/deactivate"));

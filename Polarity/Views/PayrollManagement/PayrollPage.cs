@@ -78,7 +78,7 @@ namespace Polarity.Ui
         private readonly HrApiService _hrApi = new();
         private readonly OperationsApiService _opsApi = new();
 
-        private enum PayrollViewMode { Periods, Attendance, Loans, Remittances }
+        private enum PayrollViewMode { Periods, BranchRuns, Attendance, Loans, Remittances }
         private PayrollViewMode _mode = PayrollViewMode.Periods;
 
         private Label _lblPeriods = null!, _lblLatestNet = null!, _lblLatestGross = null!, _lblStatus = null!, _lblErCost = null!;
@@ -90,6 +90,7 @@ namespace Polarity.Ui
         private GridPager _pager = null!;
 
         private List<PayrollPeriod> _periods = new();
+        private int? _pendingSelectPeriodId;
 
         public PayrollPage()
             : base("Payroll Management", "3-stage workflow (Compute -> Admin Approval -> Finance Release) with PH statutory deductions & loans.")
@@ -119,8 +120,8 @@ namespace Polarity.Ui
                 UiKit.SummaryCard("Workflow Status", out _lblStatus, out _, Theme.Warning)
             );
 
-            _cboView = UiKit.Combo(185);
-            _cboView.Items.AddRange(new object[] { "Payroll Periods", "Attendance Log", "Employee Loans", "Statutory Remittances" });
+            _cboView = UiKit.Combo(190);
+            _cboView.Items.AddRange(new object[] { "Payroll Periods", "All Branch Runs", "Attendance Log", "Employee Loans", "Statutory Remittances" });
             _cboView.SelectedIndex = 0;
             _cboView.SelectedIndexChanged += async (_, _) =>
             {
@@ -129,7 +130,8 @@ namespace Polarity.Ui
                 await LoadAsync();
             };
 
-            _cboPeriod = UiKit.Combo(290);
+            _cboPeriod = UiKit.Combo(385);
+            _cboPeriod.DropDownWidth = 460;
             _cboPeriod.SelectedIndexChanged += OnPeriodChanged;
             var btnPdf = UiKit.Button("Export PDF", ButtonKind.Secondary, 102, OnExportPdf);
 
@@ -162,19 +164,23 @@ namespace Polarity.Ui
             ShowLoading("Loading payroll…");
             try
             {
-                _periods = await _api.GetPeriodsAsync();
+                int? branchId = Session.ActiveBranchId;
+                _periods = await _api.GetPeriodsAsync(branchId);
                 _lblPeriods.Text = _periods.Count.ToString("#,##0");
 
                 _cboPeriod.SelectedIndexChanged -= OnPeriodChanged;
-                int prevId = _cboPeriod.SelectedIndex >= 0 && _cboPeriod.SelectedIndex < _periods.Count
-                    ? _periods[_cboPeriod.SelectedIndex].PayrollPeriodId : -1;
+                int targetId = _pendingSelectPeriodId ?? (_cboPeriod.SelectedIndex >= 0 && _cboPeriod.SelectedIndex < _periods.Count
+                    ? _periods[_cboPeriod.SelectedIndex].PayrollPeriodId : -1);
+                _pendingSelectPeriodId = null;
+
                 _cboPeriod.Items.Clear();
                 int selIdx = 0;
                 for (int i = 0; i < _periods.Count; i++)
                 {
                     var p = _periods[i];
-                    _cboPeriod.Items.Add($"{p.PeriodCode} ({p.StartDate:MMM dd}–{p.EndDate:MMM dd}) — {p.Status}");
-                    if (p.PayrollPeriodId == prevId) selIdx = i;
+                    string brTag = string.IsNullOrWhiteSpace(p.BranchName) ? "All Branches" : p.BranchName;
+                    _cboPeriod.Items.Add($"[{brTag}] {p.PeriodCode} ({p.StartDate:MMM dd}–{p.EndDate:MMM dd}) — {p.Status}");
+                    if (p.PayrollPeriodId == targetId) selIdx = i;
                 }
                 if (_cboPeriod.Items.Count > 0) _cboPeriod.SelectedIndex = selIdx;
                 _cboPeriod.SelectedIndexChanged += OnPeriodChanged;
@@ -183,12 +189,41 @@ namespace Polarity.Ui
                 {
                     RenderCurrent();
                 }
+                else if (_mode == PayrollViewMode.BranchRuns)
+                {
+                    DisablePeriodWorkflowButtons();
+                    ConfigureBranchRunsColumns();
+                    _lblPeriods.Text = _periods.Count.ToString("#,##0");
+                    _lblLatestGross.Text = Theme.Money(_periods.Sum(p => p.TotalGross));
+                    _lblErCost.Text = Theme.Money(_periods.Sum(p => p.TotalEmployerContributions));
+                    _lblLatestNet.Text = Theme.Money(_periods.Sum(p => p.TotalNet));
+                    _lblStatus.Text = $"{_periods.Count} Run(s)";
+                    _lblStatus.ForeColor = Theme.Gold;
+                    _lblStageBanner.Text = Session.ActiveBranchId.HasValue
+                        ? $"Showing all saved payroll runs for {Session.ActiveBranchName}. Click 'Open' to view payslips or process approval/release."
+                        : $"Showing all {_periods.Count} saved payroll run(s) across branches. Click 'Open' on any branch run to view payslips & workflow actions.";
+                    _pager.SetRows(_periods.Select(p => new object[]
+                    {
+                        p.PeriodCode,
+                        string.IsNullOrWhiteSpace(p.BranchName) ? "All Branches (Combined)" : p.BranchName,
+                        p.PayFrequency,
+                        p.StartDate.ToString("yyyy-MM-dd"),
+                        p.EndDate.ToString("yyyy-MM-dd"),
+                        p.Records.Count.ToString("#,##0"),
+                        Theme.Money(p.TotalGross),
+                        Theme.Money(p.TotalEmployerContributions),
+                        Theme.Money(p.TotalNet),
+                        p.Status,
+                        "Open"
+                    }).ToList(), _periods.Select(p => (object?)p).ToList());
+                    if (_periods.Count == 0) ShowEmpty("No payroll runs found. Click '+ Compute' to generate payroll."); else HideState();
+                }
                 else if (_mode == PayrollViewMode.Attendance)
                 {
                     DisablePeriodWorkflowButtons();
                     _lblStageBanner.Text = "Daily employee attendance log (Present, Half-Day, Leave, Overtime). Paid leave is credited toward payroll.";
                     ConfigureAttendanceColumns();
-                    var att = await _api.GetAttendanceAsync();
+                    var att = await _api.GetAttendanceAsync(branchId: branchId);
                     _pager.SetRows(att.Select(a => new object[]
                     {
                         a.WorkDate.ToString("yyyy-MM-dd"), a.EmployeeName, a.Status,
@@ -203,7 +238,7 @@ namespace Polarity.Ui
                     DisablePeriodWorkflowButtons();
                     _lblStageBanner.Text = "Authorized employee loans & cash advances. Remaining balances decrement automatically ONLY when payroll is Released.";
                     ConfigureLoanColumns();
-                    var loans = await _api.GetLoansAsync();
+                    var loans = await _api.GetLoansAsync(branchId: branchId);
                     _pager.SetRows(loans.Select(l => new object[]
                     {
                         l.LoanNumber, l.EmployeeName, l.LoanType,
@@ -218,7 +253,7 @@ namespace Polarity.Ui
                 {
                     DisablePeriodWorkflowButtons();
                     ConfigureRemittanceColumns();
-                    var rem = await _api.GetRemittanceReportAsync();
+                    var rem = await _api.GetRemittanceReportAsync(branchId: branchId);
                     _lblStageBanner.Text =
                         $"Statutory Remittances ({rem.PeriodCount} Released/Approved periods): SSS {Theme.Money(rem.TotalSssRemittance)}  |  PhilHealth {Theme.Money(rem.TotalPhilHealthRemittance)}  |  Pag-IBIG {Theme.Money(rem.TotalPagIbigRemittance)}  |  BIR WHT {Theme.Money(rem.TotalWithholdingTax)}";
                     _pager.SetRows(rem.Lines.Select(x => new object[]
@@ -269,17 +304,18 @@ namespace Polarity.Ui
             _btnRelease.Enabled = Session.CanReleaseFinance && (p.Status == PayrollStatus.PendingFinanceRelease || p.Status == PayrollStatus.Approved) && !isCreator;
             _btnDeleteDraft.Enabled = Session.IsAdminOrAbove && p.Status is PayrollStatus.Computed or PayrollStatus.Draft or PayrollStatus.Returned or PayrollStatus.Rejected;
 
+            string branchPrefix = string.IsNullOrWhiteSpace(p.BranchName) ? "All Branches" : p.BranchName;
             string stageMsg = p.Status switch
             {
-                PayrollStatus.Computed or PayrollStatus.Draft => $"Stage 1 (Prepared by {p.ComputedBy ?? "Manager"}): Ready to Submit for Administrator Approval.",
-                PayrollStatus.Returned => $"Returned by {p.ReturnedBy ?? "Admin"}: \"{p.ReturnRemarks}\". Review and Resubmit.",
-                PayrollStatus.Rejected => $"Rejected by {p.RejectedBy ?? "Admin"}: \"{p.RejectionReason}\".",
-                PayrollStatus.PendingAdminApproval => $"Stage 2 (Awaiting Administrator Review): Submitted by {p.SubmittedBy ?? "Manager"} on {p.SubmittedAt?.ToLocalTime():MMM dd HH:mm}.",
+                PayrollStatus.Computed or PayrollStatus.Draft => $"[{branchPrefix}] Stage 1 (Prepared by {p.ComputedBy ?? "Manager"}): Ready to Submit for Administrator Approval.",
+                PayrollStatus.Returned => $"[{branchPrefix}] Returned by {p.ReturnedBy ?? "Admin"}: \"{p.ReturnRemarks}\". Review and Resubmit.",
+                PayrollStatus.Rejected => $"[{branchPrefix}] Rejected by {p.RejectedBy ?? "Admin"}: \"{p.RejectionReason}\".",
+                PayrollStatus.PendingAdminApproval => $"[{branchPrefix}] Stage 2 (Awaiting Administrator Review): Submitted by {p.SubmittedBy ?? "Manager"} on {p.SubmittedAt?.ToLocalTime():MMM dd HH:mm}.",
                 PayrollStatus.PendingFinanceRelease or PayrollStatus.Approved => isCreator
-                    ? $"Stage 3 (Approved by {p.ApprovedBy}): Held for Finance Release by a SEPARATE Administrator / Finance Manager (Separation of Duties)."
-                    : $"Stage 3 (Approved by {p.ApprovedBy}): Ready for Finance Release & Disbursement.",
-                PayrollStatus.Released or PayrollStatus.Finalized => $"Released by {p.ReleasedBy ?? p.FinalizedBy} via {p.ReleasePaymentMethod ?? "Transfer"} (Ref: {p.ReleaseReference ?? "Recorded"}) — ER Contrib Company Expense: {Theme.Money(p.TotalEmployerContributions)}.",
-                _ => $"Status: {p.Status}"
+                    ? $"[{branchPrefix}] Stage 3 (Approved by {p.ApprovedBy}): Held for Finance Release by a SEPARATE Administrator / Finance Manager (Separation of Duties)."
+                    : $"[{branchPrefix}] Stage 3 (Approved by {p.ApprovedBy}): Ready for Finance Release & Disbursement.",
+                PayrollStatus.Released or PayrollStatus.Finalized => $"[{branchPrefix}] Released by {p.ReleasedBy ?? p.FinalizedBy} via {p.ReleasePaymentMethod ?? "Transfer"} (Ref: {p.ReleaseReference ?? "Recorded"}) — ER Contrib: {Theme.Money(p.TotalEmployerContributions)}.",
+                _ => $"[{branchPrefix}] Status: {p.Status}"
             };
             _lblStageBanner.Text = stageMsg;
 
@@ -296,6 +332,23 @@ namespace Polarity.Ui
             }).ToList(), p.Records.Select(r => (object?)(p, r)).ToList());
 
             HideState();
+        }
+
+        private void ConfigureBranchRunsColumns()
+        {
+            _grid.Columns.Clear();
+            _grid.Columns.Add("Code", "Period Code");
+            _grid.Columns.Add("Branch", "Branch");
+            _grid.Columns.Add("Freq", "Frequency");
+            _grid.Columns.Add("Start", "Start Date");
+            _grid.Columns.Add("End", "End Date");
+            _grid.Columns.Add("Emp", "Employees");
+            _grid.Columns.Add("Gross", "Gross Pay");
+            _grid.Columns.Add("Er", "ER Share");
+            _grid.Columns.Add("Net", "Net Pay");
+            _grid.Columns.Add("Status", "Status");
+            UiKit.ColorStatusColumn(_grid, "Status");
+            _grid.Columns.Add(UiKit.GridButton("Open", "Open", 78));
         }
 
         private void ConfigurePayrollColumns()
@@ -371,6 +424,14 @@ namespace Polarity.Ui
             {
                 PayslipPrinter.ShowPreview(this, item.Item1, item.Item2);
             }
+            else if (_mode == PayrollViewMode.BranchRuns && _grid.Columns[e.ColumnIndex].Name == "Open" &&
+                _grid.Rows[e.RowIndex].Tag is PayrollPeriod openPeriod)
+            {
+                _pendingSelectPeriodId = openPeriod.PayrollPeriodId;
+                _mode = PayrollViewMode.Periods;
+                _cboPeriod.Visible = true;
+                _cboView.SelectedIndex = 0;
+            }
             else if (_mode == PayrollViewMode.Loans && _grid.Columns[e.ColumnIndex].Name == "Action" &&
                 _grid.Rows[e.RowIndex].Tag is EmployeeLoan loan && loan.Status == "Active")
             {
@@ -385,9 +446,20 @@ namespace Polarity.Ui
             using var dlg = new ComputePeriodDialog(_opsApi);
             if (dlg.ShowDialog(this) == DialogResult.OK)
             {
-                _mode = PayrollViewMode.Periods;
-                _cboView.SelectedIndex = 0;
-                await LoadAsync();
+                _pendingSelectPeriodId = dlg.CreatedPeriodId;
+                if (dlg.CreatedMultiple)
+                {
+                    _mode = PayrollViewMode.BranchRuns;
+                    _cboPeriod.Visible = false;
+                    _cboView.SelectedIndex = 1;
+                }
+                else
+                {
+                    _mode = PayrollViewMode.Periods;
+                    _cboPeriod.Visible = true;
+                    if (_cboView.SelectedIndex != 0) _cboView.SelectedIndex = 0;
+                    else await LoadAsync();
+                }
             }
         }
 
@@ -481,8 +553,10 @@ namespace Polarity.Ui
             private readonly DateTimePicker _start = UiKit.DatePicker(185);
             private readonly DateTimePicker _end = UiKit.DatePicker(185);
             private sealed record BrOpt(int? Id, string Label) { public override string ToString() => Label; }
+            public int? CreatedPeriodId { get; private set; }
+            public bool CreatedMultiple { get; private set; }
 
-            public ComputePeriodDialog(OperationsApiService ops) : base("Compute Payroll Run", 470, 360)
+            public ComputePeriodDialog(OperationsApiService ops) : base("Compute Payroll Run", 525, 365)
             {
                 _ops = ops;
                 _cboFreq.Items.AddRange(new object[] { "Biweekly", "SemiMonthly", "Monthly" });
@@ -495,13 +569,13 @@ namespace Polarity.Ui
                 _start.ValueChanged += (_, _) => SyncEndDate();
 
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-                var r1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+                var r1 = new FlowLayoutPanel { Width = 470, Height = 66, Margin = Padding.Empty, WrapContents = false };
                 r1.Controls.Add(UiKit.Field("Pay Frequency", _cboFreq, 185));
-                r1.Controls.Add(UiKit.Field("Branch Scope", _cboBranch, 185));
+                r1.Controls.Add(UiKit.Field("Branch Scope", _cboBranch, 240));
 
-                var r2 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+                var r2 = new FlowLayoutPanel { Width = 470, Height = 66, Margin = Padding.Empty, WrapContents = false };
                 r2.Controls.Add(UiKit.Field("Start Date", _start, 185));
-                r2.Controls.Add(UiKit.Field("End Date", _end, 185));
+                r2.Controls.Add(UiKit.Field("End Date", _end, 240));
 
                 stack.Controls.Add(r1);
                 stack.Controls.Add(r2);
@@ -514,7 +588,19 @@ namespace Polarity.Ui
                     {
                         var freq = _cboFreq.SelectedItem?.ToString() ?? "Biweekly";
                         var branchId = (_cboBranch.SelectedItem as BrOpt)?.Id;
-                        await _api.ComputePeriodAsync(_start.Value, _end.Value, freq, branchId);
+                        if (branchId == -1)
+                        {
+                            var batch = await _api.ComputeAllBranchPeriodsAsync(_start.Value, _end.Value, freq);
+                            CreatedPeriodId = batch.Periods.FirstOrDefault()?.PayrollPeriodId;
+                            CreatedMultiple = batch.Count > 1;
+                            Dialogs.Info(this, batch.Message, "Payroll Computed");
+                        }
+                        else
+                        {
+                            var created = await _api.ComputePeriodAsync(_start.Value, _end.Value, freq, branchId);
+                            CreatedPeriodId = created.PayrollPeriodId;
+                            CreatedMultiple = false;
+                        }
                         DialogResult = DialogResult.OK;
                     }
                     catch (Exception ex) { Dialogs.Error(this, "Unable to compute payroll.", ex); }
@@ -524,16 +610,22 @@ namespace Polarity.Ui
 
                 Load += async (_, _) =>
                 {
-                    _cboBranch.Items.Add(new BrOpt(null, "All Branches"));
-                    if (Session.IsModuleEnabled(ErpModules.Branches))
+                    bool hasBranches = Session.IsModuleEnabled(ErpModules.Branches);
+                    if (hasBranches)
                     {
+                        _cboBranch.Items.Add(new BrOpt(-1, "All Active Branches (1 Run Per Branch)"));
                         try
                         {
                             var brs = await _ops.GetBranchesAsync();
-                            foreach (var b in brs.Where(x => x.IsActive))
-                                _cboBranch.Items.Add(new BrOpt(b.BranchId, $"{b.BranchCode} — {b.BranchName}"));
+                            foreach (var b in brs.Where(x => x.IsActive).OrderByDescending(x => x.IsHeadOffice).ThenBy(x => x.BranchId))
+                                _cboBranch.Items.Add(new BrOpt(b.BranchId, b.IsHeadOffice ? $"{b.BranchCode} — {b.BranchName} (Main)" : $"{b.BranchCode} — {b.BranchName}"));
                         }
                         catch { }
+                        _cboBranch.Items.Add(new BrOpt(null, "Company-Wide (Combined Run)"));
+                    }
+                    else
+                    {
+                        _cboBranch.Items.Add(new BrOpt(null, "All Employees"));
                     }
                     _cboBranch.SelectedIndex = 0;
                     if (Session.ActiveBranchId.HasValue)
@@ -800,9 +892,13 @@ namespace Polarity.Ui
 
                 Load += async (_, _) =>
                 {
-                    var emps = await _hr.GetEmployeesAsync(activeOnly: true);
-                    foreach (var emp in emps) _cboEmp.Items.Add(new EmpOpt(emp.EmployeeId, $"{emp.FullName} ({emp.EmployeeCode})"));
-                    if (_cboEmp.Items.Count > 0) _cboEmp.SelectedIndex = 0;
+                    try
+                    {
+                        var emps = await _hr.GetEmployeesAsync(activeOnly: true);
+                        foreach (var emp in emps) _cboEmp.Items.Add(new EmpOpt(emp.EmployeeId, $"{emp.FullName} ({emp.EmployeeCode})"));
+                        if (_cboEmp.Items.Count > 0) _cboEmp.SelectedIndex = 0;
+                    }
+                    catch (Exception ex) { Dialogs.Error(this, "Unable to load employees.", ex); }
                 };
             }
         }
@@ -847,9 +943,13 @@ namespace Polarity.Ui
 
                 Load += async (_, _) =>
                 {
-                    var emps = await _hr.GetEmployeesAsync(activeOnly: true);
-                    foreach (var emp in emps) _cboEmp.Items.Add(new EmpOpt(emp.EmployeeId, $"{emp.FullName} ({emp.EmployeeCode})"));
-                    if (_cboEmp.Items.Count > 0) _cboEmp.SelectedIndex = 0;
+                    try
+                    {
+                        var emps = await _hr.GetEmployeesAsync(activeOnly: true);
+                        foreach (var emp in emps) _cboEmp.Items.Add(new EmpOpt(emp.EmployeeId, $"{emp.FullName} ({emp.EmployeeCode})"));
+                        if (_cboEmp.Items.Count > 0) _cboEmp.SelectedIndex = 0;
+                    }
+                    catch (Exception ex) { Dialogs.Error(this, "Unable to load employees.", ex); }
                 };
             }
 

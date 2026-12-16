@@ -66,7 +66,7 @@ namespace Polarity
                 BackColor = Theme.Sidebar
             };
 
-            AddNav(navStack, "dashboard", "▦ Dashboard & BI");
+            AddNav(navStack, "dashboard", "▦ Dashboard");
             AddNav(navStack, "companies", "◈ Companies");
             AddNav(navStack, "subscriptions", "₱ Subscriptions");
             AddNav(navStack, "modules", "❖ Tenant Modules");
@@ -146,9 +146,12 @@ namespace Polarity
                     Dialogs.Warn(this, "Cloud Master backup server is unreachable right now. Local data is unaffected.");
                     return;
                 }
+                string autoLine = st.AutoSyncEnabled
+                    ? $"\nAuto-Backup: Active (Every {st.AutoSyncIntervalMinutes} min)" + (!string.IsNullOrWhiteSpace(st.AutoSyncStatusMessage) ? $" — {st.AutoSyncStatusMessage}" : "")
+                    : "\nAuto-Backup: Disabled";
                 if (!Dialogs.Confirm(
                         this,
-                        $"Back up local Master DB ({st.PrimaryDatabase}) to cloud ({st.CloudDatabase} on {st.CloudServer})?\nCloud tenant connection mappings will be preserved.",
+                        $"Back up local Master DB ({st.PrimaryDatabase}) to cloud ({st.CloudDatabase} on {st.CloudServer})?\nCloud tenant connection mappings will be preserved.{autoLine}",
                         "Sync Master DB to Cloud"))
                 {
                     return;
@@ -735,7 +738,7 @@ namespace Polarity
         private readonly GridPager _pager;
 
         public PlatformUsersAdminPage()
-            : base("Platform Users", "View, create, edit, and reset passwords for user accounts across all companies.")
+            : base("Platform Users", "Manage company Administrators and platform Super Admins across organizations (Managers and Staff are managed inside each tenant).")
         {
             AddActions(
                 UiKit.Button("+ Create User", ButtonKind.Primary, 140, OnCreateUser),
@@ -822,8 +825,22 @@ namespace Polarity
             {
                 _editing = editing;
                 _pw.UseSystemPasswordChar = true;
-                _role.Items.AddRange(AppRoles.All);
-                _role.SelectedItem = editing?.Roles.FirstOrDefault() ?? AppRoles.Administrator;
+                _role.Items.AddRange(new object[] { AppRoles.Administrator, AppRoles.SuperAdmin });
+                string initialRole = editing?.Roles.FirstOrDefault() ?? AppRoles.Administrator;
+                _role.SelectedItem = initialRole is AppRoles.Administrator or AppRoles.SuperAdmin ? initialRole : AppRoles.Administrator;
+                _role.SelectedIndexChanged += (_, _) =>
+                {
+                    if (_company.Items.Count == 0) return;
+                    bool isSa = string.Equals(_role.SelectedItem?.ToString(), AppRoles.SuperAdmin, StringComparison.OrdinalIgnoreCase);
+                    if (isSa)
+                    {
+                        _company.SelectedIndex = 0;
+                    }
+                    else if ((_company.SelectedItem as CompOpt)?.Id == null && _company.Items.Count > 1)
+                    {
+                        _company.SelectedIndex = 1;
+                    }
+                };
 
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
                 stack.Controls.Add(UiKit.Field("Full Name *", _name, 400));

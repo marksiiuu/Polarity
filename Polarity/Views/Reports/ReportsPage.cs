@@ -222,6 +222,11 @@ namespace Polarity.Ui
 
         public override async Task LoadAsync()
         {
+            if (_dtFrom.Value.Date > _dtTo.Value.Date)
+            {
+                Dialogs.Warn(this, "'From' date cannot be later than 'To' date.");
+                return;
+            }
             var opt = _cboType.SelectedItem as ReportTypeOpt ?? new ReportTypeOpt("sales", "Sales Report");
             ShowLoading($"Generating {opt.Label}…");
             try

@@ -10,6 +10,7 @@ namespace Polarity.Ui
     {
         private readonly OperationsApiService _api = new();
         private readonly InventoryApiService _invApi = new();
+        private readonly Func<Task>? _onBranchesChanged;
         private enum BranchViewMode { Directory, Summary, BranchStock }
 
         private BranchViewMode _mode = BranchViewMode.Summary;
@@ -24,9 +25,10 @@ namespace Polarity.Ui
 
         private sealed record BranchOpt(int? Id, string Label) { public override string ToString() => Label; }
 
-        public BranchManagementPage()
+        public BranchManagementPage(Func<Task>? onBranchesChanged = null)
             : base("Branch Management", "Manage branches, operational KPIs, stock allocation, and inter-branch transfers.")
         {
+            _onBranchesChanged = onBranchesChanged;
             var btnAdd = UiKit.Button("+ Add Branch", ButtonKind.Primary, 130, OnAdd);
             var btnTransfer = UiKit.Button("⇄ Transfer / Restock", ButtonKind.Secondary, 165, OnTransferStock);
             var btnSupply = UiKit.Button("+ Supplier to Branch", ButtonKind.Secondary, 175, OnSupplyFromSupplier);
@@ -38,7 +40,11 @@ namespace Polarity.Ui
                 btnAdd,
                 btnTransfer,
                 btnSupply,
-                UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
+                UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) =>
+                {
+                    await LoadAsync();
+                    if (_onBranchesChanged != null) await _onBranchesChanged();
+                })
             );
 
             SetCards(
@@ -106,15 +112,20 @@ namespace Polarity.Ui
 
                 if (_mode == BranchViewMode.Directory)
                 {
-                    _pager.SetRows(_branches.Select(b => new object[]
+                    bool canEdit = Session.IsAdminOrAbove;
+                    _pager.SetRows(_branches.Select(b =>
                     {
-                        b.BranchCode,
-                        b.BranchName + (b.IsHeadOffice ? " (Main Branch)" : ""),
-                        b.ManagerName ?? "—",
-                        b.Address ?? "—",
-                        b.ContactNumber ?? "—",
-                        b.IsActive ? "Active" : "Inactive",
-                        "Edit"
+                        var cols = new List<object>
+                        {
+                            b.BranchCode,
+                            b.BranchName + (b.IsHeadOffice ? " (Main Branch)" : ""),
+                            b.ManagerName ?? "—",
+                            b.Address ?? "—",
+                            b.ContactNumber ?? "—",
+                            b.IsActive ? "Active" : "Inactive"
+                        };
+                        if (canEdit) cols.Add("Edit");
+                        return cols.ToArray();
                     }).ToList(), _branches.Select(b => (object?)b).ToList());
                     if (_branches.Count == 0) ShowEmpty("No branches configured yet. Click '+ Add Branch' to add one."); else HideState();
                 }
@@ -167,7 +178,8 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Phone", "Contact");
                 _grid.Columns.Add("Status", "Status");
                 UiKit.ColorStatusColumn(_grid, "Status");
-                _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 70));
+                if (Session.IsAdminOrAbove)
+                    _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 70));
             }
             else if (_mode == BranchViewMode.Summary)
             {
@@ -198,7 +210,11 @@ namespace Polarity.Ui
         private async void OnAdd(object? sender, EventArgs e)
         {
             using var dlg = new BranchDialog();
-            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                await LoadAsync();
+                if (_onBranchesChanged != null) await _onBranchesChanged();
+            }
         }
 
         private async void OnTransferStock(object? sender, EventArgs e)
@@ -217,10 +233,14 @@ namespace Polarity.Ui
 
         private async void OnGridClick(object? sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0 || _mode != BranchViewMode.Directory || _grid.Columns[e.ColumnIndex].Name != "Edit") return;
+            if (e.RowIndex < 0 || !Session.IsAdminOrAbove || _mode != BranchViewMode.Directory || _grid.Columns[e.ColumnIndex].Name != "Edit") return;
             if (_grid.Rows[e.RowIndex].Tag is not Branch b) return;
             using var dlg = new BranchDialog(b);
-            if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+            {
+                await LoadAsync();
+                if (_onBranchesChanged != null) await _onBranchesChanged();
+            }
         }
     }
 
@@ -248,16 +268,23 @@ namespace Polarity.Ui
         private readonly TextBox _txtNotes = UiKit.TextBox("Transfer reason / dispatch note", 430);
         private readonly Button _save;
         private bool _ready;
+        private bool _availLoading;
+        private bool _availError;
+        private bool _lookupFailed;
+        private int _availSeq;
+        private OperationsApiService.BranchAvailableStockDto? _stockInfo;
 
         private sealed record BranchOpt(int Id, string Name) { public override string ToString() => Name; }
         private sealed record ProdOpt(int Id, string Name) { public override string ToString() => Name; }
 
         public TransferBranchStockDialog(OperationsApiService api, InventoryApiService invApi, List<Branch> branches, int? preferredDestBranchId = null)
-            : base("Transfer / Restock Branch Stock", 500, 585)
+            : base("Transfer / Restock Branch Stock", 500, 600)
         {
             _api = api;
             _invApi = invApi;
             _dtSched.Value = DateTime.Today.AddDays(1);
+            _lblAvail.MaximumSize = new Size(430, 0);
+            _lblAvail.AutoSize = true;
 
             var activeBranches = branches.Where(x => x.IsActive)
                 .OrderByDescending(x => x.IsHeadOffice)
@@ -280,7 +307,12 @@ namespace Polarity.Ui
                 int found = activeBranches.FindIndex(b => b.BranchId == preferredDestBranchId.Value);
                 if (found >= 0) destIdx = found;
             }
-            if (_cboTo.Items.Count > 0) _cboTo.SelectedIndex = destIdx;
+            if (_cboTo.Items.Count > 0)
+            {
+                _cboTo.SelectedIndex = destIdx;
+                if (_cboFrom.SelectedItem is BranchOpt fromOpt && _cboTo.SelectedItem is BranchOpt toOpt && fromOpt.Id == toOpt.Id && _cboTo.Items.Count > 1)
+                    _cboTo.SelectedIndex = destIdx == 0 ? 1 : 0;
+            }
 
             _cboDriver.Items.Add("Unassigned");
             _cboDriver.SelectedIndex = 0;
@@ -321,8 +353,8 @@ namespace Polarity.Ui
                 {
                     var pTask = _invApi.GetProductsAsync();
                     var eTask = _hrApi.GetEmployeesAsync(activeOnly: true);
-                    await Task.WhenAll(pTask);
-                    foreach (var p in pTask.Result.Where(x => x.IsActive).OrderBy(x => x.ProductName))
+                    var products = await pTask;
+                    foreach (var p in products.Where(x => x.IsActive).OrderBy(x => x.ProductName))
                         _cboProduct.Items.Add(new ProdOpt(p.ProductId, $"{p.ProductCode} — {p.ProductName}"));
                     try
                     {
@@ -331,10 +363,24 @@ namespace Polarity.Ui
                     }
                     catch { }
                     _ready = true;
-                    if (_cboProduct.Items.Count > 0) _cboProduct.SelectedIndex = 0;
-                    await RefreshAvailabilityAsync();
+                    if (_cboProduct.Items.Count > 0)
+                    {
+                        _cboProduct.SelectedIndex = 0;
+                        await RefreshAvailabilityAsync();
+                    }
+                    else
+                    {
+                        _lblAvail.Text = "No active products found to transfer.";
+                        _lblAvail.ForeColor = Theme.Danger;
+                    }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    _lookupFailed = true;
+                    _lblAvail.Text = "Unable to load products. Check server connection and reopen.";
+                    _lblAvail.ForeColor = Theme.Danger;
+                    Dialogs.Error(this, "Unable to load products for stock transfer.", ex);
+                }
             };
         }
 
@@ -342,21 +388,63 @@ namespace Polarity.Ui
         {
             if (!_ready || _cboFrom.SelectedItem is not BranchOpt from || _cboProduct.SelectedItem is not ProdOpt prod)
                 return;
+
+            int seq = ++_availSeq;
+            _availLoading = true;
+            _availError = false;
+            _stockInfo = null;
+            _lblAvail.Text = $"Checking stock at {from.Name}…";
+            _lblAvail.ForeColor = Theme.Muted;
+
             try
             {
-                decimal avail = await _api.GetAvailableSourceStockAsync(from.Id, prod.Id);
-                _lblAvail.Text = $"Available at source ({from.Name}): {avail:0.##} units";
-                _lblAvail.ForeColor = avail > 0 ? Theme.Success : Theme.Danger;
+                var info = await _api.GetSourceStockInfoAsync(from.Id, prod.Id);
+                if (seq != _availSeq) return;
+                _stockInfo = info;
+
+                if (info.AvailableQuantity <= 0m)
+                {
+                    string extra = info.ReservedOutQuantity > 0m
+                        ? $" (On hand: {info.OnHandQuantity:0.##}, Reserved in deliveries: {info.ReservedOutQuantity:0.##})"
+                        : (from.Id > 0 && info.UnallocatedWarehouseQuantity > 0m
+                            ? $" — Warehouse pool has {info.UnallocatedWarehouseQuantity:0.##} unallocated units"
+                            : "");
+                    _lblAvail.Text = $"Cannot move: 0 units available at {from.Name}{extra}";
+                    _lblAvail.ForeColor = Theme.Danger;
+                }
+                else if (info.ReorderLevel > 0m && info.AvailableQuantity <= info.ReorderLevel)
+                {
+                    string resTag = info.ReservedOutQuantity > 0m ? $" ({info.ReservedOutQuantity:0.##} reserved)" : "";
+                    _lblAvail.Text = $"Available at {from.Name}: {info.AvailableQuantity:0.##} units{resTag}  •  LOW STOCK (Reorder: {info.ReorderLevel:0.##})";
+                    _lblAvail.ForeColor = Theme.Warning;
+                }
+                else
+                {
+                    string resTag = info.ReservedOutQuantity > 0m ? $" ({info.ReservedOutQuantity:0.##} reserved in deliveries)" : "";
+                    _lblAvail.Text = $"Available at {from.Name}: {info.AvailableQuantity:0.##} units{resTag}";
+                    _lblAvail.ForeColor = Theme.Success;
+                }
             }
             catch
             {
-                _lblAvail.Text = "Available at source: unable to check";
-                _lblAvail.ForeColor = Theme.Muted;
+                if (seq != _availSeq) return;
+                _availError = true;
+                _lblAvail.Text = "Unable to check stock at source. Change selection or verify server connection.";
+                _lblAvail.ForeColor = Theme.Danger;
+            }
+            finally
+            {
+                if (seq == _availSeq) _availLoading = false;
             }
         }
 
         private async void OnSave(object? sender, EventArgs e)
         {
+            if (_lookupFailed)
+            {
+                Dialogs.Warn(this, "Product lookups failed to load. Close and reopen this dialog once the server is reachable.");
+                return;
+            }
             if (_cboFrom.SelectedItem is not BranchOpt from || _cboTo.SelectedItem is not BranchOpt to)
             {
                 Dialogs.Warn(this, "Select valid source and destination branches.");
@@ -372,18 +460,73 @@ namespace Polarity.Ui
                 Dialogs.Warn(this, "Select a product to transfer.");
                 return;
             }
+            if (!UiKit.TryCommitNumber(_numQty, "Transfer Quantity", out decimal qty, this))
+                return;
+            if (qty <= 0m)
+            {
+                Dialogs.Warn(this, "Transfer quantity must be greater than zero.");
+                return;
+            }
+            if (_availLoading)
+            {
+                Dialogs.Warn(this, "Please wait a moment while source stock availability is still loading.");
+                return;
+            }
+            if (_availError || _stockInfo == null)
+            {
+                await RefreshAvailabilityAsync();
+                if (_availError || _stockInfo == null)
+                {
+                    Dialogs.Warn(this, "Could not verify available stock at the source branch. Check server connectivity and try again.");
+                    return;
+                }
+            }
+
+            if (_stockInfo.AvailableQuantity <= 0m)
+            {
+                string extra = _stockInfo.ReservedOutQuantity > 0m
+                    ? $" ({_stockInfo.OnHandQuantity:0.##} on hand, {_stockInfo.ReservedOutQuantity:0.##} reserved by pending/in-transit deliveries)"
+                    : (from.Id > 0 && _stockInfo.UnallocatedWarehouseQuantity > 0m
+                        ? $"\n\nTip: Switch Source to 'Unallocated / Main Warehouse' ({_stockInfo.UnallocatedWarehouseQuantity:0.##} units available)."
+                        : "");
+                Dialogs.Warn(this, $"Cannot move '{prod.Name}' because available stock at '{from.Name}' is 0{extra}.", "Insufficient / Low Stock");
+                return;
+            }
+
+            if (qty > _stockInfo.AvailableQuantity)
+            {
+                string extra = _stockInfo.ReservedOutQuantity > 0m
+                    ? $"\n({_stockInfo.ReservedOutQuantity:0.##} unit(s) are currently reserved in pending/in-transit deliveries.)"
+                    : "";
+                Dialogs.Warn(this,
+                    $"Cannot move {qty:0.##} unit(s) of '{prod.Name}' from '{from.Name}' because stock is too low.\n\nAvailable unreserved stock: {_stockInfo.AvailableQuantity:0.##} unit(s).{extra}",
+                    "Insufficient / Low Stock");
+                return;
+            }
+
+            if (_stockInfo.ReorderLevel > 0m && (_stockInfo.AvailableQuantity - qty) <= _stockInfo.ReorderLevel)
+            {
+                decimal remaining = _stockInfo.AvailableQuantity - qty;
+                if (!Dialogs.Confirm(this,
+                    $"Low Stock Warning: Moving {qty:0.##} unit(s) of '{prod.Name}' will leave '{from.Name}' with {remaining:0.##} unit(s) (Reorder level: {_stockInfo.ReorderLevel:0.##}).\n\nDo you still want to proceed?",
+                    "Low Stock Warning"))
+                {
+                    return;
+                }
+            }
+
             _save.Enabled = false;
             try
             {
                 string? driver = _cboDriver.SelectedIndex <= 0 ? null : _cboDriver.SelectedItem?.ToString();
                 var res = await _api.TransferBranchStockAsync(
-                    from.Id, to.Id, prod.Id, _numQty.Value, _txtNotes.Text.Trim(),
+                    from.Id, to.Id, prod.Id, qty, _txtNotes.Text.Trim(),
                     viaDelivery: _chkViaDelivery.Checked,
                     assignedPersonnel: driver,
                     scheduledDate: _dtSched.Value.Date.AddHours(12));
                 Dialogs.Info(this, !string.IsNullOrWhiteSpace(res.Message)
                     ? res.Message
-                    : $"Transferred {_numQty.Value:0.##} units from {from.Name} to {to.Name}.");
+                    : $"Transferred {qty:0.##} units from {from.Name} to {to.Name}.");
                 DialogResult = DialogResult.OK;
             }
             catch (Exception ex) { Dialogs.Error(this, "Unable to transfer stock.", ex); }
@@ -546,6 +689,15 @@ namespace Polarity.Ui
                 Dialogs.Warn(this, "Select a product.");
                 return;
             }
+            if (!UiKit.TryCommitNumber(_numQty, "Quantity", out decimal supQty, this) ||
+                !UiKit.TryCommitNumber(_numCost, "Unit Cost", out decimal unitCost, this) ||
+                !UiKit.TryCommitNumber(_numExtra, "Additional Cost", out decimal extraCost, this))
+                return;
+            if (supQty <= 0m)
+            {
+                Dialogs.Warn(this, "Supply quantity must be greater than zero.");
+                return;
+            }
 
             _save.Enabled = false;
             try
@@ -556,9 +708,9 @@ namespace Polarity.Ui
                     SupplierId = sup.Id,
                     ProductId = prod.Product.ProductId,
                     ToBranchId = br.Id,
-                    Quantity = _numQty.Value,
-                    UnitCost = _numCost.Value,
-                    AdditionalAcquisitionCost = _numExtra.Value,
+                    Quantity = supQty,
+                    UnitCost = unitCost,
+                    AdditionalAcquisitionCost = extraCost,
                     TaxClassification = _cboTaxClass.SelectedItem?.ToString() ?? TaxClassifications.Vatable,
                     IsTaxInclusive = _chkVatIncl.Checked,
                     ReceiveImmediately = _chkReceiveNow.Checked,

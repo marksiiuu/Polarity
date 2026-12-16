@@ -43,6 +43,10 @@ namespace Polarity.api.Controllers
             _logger = logger;
         }
 
+        private static bool IsPlatformUserRole(string? role) =>
+            string.Equals(role, Roles.Administrator, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(role, Roles.SuperAdmin, StringComparison.OrdinalIgnoreCase);
+
         [HttpGet("users")]
         [Authorize(Policy = Policies.AdminOrAbove)]
         public async Task<IActionResult> GetUsers()
@@ -66,6 +70,14 @@ namespace Polarity.api.Controllers
                 select new { ur.UserId, r.Name }).ToListAsync();
             var roleMap = rolePairs.GroupBy(x => x.UserId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.Name ?? "").Where(x => x != "").ToArray());
+
+            if (isSuperAdmin)
+            {
+                users = users
+                    .Where(u => roleMap.TryGetValue(u.Id, out var rls) && rls.Any(IsPlatformUserRole))
+                    .ToList();
+                userIds = users.Select(u => u.Id).ToList();
+            }
 
             var branchPairs = await _masterDb.UserClaims.AsNoTracking()
                 .Where(c => userIds.Contains(c.UserId) && (c.ClaimType == "Branch" || c.ClaimType == "CanReleaseFinance"))
@@ -167,6 +179,8 @@ namespace Polarity.api.Controllers
             bool isSuperAdmin = User.IsInRole(Roles.SuperAdmin);
             if (!isSuperAdmin && req.Role == Roles.SuperAdmin)
                 throw new BusinessRuleException("Only a Super Admin can assign the Super Admin role.", 403);
+            if (isSuperAdmin && !IsPlatformUserRole(req.Role))
+                throw new BusinessRuleException("Super Admin Platform Users can only create Administrator or Super Admin accounts. Create Manager or Staff users inside each tenant.", 403);
 
             int.TryParse(User.FindFirst("CompanyId")?.Value, out int callerCompanyId);
             if (!isSuperAdmin && callerCompanyId <= 0)
@@ -204,8 +218,11 @@ namespace Polarity.api.Controllers
             if (!string.IsNullOrWhiteSpace(req.Branch) && companyId.HasValue)
             {
                 await using var bdb = await _tenantFactory.CreateAsync(companyId.Value);
+                string brKey = req.Branch.Trim();
                 var br = await bdb.Branches.AsNoTracking()
-                    .FirstOrDefaultAsync(b => b.BranchName == req.Branch.Trim() || b.BranchCode == req.Branch.Trim());
+                    .FirstOrDefaultAsync(b => b.BranchName == brKey || b.BranchCode == brKey);
+                if (br == null && brKey.Equals("Main Branch", StringComparison.OrdinalIgnoreCase))
+                    br = await bdb.Branches.AsNoTracking().OrderByDescending(b => b.IsHeadOffice).ThenBy(b => b.BranchId).FirstOrDefaultAsync();
                 resolvedBranchId = br?.BranchId;
             }
 
@@ -278,10 +295,14 @@ namespace Polarity.api.Controllers
             var currentRoles = await _userManager.GetRolesAsync(user);
             if (!isSuperAdmin && currentRoles.Contains(Roles.SuperAdmin))
                 throw new BusinessRuleException("You do not have permission to modify a Super Admin account.", 403);
+            if (isSuperAdmin && currentRoles.Count > 0 && !currentRoles.Any(IsPlatformUserRole))
+                throw new BusinessRuleException("Super Admin Platform Users only manages Administrator and Super Admin accounts.", 403);
 
             if (!Roles.All.Contains(req.Role)) throw new BusinessRuleException("Invalid role specified.");
             if (!isSuperAdmin && req.Role == Roles.SuperAdmin)
                 throw new BusinessRuleException("Only a Super Admin can assign the Super Admin role.", 403);
+            if (isSuperAdmin && !IsPlatformUserRole(req.Role))
+                throw new BusinessRuleException("Super Admin Platform Users only assigns Administrator or Super Admin roles.", 403);
 
             string? callerId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (string.Equals(callerId, user.Id, StringComparison.OrdinalIgnoreCase) && !req.IsActive)
@@ -313,8 +334,11 @@ namespace Polarity.api.Controllers
                 if (user.CompanyId.HasValue)
                 {
                     await using var bdb = await _tenantFactory.CreateAsync(user.CompanyId.Value);
+                    string brKey = req.Branch.Trim();
                     var br = await bdb.Branches.AsNoTracking()
-                        .FirstOrDefaultAsync(b => b.BranchName == req.Branch.Trim() || b.BranchCode == req.Branch.Trim());
+                        .FirstOrDefaultAsync(b => b.BranchName == brKey || b.BranchCode == brKey);
+                    if (br == null && brKey.Equals("Main Branch", StringComparison.OrdinalIgnoreCase))
+                        br = await bdb.Branches.AsNoTracking().OrderByDescending(b => b.IsHeadOffice).ThenBy(b => b.BranchId).FirstOrDefaultAsync();
                     if (br != null)
                     {
                         resolvedBranchId = br.BranchId;
@@ -364,6 +388,12 @@ namespace Polarity.api.Controllers
             int.TryParse(User.FindFirst("CompanyId")?.Value, out int callerCompanyId);
             if (!isSuperAdmin && user.CompanyId != callerCompanyId)
                 throw new BusinessRuleException("You can only reset passwords for users in your own company.", 403);
+            if (isSuperAdmin)
+            {
+                var targetRoles = await _userManager.GetRolesAsync(user);
+                if (targetRoles.Count > 0 && !targetRoles.Any(IsPlatformUserRole))
+                    throw new BusinessRuleException("Super Admin Platform Users only resets passwords for Administrator or Super Admin accounts.", 403);
+            }
 
             var token = await _userManager.GeneratePasswordResetTokenAsync(user);
             var res = await _userManager.ResetPasswordAsync(user, token, req.NewPassword);

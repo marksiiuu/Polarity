@@ -137,7 +137,7 @@ namespace Polarity.Ui
                 new("ADMINISTRATION", new List<NavItem>
                 {
                     new("users", "⚙", "User Management", new[] { AppRoles.Administrator }),
-                    new("branches", "◈", "Branch Management", new[] { AppRoles.Administrator }),
+                    new("branches", "◈", "Branch Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
                     new("reports", "◩", "Reports"),
                     new("backup", "◪", "Backup and Restore", new[] { AppRoles.Administrator }),
                     new("settings", "☰", "Settings", new[] { AppRoles.Administrator })

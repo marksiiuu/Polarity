@@ -11,6 +11,10 @@ namespace Polarity.domain.contracts
         public bool? CloudReachable { get; set; }
         public DateTime? LastSyncedAtUtc { get; set; }
         public string? LastSyncedSummary { get; set; }
+        public bool AutoSyncEnabled { get; set; }
+        public int AutoSyncIntervalMinutes { get; set; } = 5;
+        public bool AutoSyncInProgress { get; set; }
+        public string? AutoSyncStatusMessage { get; set; }
     }
 
     public class CloudBackupSyncResultDto

@@ -187,6 +187,29 @@ namespace Polarity.Services
                         if (doc.RootElement.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String &&
                             !string.IsNullOrWhiteSpace(d.GetString()))
                             message = d.GetString()!;
+                        else if (doc.RootElement.TryGetProperty("errors", out var errs) && errs.ValueKind == JsonValueKind.Object)
+                        {
+                            var lines = new List<string>();
+                            foreach (var prop in errs.EnumerateObject())
+                            {
+                                if (prop.Value.ValueKind == JsonValueKind.Array)
+                                {
+                                    foreach (var item in prop.Value.EnumerateArray())
+                                    {
+                                        var s = item.GetString();
+                                        if (!string.IsNullOrWhiteSpace(s)) lines.Add(s);
+                                    }
+                                }
+                            }
+                            if (lines.Count > 0)
+                                message = string.Join(" ", lines);
+                            else if (doc.RootElement.TryGetProperty("title", out var tFallback) && tFallback.ValueKind == JsonValueKind.String &&
+                                !string.IsNullOrWhiteSpace(tFallback.GetString()))
+                                message = tFallback.GetString()!;
+                        }
+                        else if (doc.RootElement.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(m.GetString()))
+                            message = m.GetString()!;
                         else if (doc.RootElement.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String &&
                             !string.IsNullOrWhiteSpace(t.GetString()) && (int)res.StatusCode != 403)
                             message = t.GetString()!;

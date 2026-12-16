@@ -100,10 +100,15 @@ namespace Polarity.Ui
             {
                 if (Session.IsModuleEnabled(ErpModules.Branches))
                 {
-                    var branches = await _api.GetBranchesAsync();
-                    foreach (var b in branches.Where(x => x.IsActive))
-                        if (!_cboBranch.Items.Contains(b.BranchName))
+                    var branches = (await _api.GetBranchesAsync()).Where(x => x.IsActive)
+                        .OrderByDescending(x => x.IsHeadOffice).ThenBy(x => x.BranchId).ToList();
+                    if (branches.Count > 0)
+                    {
+                        _cboBranch.Items.Clear();
+                        foreach (var b in branches)
                             _cboBranch.Items.Add(b.BranchName);
+                        _cboBranch.SelectedIndex = 0;
+                    }
                 }
                 if (_editing?.Branch != null && _cboBranch.Items.Contains(_editing.Branch))
                     _cboBranch.SelectedItem = _editing.Branch;

@@ -171,6 +171,40 @@ namespace Polarity.Ui
             };
         }
 
+        /// <summary>
+        /// Ensures a NumericUpDown has valid non-empty text committed before reading <see cref="NumericUpDown.Value"/>.
+        /// Traps blank or unparseable user edits instead of silently reusing an old cached number.
+        /// </summary>
+        public static bool TryCommitNumber(NumericUpDown n, string fieldName, out decimal value, IWin32Window? owner = null)
+        {
+            string raw = (n.Text ?? "").Replace(",", "").Trim();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                Dialogs.Warn(owner ?? n.FindForm(), $"{fieldName} cannot be empty. Enter a number between {n.Minimum:0.##} and {n.Maximum:0.##}.");
+                n.Focus();
+                value = 0m;
+                return false;
+            }
+            if (!decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out decimal parsed)
+                && !decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out parsed))
+            {
+                Dialogs.Warn(owner ?? n.FindForm(), $"{fieldName} must be a valid number.");
+                n.Focus();
+                value = 0m;
+                return false;
+            }
+            if (parsed < n.Minimum || parsed > n.Maximum)
+            {
+                Dialogs.Warn(owner ?? n.FindForm(), $"{fieldName} must be between {n.Minimum:0.##} and {n.Maximum:0.##}.");
+                n.Focus();
+                value = 0m;
+                return false;
+            }
+            n.Value = parsed;
+            value = n.Value;
+            return true;
+        }
+
         public static DateTimePicker DatePicker(int width = 140)
         {
             return new DateTimePicker
@@ -235,13 +269,16 @@ namespace Polarity.Ui
                 UseColumnTextForButtonValue = !string.IsNullOrEmpty(text),
                 FlatStyle = FlatStyle.Flat,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.None,
-                Width = width
+                Width = width,
+                MinimumWidth = width,
+                Resizable = DataGridViewTriState.False
             };
             col.DefaultCellStyle.ForeColor = Theme.Gold;
             col.DefaultCellStyle.BackColor = Theme.Card;
             col.DefaultCellStyle.SelectionForeColor = Theme.Gold;
             col.DefaultCellStyle.SelectionBackColor = Theme.Hover;
-            col.DefaultCellStyle.Padding = new Padding(6, 4, 6, 4);
+            col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            col.DefaultCellStyle.Padding = new Padding(4, 4, 4, 4);
             return col;
         }
 

@@ -266,7 +266,7 @@ namespace Polarity
         {
             try
             {
-                var invTask = _inventoryApi.GetInventoryAsync();
+                var invTask = _inventoryApi.GetInventoryAsync(Session.ActiveBranchId);
                 var catTask = _catalogApi.GetCategoriesAsync();
                 await Task.WhenAll(invTask, catTask);
 
@@ -351,7 +351,7 @@ namespace Polarity
                 {
                     _inventory.QuantityOnHand = numQuantity.Value;
                     _inventory.ReorderLevel = numReorderLevel.Value;
-                    await _inventoryApi.UpdateInventoryAsync(_product.ProductId, _inventory);
+                    await _inventoryApi.UpdateInventoryAsync(_product.ProductId, _inventory, Session.ActiveBranchId);
                 }
                 else
                 {
@@ -362,7 +362,7 @@ namespace Polarity
                         ReorderLevel = numReorderLevel.Value,
                         LastUpdatedAt = DateTime.UtcNow
                     };
-                    await _inventoryApi.AddInventoryAsync(newInventory);
+                    await _inventoryApi.AddInventoryAsync(newInventory, Session.ActiveBranchId);
                 }
 
                 if (_newImageBytes != null && _newImageContentType != null)

@@ -52,7 +52,62 @@ namespace Polarity.domain.entities
 
         public static readonly string[] All = { MicroEnterprise, SmallEnterprise, MediumEnterprise };
 
-        public static decimal GetMonthlyPrice(string planName) => planName switch
+        public static bool TryNormalizePlan(string? planName, out string normalized)
+        {
+            var raw = (planName ?? string.Empty).Trim();
+            if (raw.Equals(MicroEnterprise, StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("Micro", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = MicroEnterprise;
+                return true;
+            }
+            if (raw.Equals(SmallEnterprise, StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("Small", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = SmallEnterprise;
+                return true;
+            }
+            if (raw.Equals(MediumEnterprise, StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("Medium", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized = MediumEnterprise;
+                return true;
+            }
+
+            normalized = string.Empty;
+            return false;
+        }
+
+        public static string NormalizePlan(string? planName) =>
+            TryNormalizePlan(planName, out var normalized) ? normalized : MicroEnterprise;
+
+        public static int GetPlanRank(string? planName) => NormalizePlan(planName) switch
+        {
+            MicroEnterprise => 1,
+            SmallEnterprise => 2,
+            MediumEnterprise => 3,
+            _ => 1
+        };
+
+        public static bool IsTopPlan(string? planName) =>
+            GetPlanRank(planName) >= GetPlanRank(MediumEnterprise);
+
+        public static bool CanUpgradeTo(string? currentPlan, string? targetPlan) =>
+            TryNormalizePlan(targetPlan, out var normalizedTarget) &&
+            GetPlanRank(normalizedTarget) > GetPlanRank(currentPlan);
+
+        public static string[] GetAvailableUpgrades(string? currentPlan) =>
+            All.Where(p => GetPlanRank(p) > GetPlanRank(currentPlan)).ToArray();
+
+        public static string GetDescription(string? planName) => NormalizePlan(planName) switch
+        {
+            MicroEnterprise => "Core ERP modules: Dashboard, POS, Sales, Customers, Inventory, Employees, Departments, Users, Reports, and Settings.",
+            SmallEnterprise => "Everything in Micro plus Procurement, Suppliers, Deliveries, Finance & Tax, Payroll, and Cloud Backup.",
+            MediumEnterprise => "Full Enterprise suite: everything in Small plus Multi-Branch Management and Branch Stock Transfers.",
+            _ => string.Empty
+        };
+
+        public static decimal GetMonthlyPrice(string planName) => NormalizePlan(planName) switch
         {
             MicroEnterprise => 1499m,
             SmallEnterprise => 2499m,
@@ -60,7 +115,7 @@ namespace Polarity.domain.entities
             _ => 1499m
         };
 
-        public static int GetDefaultMaxUsers(string planName) => planName switch
+        public static int GetDefaultMaxUsers(string planName) => NormalizePlan(planName) switch
         {
             MicroEnterprise => 15,
             SmallEnterprise => 35,
@@ -68,7 +123,7 @@ namespace Polarity.domain.entities
             _ => 15
         };
 
-        public static string[] GetDefaultModules(string planName) => planName switch
+        public static string[] GetDefaultModules(string planName) => NormalizePlan(planName) switch
         {
             MicroEnterprise => ErpModules.CoreModules.Concat(new[] { ErpModules.Settings }).ToArray(),
             SmallEnterprise => ErpModules.AllModules.Where(m => m != ErpModules.Branches).ToArray(),

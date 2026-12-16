@@ -1,15 +1,21 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Text;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Polarity.domain.contracts;
+using Polarity.domain.entities;
 using Polarity.infrastructure.data;
 
 namespace Polarity.infrastructure.services
 {
     public class CloudBackupService
     {
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _syncLocks = new(StringComparer.OrdinalIgnoreCase);
+        private static volatile bool _autoSyncInProgress;
+        private static string? _autoSyncStatusMessage;
+
         private readonly ITenantDatabaseResolver _resolver;
         private readonly ITenantDbContextFactory _tenantFactory;
         private readonly MasterErpDbContext _masterDb;
@@ -26,6 +32,10 @@ namespace Polarity.infrastructure.services
             _masterDb = masterDb;
             _config = config;
         }
+
+        private static SemaphoreSlim LockFor(string targetKey) => _syncLocks.GetOrAdd(targetKey, _ => new SemaphoreSlim(1, 1));
+        private bool IsAutoSyncEnabled => _config.GetValue<bool?>("CloudBackup:AutoSyncEnabled") ?? true;
+        private int AutoSyncIntervalMinutes => Math.Clamp(_config.GetValue<int?>("CloudBackup:AutoSyncIntervalMinutes") ?? 5, 1, 1440);
 
         public async Task<CloudBackupStatusDto> GetTenantStatusAsync(int companyId, bool checkConnectivity = false)
         {
@@ -53,7 +63,11 @@ namespace Polarity.infrastructure.services
                 CloudDatabase = cloud?.DatabaseName,
                 CloudReachable = reachable,
                 LastSyncedAtUtc = lastAudit?.Timestamp,
-                LastSyncedSummary = lastAudit == null ? null : $"{lastAudit.Action}: {lastAudit.Details}"
+                LastSyncedSummary = lastAudit == null ? null : $"{lastAudit.Action}: {lastAudit.Details}",
+                AutoSyncEnabled = IsAutoSyncEnabled,
+                AutoSyncIntervalMinutes = AutoSyncIntervalMinutes,
+                AutoSyncInProgress = _autoSyncInProgress,
+                AutoSyncStatusMessage = _autoSyncStatusMessage
             };
         }
 
@@ -76,11 +90,29 @@ namespace Polarity.infrastructure.services
                 HasCloudTarget = cloudCsb != null,
                 CloudServer = cloudCsb?.DataSource,
                 CloudDatabase = cloudCsb?.InitialCatalog,
-                CloudReachable = reachable
+                CloudReachable = reachable,
+                AutoSyncEnabled = IsAutoSyncEnabled,
+                AutoSyncIntervalMinutes = AutoSyncIntervalMinutes,
+                AutoSyncInProgress = _autoSyncInProgress,
+                AutoSyncStatusMessage = _autoSyncStatusMessage
             };
         }
 
         public async Task<CloudBackupSyncResultDto> SyncTenantToCloudAsync(int companyId, Actor actor)
+        {
+            var gate = LockFor($"TENANT:{companyId}");
+            await gate.WaitAsync();
+            try
+            {
+                return await SyncTenantToCloudCoreAsync(companyId, actor);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private async Task<CloudBackupSyncResultDto> SyncTenantToCloudCoreAsync(int companyId, Actor actor)
         {
             var localInfo = await _resolver.GetDatabaseInfoAsync(companyId);
             if (!TenantDbContextFactory.IsLocalServer(localInfo.ServerName))
@@ -133,6 +165,20 @@ namespace Polarity.infrastructure.services
 
         public async Task<CloudBackupSyncResultDto> RestoreTenantFromCloudAsync(int companyId, Actor actor)
         {
+            var gate = LockFor($"TENANT:{companyId}");
+            await gate.WaitAsync();
+            try
+            {
+                return await RestoreTenantFromCloudCoreAsync(companyId, actor);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private async Task<CloudBackupSyncResultDto> RestoreTenantFromCloudCoreAsync(int companyId, Actor actor)
+        {
             var localInfo = await _resolver.GetDatabaseInfoAsync(companyId);
             if (!TenantDbContextFactory.IsLocalServer(localInfo.ServerName))
                 throw new BusinessRuleException("This tenant is already running directly on the cloud database.");
@@ -179,6 +225,20 @@ namespace Polarity.infrastructure.services
 
         public async Task<CloudBackupSyncResultDto> SyncMasterToCloudAsync(Actor actor)
         {
+            var gate = LockFor("MASTER");
+            await gate.WaitAsync();
+            try
+            {
+                return await SyncMasterToCloudCoreAsync(actor);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private async Task<CloudBackupSyncResultDto> SyncMasterToCloudCoreAsync(Actor actor)
+        {
             string localConn = _masterDb.Database.GetConnectionString()
                 ?? throw new BusinessRuleException("Master database connection is unavailable.");
             var localCsb = new SqlConnectionStringBuilder(localConn);
@@ -219,6 +279,127 @@ namespace Polarity.infrastructure.services
             catch (Exception ex)
             {
                 throw WrapCloudConnectivityException(ex);
+            }
+        }
+
+        public async Task<(int SyncedCount, int OfflineOrSkippedCount, string Summary)> SyncAllLocalDatabasesToCloudAsync(CancellationToken ct = default)
+        {
+            if (!IsAutoSyncEnabled)
+                return (0, 0, "Auto cloud sync is disabled.");
+
+            string localMasterConn = _masterDb.Database.GetConnectionString() ?? "";
+            if (string.IsNullOrWhiteSpace(localMasterConn))
+                return (0, 0, "Master connection unavailable.");
+
+            var masterCsb = new SqlConnectionStringBuilder(localMasterConn);
+            if (!TenantDbContextFactory.IsLocalServer(masterCsb.DataSource))
+                return (0, 0, "Skipped auto-sync (already running on remote server).");
+            if (masterCsb.InitialCatalog.StartsWith("Polarity_QA_", StringComparison.OrdinalIgnoreCase))
+                return (0, 0, "Skipped auto-sync on QA sandbox database.");
+
+            _autoSyncInProgress = true;
+            int synced = 0;
+            int skipped = 0;
+            var autoActor = new Actor("system-auto-backup", "Auto Cloud Backup", "SuperAdmin", null);
+
+            try
+            {
+                // 1. Sync MasterErp if cloud target exists and is reachable
+                string? cloudMasterConn = BuildNonMarsCloudConnection(_config["CloudBackup:MasterErp"]);
+                if (cloudMasterConn != null)
+                {
+                    if (await CanConnectAsync(cloudMasterConn))
+                    {
+                        var masterGate = LockFor("MASTER");
+                        if (await masterGate.WaitAsync(0, ct))
+                        {
+                            try
+                            {
+                                await SyncMasterToCloudCoreAsync(autoActor);
+                                synced++;
+                            }
+                            catch
+                            {
+                                skipped++;
+                            }
+                            finally
+                            {
+                                masterGate.Release();
+                            }
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
+                    }
+                    else
+                    {
+                        skipped++;
+                    }
+                }
+
+                // 2. Sync each active local tenant DB whose cloud target is configured and reachable
+                var activeCompanyIds = await _masterDb.Companies.AsNoTracking()
+                    .Where(c => c.IsActive)
+                    .OrderBy(c => c.CompanyId)
+                    .Select(c => c.CompanyId)
+                    .ToListAsync(ct);
+
+                foreach (int companyId in activeCompanyIds)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    try
+                    {
+                        var localInfo = await _resolver.GetDatabaseInfoAsync(companyId);
+                        if (!TenantDbContextFactory.IsLocalServer(localInfo.ServerName))
+                            continue;
+                        var cloud = ResolveCloudTenantTarget(localInfo, companyId);
+                        if (cloud == null)
+                            continue;
+
+                        if (!await CanConnectAsync(cloud.Value.ConnectionString))
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        var tenantGate = LockFor($"TENANT:{companyId}");
+                        if (await tenantGate.WaitAsync(0, ct))
+                        {
+                            try
+                            {
+                                await SyncTenantToCloudCoreAsync(companyId, autoActor);
+                                synced++;
+                            }
+                            catch
+                            {
+                                skipped++;
+                            }
+                            finally
+                            {
+                                tenantGate.Release();
+                            }
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
+                    }
+                    catch
+                    {
+                        skipped++;
+                    }
+                }
+
+                string msg = synced > 0
+                    ? $"Last auto-backup synced {synced} database(s) at {DateTime.Now:HH:mm:ss}" + (skipped > 0 ? $" ({skipped} skipped/offline)." : ".")
+                    : $"Cloud offline or unreachable at {DateTime.Now:HH:mm:ss} — local data safe; retrying in {AutoSyncIntervalMinutes} min.";
+                _autoSyncStatusMessage = msg;
+                return (synced, skipped, msg);
+            }
+            finally
+            {
+                _autoSyncInProgress = false;
             }
         }
 

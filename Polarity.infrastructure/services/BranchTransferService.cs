@@ -5,6 +5,13 @@ using Polarity.infrastructure.data;
 
 namespace Polarity.infrastructure.services
 {
+    public record BranchSourceStockInfo(
+        decimal AvailableQuantity,
+        decimal OnHandQuantity,
+        decimal ReservedOutQuantity,
+        decimal ReorderLevel,
+        decimal UnallocatedWarehouseQuantity);
+
     /// <summary>
     /// Shared backend service for Main Branch enforcement, branch stock availability,
     /// instant/delivery-backed branch stock transfers, and fulfilling branch PRs from Main Branch stock.
@@ -62,6 +69,15 @@ namespace Polarity.infrastructure.services
 
         public async Task<decimal> GetAvailableSourceStockAsync(int fromBranchId, int productId, int? excludeDeliveryId = null)
         {
+            var info = await GetSourceStockDetailsAsync(fromBranchId, productId, excludeDeliveryId);
+            return info.AvailableQuantity;
+        }
+
+        public async Task<BranchSourceStockInfo> GetSourceStockDetailsAsync(int fromBranchId, int productId, int? excludeDeliveryId = null)
+        {
+            if (productId <= 0)
+                return new BranchSourceStockInfo(0m, 0m, 0m, 0m, 0m);
+
             decimal reservedOut = await _db.DeliveryOrders.AsNoTracking()
                 .Where(d => d.DeliveryType == DeliveryTypes.BranchTransfer
                             && (d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit)
@@ -70,34 +86,71 @@ namespace Polarity.infrastructure.services
                             && (fromBranchId <= 0 ? (d.SourceBranchId == null || d.SourceBranchId == 0) : d.SourceBranchId == fromBranchId))
                 .SumAsync(d => d.TransferQuantity ?? 0m);
 
+            decimal globalQty = await _db.Inventories.AsNoTracking()
+                .Where(i => i.ProductId == productId)
+                .Select(i => (decimal?)i.QuantityOnHand)
+                .FirstOrDefaultAsync() ?? 0m;
+            decimal globalReorder = await _db.Inventories.AsNoTracking()
+                .Where(i => i.ProductId == productId)
+                .Select(i => (decimal?)i.ReorderLevel)
+                .FirstOrDefaultAsync() ?? 0m;
+            decimal allocated = await _db.BranchInventories.AsNoTracking()
+                .Where(bi => bi.ProductId == productId)
+                .SumAsync(bi => (decimal?)bi.QuantityOnHand) ?? 0m;
+
+            decimal reservedUnallocated = fromBranchId <= 0
+                ? reservedOut
+                : await _db.DeliveryOrders.AsNoTracking()
+                    .Where(d => d.DeliveryType == DeliveryTypes.BranchTransfer
+                                && (d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit)
+                                && d.TransferProductId == productId
+                                && (!excludeDeliveryId.HasValue || d.DeliveryOrderId != excludeDeliveryId.Value)
+                                && (d.SourceBranchId == null || d.SourceBranchId == 0))
+                    .SumAsync(d => d.TransferQuantity ?? 0m);
+
+            decimal unallocatedAvail = Math.Max(0m, globalQty - allocated - reservedUnallocated);
+
             if (fromBranchId <= 0)
             {
-                decimal globalQty = await _db.Inventories.AsNoTracking()
-                    .Where(i => i.ProductId == productId)
-                    .Select(i => (decimal?)i.QuantityOnHand)
-                    .FirstOrDefaultAsync() ?? 0m;
-                decimal allocated = await _db.BranchInventories.AsNoTracking()
-                    .Where(bi => bi.ProductId == productId)
-                    .SumAsync(bi => (decimal?)bi.QuantityOnHand) ?? 0m;
-                return Math.Max(0m, globalQty - allocated - reservedOut);
+                decimal whOnHand = Math.Max(0m, globalQty - allocated);
+                return new BranchSourceStockInfo(
+                    AvailableQuantity: Math.Max(0m, whOnHand - reservedOut),
+                    OnHandQuantity: whOnHand,
+                    ReservedOutQuantity: reservedOut,
+                    ReorderLevel: globalReorder,
+                    UnallocatedWarehouseQuantity: unallocatedAvail);
             }
 
             var src = await _db.BranchInventories.AsNoTracking()
                 .FirstOrDefaultAsync(x => x.BranchId == fromBranchId && x.ProductId == productId);
             if (src != null)
-                return Math.Max(0m, src.QuantityOnHand - reservedOut);
+            {
+                decimal effReorder = src.ReorderLevel > 0 ? src.ReorderLevel : globalReorder;
+                return new BranchSourceStockInfo(
+                    AvailableQuantity: Math.Max(0m, src.QuantityOnHand - reservedOut),
+                    OnHandQuantity: src.QuantityOnHand,
+                    ReservedOutQuantity: reservedOut,
+                    ReorderLevel: effReorder,
+                    UnallocatedWarehouseQuantity: unallocatedAvail);
+            }
 
             bool anyTracked = await _db.BranchInventories.AsNoTracking().AnyAsync(x => x.ProductId == productId);
             if (!anyTracked)
             {
-                decimal globalQty = await _db.Inventories.AsNoTracking()
-                    .Where(i => i.ProductId == productId)
-                    .Select(i => (decimal?)i.QuantityOnHand)
-                    .FirstOrDefaultAsync() ?? 0m;
-                return Math.Max(0m, globalQty - reservedOut);
+                return new BranchSourceStockInfo(
+                    AvailableQuantity: Math.Max(0m, globalQty - reservedOut),
+                    OnHandQuantity: globalQty,
+                    ReservedOutQuantity: reservedOut,
+                    ReorderLevel: globalReorder,
+                    UnallocatedWarehouseQuantity: unallocatedAvail);
             }
 
-            return 0m;
+            return new BranchSourceStockInfo(
+                AvailableQuantity: 0m,
+                OnHandQuantity: 0m,
+                ReservedOutQuantity: reservedOut,
+                ReorderLevel: globalReorder,
+                UnallocatedWarehouseQuantity: unallocatedAvail);
         }
 
         public async Task<object> ExecuteInstantTransferAsync(
@@ -110,11 +163,20 @@ namespace Polarity.infrastructure.services
             string? referenceOverride = null)
         {
             await using var tx = await _db.Database.BeginTransactionAsync();
-            var result = await ExecuteTransferCoreAsync(
-                fromBranchId, toBranchId, productId, quantity, notes, actor, referenceOverride, excludeDeliveryId: null);
-            await _db.SaveChangesAsync();
-            await tx.CommitAsync();
-            return result;
+            try
+            {
+                var result = await ExecuteTransferCoreAsync(
+                    fromBranchId, toBranchId, productId, quantity, notes, actor, referenceOverride, excludeDeliveryId: null);
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+                return result;
+            }
+            catch
+            {
+                try { await tx.RollbackAsync(); } catch { }
+                _db.ChangeTracker.Clear();
+                throw;
+            }
         }
 
         public async Task<DeliveryOrder> DispatchTransferDeliveryAsync(
@@ -129,11 +191,20 @@ namespace Polarity.infrastructure.services
             int? purchaseRequestId = null)
         {
             await using var tx = await _db.Database.BeginTransactionAsync();
-            var delivery = await CreateTransferDeliveryCoreAsync(
-                fromBranchId, toBranchId, productId, quantity, assignedPersonnel, scheduledDate, notes, actor, purchaseRequestId);
-            await _db.SaveChangesAsync();
-            await tx.CommitAsync();
-            return delivery;
+            try
+            {
+                var delivery = await CreateTransferDeliveryCoreAsync(
+                    fromBranchId, toBranchId, productId, quantity, assignedPersonnel, scheduledDate, notes, actor, purchaseRequestId);
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+                return delivery;
+            }
+            catch
+            {
+                try { await tx.RollbackAsync(); } catch { }
+                _db.ChangeTracker.Clear();
+                throw;
+            }
         }
 
         public async Task<List<DeliveryOrder>> FulfillPrFromMainBranchAsync(
@@ -151,6 +222,9 @@ namespace Polarity.infrastructure.services
             if (pr.Status != PurchaseRequestStatus.Approved)
                 throw BusinessRuleException.Conflict($"Purchase request {pr.RequestNumber} must be Approved before fulfillment (current: {pr.Status}).");
 
+            if (pr.Items.Count == 0)
+                throw new BusinessRuleException($"Purchase request {pr.RequestNumber} has no line items to fulfill.");
+
             int targetBranchId = overrideTargetBranchId ?? pr.BranchId ?? actor.BranchId ?? 0;
             if (targetBranchId <= 0)
                 throw new BusinessRuleException("Select a target branch for the purchase request delivery.");
@@ -163,31 +237,40 @@ namespace Polarity.infrastructure.services
 
             var deliveries = new List<DeliveryOrder>();
             await using var tx = await _db.Database.BeginTransactionAsync();
-            foreach (var item in pr.Items)
+            try
             {
-                var del = await CreateTransferDeliveryCoreAsync(
-                    mainBranch.BranchId,
-                    targetBranchId,
-                    item.ProductId,
-                    item.Quantity,
-                    assignedPersonnel,
-                    scheduledDate ?? pr.NeededByDate,
-                    string.IsNullOrWhiteSpace(notes) ? $"Fulfilling {pr.RequestNumber}" : notes,
-                    actor,
-                    pr.PurchaseRequestId);
-                deliveries.Add(del);
+                foreach (var item in pr.Items)
+                {
+                    var del = await CreateTransferDeliveryCoreAsync(
+                        mainBranch.BranchId,
+                        targetBranchId,
+                        item.ProductId,
+                        item.Quantity,
+                        assignedPersonnel,
+                        scheduledDate ?? pr.NeededByDate,
+                        string.IsNullOrWhiteSpace(notes) ? $"Fulfilling {pr.RequestNumber}" : notes,
+                        actor,
+                        pr.PurchaseRequestId);
+                    deliveries.Add(del);
+                }
+
+                pr.Status = PurchaseRequestStatus.Converted;
+                pr.Remarks = $"Fulfilled from {mainBranch.BranchCode} via Delivery: {string.Join(", ", deliveries.Select(d => d.DeliveryNumber))}";
+                AuditTrailService.Record(_db, actor, "Purchase Request Fulfilled from Main Branch", "PurchaseRequest",
+                    pr.PurchaseRequestId.ToString(),
+                    $"{pr.RequestNumber} -> {deliveries.Count} branch transfer delivery(ies)",
+                    module: "Procurement", transactionReference: pr.RequestNumber, branchId: targetBranchId);
+
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+                return deliveries;
             }
-
-            pr.Status = PurchaseRequestStatus.Converted;
-            pr.Remarks = $"Fulfilled from {mainBranch.BranchCode} via Delivery: {string.Join(", ", deliveries.Select(d => d.DeliveryNumber))}";
-            AuditTrailService.Record(_db, actor, "Purchase Request Fulfilled from Main Branch", "PurchaseRequest",
-                pr.PurchaseRequestId.ToString(),
-                $"{pr.RequestNumber} -> {deliveries.Count} branch transfer delivery(ies)",
-                module: "Procurement", transactionReference: pr.RequestNumber, branchId: targetBranchId);
-
-            await _db.SaveChangesAsync();
-            await tx.CommitAsync();
-            return deliveries;
+            catch
+            {
+                try { await tx.RollbackAsync(); } catch { }
+                _db.ChangeTracker.Clear();
+                throw;
+            }
         }
 
         public async Task<DeliveryOrder> ReceiveTransferDeliveryAsync(int deliveryId, ReceiveBranchTransferDto req, Actor actor)
@@ -205,32 +288,41 @@ namespace Polarity.infrastructure.services
             string receiver = string.IsNullOrWhiteSpace(req.ReceivedBy) ? actor.Name : req.ReceivedBy.Trim();
 
             await using var tx = await _db.Database.BeginTransactionAsync();
-            await ExecuteTransferCoreAsync(
-                delivery.SourceBranchId ?? 0,
-                delivery.TargetBranchId.Value,
-                delivery.TransferProductId.Value,
-                delivery.TransferQuantity.Value,
-                string.IsNullOrWhiteSpace(req.Notes) ? delivery.Notes : req.Notes,
-                actor,
-                delivery.DeliveryNumber,
-                excludeDeliveryId: delivery.DeliveryOrderId);
+            try
+            {
+                await ExecuteTransferCoreAsync(
+                    delivery.SourceBranchId ?? 0,
+                    delivery.TargetBranchId.Value,
+                    delivery.TransferProductId.Value,
+                    delivery.TransferQuantity.Value,
+                    string.IsNullOrWhiteSpace(req.Notes) ? delivery.Notes : req.Notes,
+                    actor,
+                    delivery.DeliveryNumber,
+                    excludeDeliveryId: delivery.DeliveryOrderId);
 
-            delivery.Status = DeliveryStatus.Delivered;
-            delivery.DeliveredDate = DateTime.UtcNow;
-            delivery.ReceivedBy = receiver;
-            delivery.ProofOfDelivery = string.IsNullOrWhiteSpace(req.ProofOfDelivery)
-                ? $"Received at branch by {receiver}"
-                : req.ProofOfDelivery.Trim();
-            if (!string.IsNullOrWhiteSpace(req.Notes))
-                delivery.Notes = string.IsNullOrWhiteSpace(delivery.Notes) ? req.Notes.Trim() : $"{delivery.Notes} | {req.Notes.Trim()}";
+                delivery.Status = DeliveryStatus.Delivered;
+                delivery.DeliveredDate = DateTime.UtcNow;
+                delivery.ReceivedBy = receiver;
+                delivery.ProofOfDelivery = string.IsNullOrWhiteSpace(req.ProofOfDelivery)
+                    ? $"Received at branch by {receiver}"
+                    : req.ProofOfDelivery.Trim();
+                if (!string.IsNullOrWhiteSpace(req.Notes))
+                    delivery.Notes = string.IsNullOrWhiteSpace(delivery.Notes) ? req.Notes.Trim() : $"{delivery.Notes} | {req.Notes.Trim()}";
 
-            AuditTrailService.Record(_db, actor, "Branch Transfer Received", "DeliveryOrder", delivery.DeliveryOrderId.ToString(),
-                $"{delivery.DeliveryNumber} • {delivery.TransferProductName} x{delivery.TransferQuantity:0.##} received by {receiver}",
-                module: "Deliveries", transactionReference: delivery.DeliveryNumber, branchId: delivery.TargetBranchId);
+                AuditTrailService.Record(_db, actor, "Branch Transfer Received", "DeliveryOrder", delivery.DeliveryOrderId.ToString(),
+                    $"{delivery.DeliveryNumber} • {delivery.TransferProductName} x{delivery.TransferQuantity:0.##} received by {receiver}",
+                    module: "Deliveries", transactionReference: delivery.DeliveryNumber, branchId: delivery.TargetBranchId);
 
-            await _db.SaveChangesAsync();
-            await tx.CommitAsync();
-            return delivery;
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+                return delivery;
+            }
+            catch
+            {
+                try { await tx.RollbackAsync(); } catch { }
+                _db.ChangeTracker.Clear();
+                throw;
+            }
         }
 
         private async Task<DeliveryOrder> CreateTransferDeliveryCoreAsync(
@@ -265,14 +357,24 @@ namespace Polarity.infrastructure.services
 
             var prod = await _db.Products.FindAsync(productId)
                 ?? throw BusinessRuleException.NotFound("Product not found.");
+            if (!prod.IsActive)
+                throw new BusinessRuleException($"Cannot move stock for inactive product '{prod.ProductName}'. Activate the product first.");
 
-            decimal available = await GetAvailableSourceStockAsync(fromBranchId, productId);
+            var stockInfo = await GetSourceStockDetailsAsync(fromBranchId, productId);
             string fromLabel = fromBranch == null
                 ? "Unallocated / Main Warehouse"
                 : $"{fromBranch.BranchCode} — {fromBranch.BranchName}" + (fromBranch.IsHeadOffice ? " (Main Branch)" : "");
-            if (available < quantity)
+            if (stockInfo.AvailableQuantity < quantity)
+            {
+                string reservedHint = stockInfo.ReservedOutQuantity > 0
+                    ? $", Reserved in pending/in-transit deliveries: {stockInfo.ReservedOutQuantity:0.##}"
+                    : "";
+                string unallocHint = fromBranch != null && stockInfo.AvailableQuantity == 0m && stockInfo.UnallocatedWarehouseQuantity > 0m
+                    ? $" ({stockInfo.UnallocatedWarehouseQuantity:0.##} unallocated units exist in the Warehouse pool.)"
+                    : "";
                 throw BusinessRuleException.Conflict(
-                    $"Insufficient unreserved stock at '{fromLabel}' for '{prod.ProductName}' (Available: {available:0.##}, Requested: {quantity:0.##}).");
+                    $"Cannot move stock: '{prod.ProductName}' at '{fromLabel}' is too low / out of stock (Available: {stockInfo.AvailableQuantity:0.##}, Requested: {quantity:0.##}{reservedHint}).{unallocHint}");
+            }
 
             decimal unitCost = prod.AverageCost > 0 ? prod.AverageCost : prod.CostPrice;
             var now = DateTime.UtcNow;
@@ -344,6 +446,8 @@ namespace Polarity.infrastructure.services
 
             var prod = await _db.Products.FindAsync(productId)
                 ?? throw BusinessRuleException.NotFound("Product not found.");
+            if (!prod.IsActive)
+                throw new BusinessRuleException($"Cannot move stock for inactive product '{prod.ProductName}'. Activate the product first.");
 
             decimal reservedElsewhere = await _db.DeliveryOrders.AsNoTracking()
                 .Where(d => d.DeliveryType == DeliveryTypes.BranchTransfer
@@ -373,8 +477,11 @@ namespace Polarity.infrastructure.services
                     .SumAsync(bi => (decimal?)bi.QuantityOnHand) ?? 0m;
                 decimal unallocated = Math.Max(0m, globalQty - allocated - reservedElsewhere);
                 if (unallocated < quantity)
+                {
+                    string reservedHint = reservedElsewhere > 0 ? $", Reserved: {reservedElsewhere:0.##}" : "";
                     throw BusinessRuleException.Conflict(
-                        $"Insufficient unallocated warehouse stock for '{prod.ProductName}' (Available: {unallocated:0.##}, Requested: {quantity:0.##}).");
+                        $"Cannot move stock: '{prod.ProductName}' in '{fromLabel}' is too low / out of stock (Available: {unallocated:0.##}, Requested: {quantity:0.##}{reservedHint}).");
+                }
                 sourceAfter = Math.Max(0m, globalQty - allocated - quantity);
             }
             else
@@ -389,9 +496,10 @@ namespace Polarity.infrastructure.services
                     {
                         decimal globalQty = await _db.Inventories.Where(i => i.ProductId == productId)
                             .Select(i => (decimal?)i.QuantityOnHand).FirstOrDefaultAsync() ?? 0m;
-                        if (globalQty - reservedElsewhere < quantity)
+                        decimal availPool = Math.Max(0m, globalQty - reservedElsewhere);
+                        if (availPool < quantity)
                             throw BusinessRuleException.Conflict(
-                                $"Insufficient stock to transfer '{prod.ProductName}' (Available: {Math.Max(0m, globalQty - reservedElsewhere):0.##}).");
+                                $"Cannot move stock: '{prod.ProductName}' is too low / out of stock (Available: {availPool:0.##}, Requested: {quantity:0.##}).");
                         src = new BranchInventory
                         {
                             BranchId = fromBranch.BranchId,
@@ -405,9 +513,13 @@ namespace Polarity.infrastructure.services
                     }
                 }
 
-                if (src == null || availableSrc - reservedElsewhere < quantity)
+                decimal availAtSource = Math.Max(0m, availableSrc - reservedElsewhere);
+                if (src == null || availAtSource < quantity)
+                {
+                    string reservedHint = reservedElsewhere > 0 ? $", Reserved: {reservedElsewhere:0.##}" : "";
                     throw BusinessRuleException.Conflict(
-                        $"Insufficient stock at '{fromBranch.BranchName}' for '{prod.ProductName}' (Available: {Math.Max(0m, availableSrc - reservedElsewhere):0.##}, Requested: {quantity:0.##}).");
+                        $"Cannot move stock: '{prod.ProductName}' at '{fromBranch.BranchName}' is too low / out of stock (Available: {availAtSource:0.##}, Requested: {quantity:0.##}{reservedHint}).");
+                }
 
                 src.QuantityOnHand -= quantity;
                 src.LastUpdatedAt = now;

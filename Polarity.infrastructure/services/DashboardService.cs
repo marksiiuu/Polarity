@@ -47,19 +47,36 @@ namespace Polarity.infrastructure.services
                 ActiveProducts = productFlags.Count(active => active)
             };
 
-            var stock = await (
-                from i in _db.Inventories.AsNoTracking()
-                join p in _db.Products.AsNoTracking() on i.ProductId equals p.ProductId
-                select new
-                {
-                    p.ProductId,
-                    p.ProductCode,
-                    p.ProductName,
-                    p.IsActive,
-                    i.QuantityOnHand,
-                    i.ReorderLevel,
-                    Cost = p.AverageCost > 0 ? p.AverageCost : p.CostPrice
-                }).ToListAsync();
+            var stock = branchId.HasValue
+                ? await (
+                    from bi in _db.BranchInventories.AsNoTracking()
+                    join p in _db.Products.AsNoTracking() on bi.ProductId equals p.ProductId
+                    join inv in _db.Inventories.AsNoTracking() on p.ProductId equals inv.ProductId into invs
+                    from inv in invs.DefaultIfEmpty()
+                    where bi.BranchId == branchId.Value
+                    select new
+                    {
+                        p.ProductId,
+                        p.ProductCode,
+                        p.ProductName,
+                        p.IsActive,
+                        bi.QuantityOnHand,
+                        ReorderLevel = bi.ReorderLevel > 0 ? bi.ReorderLevel : (inv != null ? inv.ReorderLevel : 0m),
+                        Cost = bi.AverageCost > 0 ? bi.AverageCost : (p.AverageCost > 0 ? p.AverageCost : p.CostPrice)
+                    }).ToListAsync()
+                : await (
+                    from i in _db.Inventories.AsNoTracking()
+                    join p in _db.Products.AsNoTracking() on i.ProductId equals p.ProductId
+                    select new
+                    {
+                        p.ProductId,
+                        p.ProductCode,
+                        p.ProductName,
+                        p.IsActive,
+                        i.QuantityOnHand,
+                        i.ReorderLevel,
+                        Cost = p.AverageCost > 0 ? p.AverageCost : p.CostPrice
+                    }).ToListAsync();
 
             var low = stock.Where(s => s.IsActive && s.QuantityOnHand <= s.ReorderLevel)
                 .OrderBy(s => s.QuantityOnHand - s.ReorderLevel)

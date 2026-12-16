@@ -817,13 +817,17 @@ namespace Polarity.Ui
 
             Load += async (_, _) =>
             {
-                _rules = await _api.GetBranchAllocationsAsync();
-                _grid.Rows.Clear();
-                foreach (var r in _rules)
+                try
                 {
-                    int idx = _grid.Rows.Add(r.BranchName, r.AllocationPercent.ToString("0.##"));
-                    _grid.Rows[idx].Tag = r.BranchId;
+                    _rules = await _api.GetBranchAllocationsAsync();
+                    _grid.Rows.Clear();
+                    foreach (var r in _rules)
+                    {
+                        int idx = _grid.Rows.Add(r.BranchName, r.AllocationPercent.ToString("0.##"));
+                        _grid.Rows[idx].Tag = r.BranchId;
+                    }
                 }
+                catch (Exception ex) { Dialogs.Error(this, "Unable to load branch expense allocation rules.", ex); }
             };
         }
 

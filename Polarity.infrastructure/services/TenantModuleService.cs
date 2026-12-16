@@ -180,6 +180,44 @@ namespace Polarity.infrastructure.services
 
             await _masterDb.SaveChangesAsync();
         }
+
+        /// <summary>
+        /// Activates all modules included in <paramref name="planName"/> for an upgrade without
+        /// disabling modules that were already enabled for the tenant. Returns the newly unlocked module keys.
+        /// </summary>
+        public async Task<List<string>> EnableModulesForUpgradeAsync(int companyId, string planName)
+        {
+            var planModules = SubscriptionPlans.GetDefaultModules(planName);
+            var existing = await _masterDb.TenantModules
+                .Where(m => m.CompanyId == companyId)
+                .ToListAsync();
+
+            var newlyUnlocked = new List<string>();
+            foreach (var mod in ErpModules.AllModules)
+            {
+                bool shouldEnable = planModules.Contains(mod, StringComparer.OrdinalIgnoreCase);
+                var row = existing.FirstOrDefault(m => m.ModuleKey.Equals(mod, StringComparison.OrdinalIgnoreCase));
+                if (row == null)
+                {
+                    _masterDb.TenantModules.Add(new TenantModule
+                    {
+                        CompanyId = companyId,
+                        ModuleKey = mod,
+                        IsEnabled = shouldEnable
+                    });
+                    if (shouldEnable)
+                        newlyUnlocked.Add(mod);
+                }
+                else if (shouldEnable && !row.IsEnabled)
+                {
+                    row.IsEnabled = true;
+                    newlyUnlocked.Add(mod);
+                }
+            }
+
+            await _masterDb.SaveChangesAsync();
+            return newlyUnlocked;
+        }
     }
 }
 

@@ -335,5 +335,59 @@ namespace Polarity.domain.contracts
         public DateTime RenewalDate { get; set; }
         public bool IsActive { get; set; }
     }
+
+    // Tenant Self-Service Subscription & Upgrades
+    public class TenantSubscriptionOverviewDto
+    {
+        public int CompanyId { get; set; }
+        public string CompanyCode { get; set; } = string.Empty;
+        public string CompanyName { get; set; } = string.Empty;
+        public string CurrentPlan { get; set; } = string.Empty;
+        public int PlanRank { get; set; }
+        public bool IsTopPlan { get; set; }
+        public string BillingCycle { get; set; } = "Monthly";
+        public string Status { get; set; } = "Active";
+        public decimal MonthlyPrice { get; set; }
+        public int ActiveUsers { get; set; }
+        public int MaxUsers { get; set; }
+        public DateTime StartDate { get; set; }
+        public DateTime RenewalDate { get; set; }
+        public string? Notes { get; set; }
+        public List<string> EnabledModules { get; set; } = new();
+        public List<PlanUpgradeOptionDto> Plans { get; set; } = new();
+    }
+
+    public class PlanUpgradeOptionDto
+    {
+        public string PlanName { get; set; } = string.Empty;
+        public int Rank { get; set; }
+        public decimal MonthlyPrice { get; set; }
+        public int DefaultMaxUsers { get; set; }
+        public string Description { get; set; } = string.Empty;
+        public List<string> IncludedModules { get; set; } = new();
+        public List<string> NewlyUnlockedModules { get; set; } = new();
+        public bool IsCurrentPlan { get; set; }
+        public bool CanUpgradeTo { get; set; }
+    }
+
+    public class UpgradeSubscriptionRequest
+    {
+        public string TargetPlan { get; set; } = string.Empty;
+        public string BillingCycle { get; set; } = "Monthly";
+        public string? PaymentReference { get; set; }
+        public string? Notes { get; set; }
+    }
+
+    public class UpgradeSubscriptionResultDto
+    {
+        public string Message { get; set; } = string.Empty;
+        public string PreviousPlan { get; set; } = string.Empty;
+        public string NewPlan { get; set; } = string.Empty;
+        public decimal MonthlyPrice { get; set; }
+        public int MaxUsers { get; set; }
+        public DateTime RenewalDate { get; set; }
+        public List<string> EnabledModules { get; set; } = new();
+        public List<string> NewlyUnlockedModules { get; set; } = new();
+    }
 }
 
