@@ -210,6 +210,9 @@ namespace Polarity.Services
                         else if (doc.RootElement.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String &&
                             !string.IsNullOrWhiteSpace(m.GetString()))
                             message = m.GetString()!;
+                        else if (doc.RootElement.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String &&
+                            !string.IsNullOrWhiteSpace(errProp.GetString()))
+                            message = errProp.GetString()!;
                         else if (doc.RootElement.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String &&
                             !string.IsNullOrWhiteSpace(t.GetString()) && (int)res.StatusCode != 403)
                             message = t.GetString()!;

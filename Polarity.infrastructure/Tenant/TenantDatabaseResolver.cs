@@ -34,8 +34,9 @@ namespace Polarity.infrastructure.services
 
             if (tenantDatabase == null)
             {
-                throw new InvalidOperationException(
-                    $"No active tenant database found for CompanyId {companyId}.");
+                throw new BusinessRuleException(
+                    $"No active tenant database is configured for Company #{companyId}.",
+                    404);
             }
 
             var sub = await _masterDb.TenantSubscriptions

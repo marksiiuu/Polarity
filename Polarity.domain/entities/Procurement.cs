@@ -11,7 +11,7 @@ namespace Polarity.domain.entities
 
     public static class PurchaseOrderStatus
     {
-        public const string PendingApproval = "Pending Approval";
+        public const string PendingApproval = "Pending";
         public const string Approved = "Approved";
         public const string PartiallyReceived = "Partially Received";
         public const string Received = "Received";

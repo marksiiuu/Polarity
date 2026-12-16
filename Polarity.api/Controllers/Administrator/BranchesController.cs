@@ -65,6 +65,7 @@ namespace Polarity.api.Controllers
             };
             await new BranchTransferService(db).EnsureSingleMainBranchOnSaveAsync(entity, isCreate: true);
             db.Branches.Add(entity);
+            await db.SaveChangesAsync();
             AuditTrailService.Record(db, User.ToActor(), "Branch Created", "Branch", entity.BranchCode, entity.BranchName,
                 module: "Branches", transactionReference: entity.BranchCode, branchId: entity.BranchId);
             await db.SaveChangesAsync();
@@ -96,6 +97,68 @@ namespace Polarity.api.Controllers
                 branchId: branchId);
             await db.SaveChangesAsync();
             return Ok(entity);
+        }
+
+        [HttpPut("{branchId:int}/toggle-active")]
+        [Authorize(Policy = Policies.AdminOrAbove)]
+        public async Task<IActionResult> ToggleBranchActive(int companyId, int branchId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var entity = await db.Branches.FindAsync(branchId)
+                ?? throw BusinessRuleException.NotFound("Branch not found.");
+
+            if (entity.IsActive && entity.IsHeadOffice)
+                throw new BusinessRuleException("Cannot deactivate the Main Branch (Head Office). Assign another active Main Branch first.");
+
+            var oldActive = entity.IsActive;
+            entity.IsActive = !entity.IsActive;
+            string action = entity.IsActive ? "Branch Reactivated" : "Branch Archived";
+            AuditTrailService.Record(
+                db, User.ToActor(), action, "Branch", branchId.ToString(), entity.BranchName,
+                module: "Branches", transactionReference: entity.BranchCode,
+                oldValues: AuditTrailService.Snapshot(new { IsActive = oldActive }),
+                newValues: AuditTrailService.Snapshot(new { entity.IsActive }),
+                branchId: branchId);
+            await db.SaveChangesAsync();
+            return Ok(entity);
+        }
+
+        [HttpDelete("{branchId:int}")]
+        [Authorize(Policy = Policies.AdminOrAbove)]
+        public async Task<IActionResult> DeleteBranch(int companyId, int branchId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var entity = await db.Branches.FindAsync(branchId)
+                ?? throw BusinessRuleException.NotFound("Branch not found.");
+
+            if (entity.IsHeadOffice)
+                throw new BusinessRuleException("Cannot delete the Main Branch (Head Office). Reassign another active Main Branch first.");
+
+            bool hasRefs =
+                await db.Sales.AsNoTracking().AnyAsync(s => s.BranchId == branchId) ||
+                await db.Employees.AsNoTracking().AnyAsync(e => e.BranchId == branchId) ||
+                await db.PurchaseOrders.AsNoTracking().AnyAsync(p => p.BranchId == branchId) ||
+                await db.PurchaseRequests.AsNoTracking().AnyAsync(p => p.BranchId == branchId) ||
+                await db.DeliveryOrders.AsNoTracking().AnyAsync(d => d.BranchId == branchId || d.SourceBranchId == branchId || d.TargetBranchId == branchId) ||
+                await db.PayrollPeriods.AsNoTracking().AnyAsync(p => p.BranchId == branchId) ||
+                await db.FinancialTransactions.AsNoTracking().AnyAsync(f => f.BranchId == branchId) ||
+                await db.StockMovements.AsNoTracking().AnyAsync(m => m.BranchId == branchId) ||
+                await db.BranchInventories.AsNoTracking().AnyAsync(bi => bi.BranchId == branchId && bi.QuantityOnHand > 0m);
+
+            if (hasRefs)
+                throw new BusinessRuleException($"Cannot delete branch '{entity.BranchName}' because it has linked transactions, employees, or stock history. Archive/deactivate it instead.");
+
+            var zeroStock = await db.BranchInventories.Where(bi => bi.BranchId == branchId).ToListAsync();
+            if (zeroStock.Count > 0)
+                db.BranchInventories.RemoveRange(zeroStock);
+
+            string oldSnap = AuditTrailService.Snapshot(new { entity.BranchCode, entity.BranchName, entity.Address, entity.ManagerName }) ?? entity.BranchName;
+            db.Branches.Remove(entity);
+            AuditTrailService.Record(
+                db, User.ToActor(), "Branch Deleted", "Branch", branchId.ToString(), entity.BranchName,
+                module: "Branches", transactionReference: entity.BranchCode, oldValues: oldSnap, branchId: null);
+            await db.SaveChangesAsync();
+            return NoContent();
         }
 
         [HttpGet("stock")]

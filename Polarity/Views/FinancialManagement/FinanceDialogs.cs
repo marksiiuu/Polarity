@@ -20,7 +20,7 @@ namespace Polarity.Ui
         private readonly CheckBox _chkShared = new() { Text = "Shared Head-Office Overhead (allocate across branches)", Checked = false, ForeColor = Theme.Gold, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
         private readonly Button _btnSave;
 
-        public RecordExpenseDialog() : base("Record Expense", 470, 485)
+        public RecordExpenseDialog() : base("Record Expense", 470, 505)
         {
             _cboMethod.Items.AddRange(PaymentMethods.All);
             _cboMethod.SelectedIndex = 0;
@@ -28,11 +28,11 @@ namespace Polarity.Ui
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(UiKit.Field("Expense Category *", _cboCategory, 400));
 
-            var row1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row1.Controls.Add(UiKit.Field("Amount (₱) *", _numAmount, 190));
             row1.Controls.Add(UiKit.Field("Payment Method", _cboMethod, 190));
 
-            var row2 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row2 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row2.Controls.Add(UiKit.Field("Date", _dtDate, 190));
             row2.Controls.Add(UiKit.Field("Reference #", _refText, 190));
 
@@ -119,7 +119,7 @@ namespace Polarity.Ui
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(UiKit.Field(isPayable ? "Supplier Name *" : "Customer Name *", _txtParty, 400));
 
-            var row = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row.Controls.Add(UiKit.Field("Total Amount (₱) *", _numAmount, 190));
             row.Controls.Add(UiKit.Field("Payment Terms", _cboTerms, 190));
 
@@ -181,18 +181,19 @@ namespace Polarity.Ui
             _cboMethod.SelectedIndex = 0;
 
             var info = UiKit.Label($"{party}   •   Outstanding Balance: {Theme.Money(remaining)}", 10, Theme.Muted);
-            info.Location = new Point(22, 6);
+            info.MaximumSize = new Size(415, 0);
+            info.AutoSize = true;
+            info.Margin = new Padding(0, 0, 0, 12);
 
-            var row = new FlowLayoutPanel { Location = new Point(22, 42), Width = 420, Height = 68, WrapContents = false };
+            var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            var row = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row.Controls.Add(UiKit.Field("Payment Amount (₱) *", _numAmount, 190));
             row.Controls.Add(UiKit.Field("Payment Method", _cboMethod, 190));
 
-            var fRef = UiKit.Field("Reference #", _txtRef, 400);
-            fRef.Location = new Point(22, 120);
-
-            Body.Controls.Add(info);
-            Body.Controls.Add(row);
-            Body.Controls.Add(fRef);
+            stack.Controls.Add(info);
+            stack.Controls.Add(row);
+            stack.Controls.Add(UiKit.Field("Reference #", _txtRef, 400));
+            Body.Controls.Add(stack);
 
             _btnSave = AddFooterButton("Confirm Payment", ButtonKind.Primary, OnSave, 150);
             AddFooterButton("Cancel", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
@@ -232,15 +233,15 @@ namespace Polarity.Ui
 
         private readonly Label _lblSummary;
         private readonly DateTimePicker _dtMonth;
-        private readonly TextBox _txtPeriod = UiKit.TextBox("", 190);
-        private readonly ComboBox _cboTaxType = UiKit.Combo(210);
-        private readonly TextBox _txtAmountPayable = UiKit.TextBox("₱0.00", 190);
-        private readonly NumericUpDown _numAmount = UiKit.Number(0.01m, 100000000m, 2, 210, 1000m);
-        private readonly ComboBox _cboMethod = UiKit.Combo(190);
-        private readonly DateTimePicker _dtDate = UiKit.DatePicker(210);
-        private readonly TextBox _txtRef = UiKit.TextBox("BIR Form 2550M / eFPS Ref #", 190);
-        private readonly TextBox _txtDoc = UiKit.TextBox("Receipt file name or OR reference", 315);
-        private readonly TextBox _txtNotes = UiKit.TextBox("Tax payment / remittance notes", 415);
+        private readonly TextBox _txtPeriod = UiKit.TextBox("", 225);
+        private readonly ComboBox _cboTaxType = UiKit.Combo(235);
+        private readonly TextBox _txtAmountPayable = UiKit.TextBox("₱0.00", 225);
+        private readonly NumericUpDown _numAmount = UiKit.Number(0.01m, 100000000m, 2, 235, 1000m);
+        private readonly ComboBox _cboMethod = UiKit.Combo(225);
+        private readonly DateTimePicker _dtDate = UiKit.DatePicker(235);
+        private readonly TextBox _txtRef = UiKit.TextBox("BIR Form 2550M / eFPS Ref #", 225);
+        private readonly TextBox _txtDoc = UiKit.TextBox("Receipt file name or OR reference", 365);
+        private readonly TextBox _txtNotes = UiKit.TextBox("Tax payment / remittance notes", 478);
         private readonly Label _lblRecordedBy;
         private readonly Button _btnPay;
 
@@ -264,7 +265,7 @@ namespace Polarity.Ui
             string periodKey,
             string periodLabel,
             string defaultTaxType = "Net VAT Payable")
-            : base("Record Tax Payment (VAT & Income Tax)", 515, 675)
+            : base("Record Tax Payment (VAT & Income Tax)", 565, 735)
         {
             _periodMode = string.IsNullOrWhiteSpace(periodMode) ? "Monthly" : periodMode;
             _fromLocal = fromLocal.Date;
@@ -278,7 +279,7 @@ namespace Polarity.Ui
                 CustomFormat = "MMMM yyyy",
                 ShowUpDown = true,
                 Font = Theme.Body,
-                Width = 190,
+                Width = 225,
                 Value = new DateTime(_fromLocal.Year, _fromLocal.Month, 1),
                 Margin = new Padding(0, 0, 10, 0),
                 Visible = _periodMode == "Monthly"
@@ -301,18 +302,21 @@ namespace Polarity.Ui
             _txtAmountPayable.ForeColor = Theme.Text;
 
             _lblSummary = UiKit.Label("Calculating tax balances…", 9.2f, Theme.Muted);
-            _lblSummary.MaximumSize = new Size(425, 0);
+            _lblSummary.UseMnemonic = false;
+            _lblSummary.MaximumSize = new Size(465, 0);
             _lblSummary.AutoSize = true;
+            _lblSummary.Margin = Padding.Empty;
 
             var summaryBox = new Panel
             {
-                Width = 445,
-                Height = 134,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(495, 118),
                 BackColor = Theme.CardAlt,
-                Padding = new Padding(12, 10, 12, 10),
-                Margin = new Padding(0, 0, 0, 12)
+                Padding = new Padding(14, 12, 14, 12),
+                Margin = new Padding(0, 0, 0, 14)
             };
-            _lblSummary.Dock = DockStyle.Fill;
+            _lblSummary.Location = new Point(14, 12);
             summaryBox.Controls.Add(_lblSummary);
 
             _cboTaxType.Items.AddRange(new object[]
@@ -329,27 +333,27 @@ namespace Polarity.Ui
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(summaryBox);
 
-            var periodHost = new Panel { Width = 190, Height = 30, Margin = new Padding(0, 0, 10, 0) };
+            var periodHost = new Panel { Width = 225, Height = 30, Margin = Padding.Empty };
             _dtMonth.Dock = DockStyle.Fill;
             _txtPeriod.Dock = DockStyle.Fill;
             periodHost.Controls.Add(_dtMonth);
             periodHost.Controls.Add(_txtPeriod);
 
-            var rowPeriod = new FlowLayoutPanel { Width = 445, Height = 66, Margin = Padding.Empty, WrapContents = false };
-            rowPeriod.Controls.Add(UiKit.Field("Tax Period *", periodHost, 190));
-            rowPeriod.Controls.Add(UiKit.Field("Tax Type *", _cboTaxType, 210));
+            var rowPeriod = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+            rowPeriod.Controls.Add(UiKit.Field("Tax Period *", periodHost, 225));
+            rowPeriod.Controls.Add(UiKit.Field("Tax Type *", _cboTaxType, 235));
 
-            var rowAmounts = new FlowLayoutPanel { Width = 445, Height = 66, Margin = Padding.Empty, WrapContents = false };
-            rowAmounts.Controls.Add(UiKit.Field("Amount Payable (Due)", _txtAmountPayable, 190));
-            rowAmounts.Controls.Add(UiKit.Field("Actual Paid (₱) *", _numAmount, 210));
+            var rowAmounts = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+            rowAmounts.Controls.Add(UiKit.Field("Amount Payable (Due)", _txtAmountPayable, 225));
+            rowAmounts.Controls.Add(UiKit.Field("Actual Paid (₱) *", _numAmount, 235));
 
-            var rowPay = new FlowLayoutPanel { Width = 445, Height = 66, Margin = Padding.Empty, WrapContents = false };
-            rowPay.Controls.Add(UiKit.Field("Payment Method *", _cboMethod, 190));
-            rowPay.Controls.Add(UiKit.Field("Payment Date *", _dtDate, 210));
+            var rowPay = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+            rowPay.Controls.Add(UiKit.Field("Payment Method *", _cboMethod, 225));
+            rowPay.Controls.Add(UiKit.Field("Payment Date *", _dtDate, 235));
 
-            var docPanel = new FlowLayoutPanel { Width = 415, Height = 32, Margin = Padding.Empty, WrapContents = false };
-            _txtDoc.Margin = new Padding(0, 0, 8, 0);
-            var btnBrowse = UiKit.Button("Browse…", ButtonKind.Secondary, 90, (_, _) =>
+            var docPanel = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+            _txtDoc.Margin = new Padding(0, 4, 8, 0);
+            var btnBrowse = UiKit.Button("Browse", ButtonKind.Secondary, 96, (_, _) =>
             {
                 using var ofd = new OpenFileDialog
                 {
@@ -359,13 +363,16 @@ namespace Polarity.Ui
                 if (ofd.ShowDialog(this) == DialogResult.OK)
                     _txtDoc.Text = System.IO.Path.GetFileName(ofd.FileName);
             });
+            btnBrowse.Margin = Padding.Empty;
             docPanel.Controls.Add(_txtDoc);
             docPanel.Controls.Add(btnBrowse);
 
-            var rowRef = new FlowLayoutPanel { Width = 445, Height = 66, Margin = Padding.Empty, WrapContents = false };
-            rowRef.Controls.Add(UiKit.Field("BIR Reference / Confirmation #", _txtRef, 220));
-            _lblRecordedBy = UiKit.Label($"Recorded By: {Session.Current?.FullName ?? "Authenticated User"}", 9f, Theme.Muted);
-            _lblRecordedBy.Padding = new Padding(8, 22, 0, 0);
+            var rowRef = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
+            rowRef.Controls.Add(UiKit.Field("BIR Reference / Confirmation #", _txtRef, 225));
+            _lblRecordedBy = UiKit.Label($"Recorded By:\n{Session.Current?.FullName ?? "Authenticated User"}", 9f, Theme.Muted);
+            _lblRecordedBy.UseMnemonic = false;
+            _lblRecordedBy.MaximumSize = new Size(235, 0);
+            _lblRecordedBy.Padding = new Padding(4, 18, 0, 0);
             _lblRecordedBy.AutoSize = true;
             rowRef.Controls.Add(_lblRecordedBy);
 
@@ -373,8 +380,8 @@ namespace Polarity.Ui
             stack.Controls.Add(rowAmounts);
             stack.Controls.Add(rowPay);
             stack.Controls.Add(rowRef);
-            stack.Controls.Add(UiKit.Field("Supporting Receipt / Document", docPanel, 415));
-            stack.Controls.Add(UiKit.Field("Notes / Remarks", _txtNotes, 415));
+            stack.Controls.Add(UiKit.Field("Supporting Receipt / Document", docPanel, 478));
+            stack.Controls.Add(UiKit.Field("Notes / Remarks", _txtNotes, 478));
             Body.Controls.Add(stack);
 
             _btnPay = AddFooterButton("Record Payment", ButtonKind.Primary, OnPay, 185);
@@ -508,7 +515,7 @@ namespace Polarity.Ui
         private readonly Button _btnSave;
 
         public TaxAdjustmentDialog(string periodKey, string periodLabel)
-            : base("Record VAT Tax Adjustment", 500, 420)
+            : base("Record VAT Tax Adjustment", 510, 460)
         {
             _periodKey = periodKey;
             _txtPeriod.Text = $"{periodLabel} ({periodKey})";
@@ -536,11 +543,11 @@ namespace Polarity.Ui
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(hint);
 
-            var row1 = new FlowLayoutPanel { Width = 440, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row1.Controls.Add(UiKit.Field("Tax Period", _txtPeriod, 190));
             row1.Controls.Add(UiKit.Field("Adjustment Type *", _cboType, 230));
 
-            var row2 = new FlowLayoutPanel { Width = 440, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row2 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row2.Controls.Add(UiKit.Field("Adjustment Date", _dtDate, 190));
             row2.Controls.Add(UiKit.Field("Signed Amount (₱, + / -) *", _numSignedAmount, 230));
 
@@ -648,7 +655,7 @@ namespace Polarity.Ui
         private readonly TextBox _txtDesc = UiKit.TextBox("Income description", 400);
         private readonly Button _btnSave;
 
-        public RecordIncomeDialog() : base("Record Other / Service Income", 470, 445)
+        public RecordIncomeDialog() : base("Record Other / Service Income", 470, 465)
         {
             _cboMethod.Items.AddRange(PaymentMethods.All);
             _cboMethod.SelectedIndex = 0;
@@ -656,11 +663,11 @@ namespace Polarity.Ui
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(UiKit.Field("Income Category *", _cboCategory, 400));
 
-            var row1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row1.Controls.Add(UiKit.Field("Amount (₱) *", _numAmount, 190));
             row1.Controls.Add(UiKit.Field("Payment Method", _cboMethod, 190));
 
-            var row2 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var row2 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             row2.Controls.Add(UiKit.Field("Date", _dtDate, 190));
             row2.Controls.Add(UiKit.Field("Reference #", _txtRef, 190));
 
@@ -730,13 +737,13 @@ namespace Polarity.Ui
             _cboType.Items.AddRange(new object[] { "Expense", "Income" });
             _cboType.SelectedIndex = 0;
 
-            var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 68, WrapContents = false };
+            var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0, 0, 0, 10) };
             top.Controls.Add(UiKit.Field("Category Name", _txtName, 185));
             top.Controls.Add(UiKit.Field("Type", _cboType, 105));
             top.Controls.Add(_chkOp);
             top.Controls.Add(UiKit.Field("Description", _txtDesc, 165));
-            var btnAdd = UiKit.Button("+ Add", ButtonKind.Primary, 95, OnAdd);
-            btnAdd.Margin = new Padding(6, 22, 0, 0);
+            var btnAdd = UiKit.Button("Add", ButtonKind.Primary, 90, OnAdd);
+            btnAdd.Margin = new Padding(6, 20, 0, 0);
             top.Controls.Add(btnAdd);
 
             _grid.Columns.Add("Type", "Type");
@@ -745,11 +752,16 @@ namespace Polarity.Ui
             _grid.Columns.Add("Sys", "System?");
             _grid.Columns.Add("Status", "Status");
             _grid.Columns.Add("Desc", "Description");
-            _grid.Columns.Add(UiKit.GridButton("Toggle", "Toggle", 82));
+            _grid.Columns.Add(UiKit.GridButton("Toggle", "", 82));
             _grid.CellContentClick += OnGridClick;
 
-            Body.Controls.Add(_grid);
-            Body.Controls.Add(top);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(top, 0, 0);
+            layout.Controls.Add(_grid, 0, 1);
+            Body.Controls.Add(layout);
             AddFooterButton("Close", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.OK);
 
             Load += async (_, _) => await RefreshAsync();
@@ -757,12 +769,19 @@ namespace Polarity.Ui
 
         private async Task RefreshAsync()
         {
-            var list = await _api.GetExpenseCategoriesAsync();
-            _grid.Rows.Clear();
-            foreach (var c in list)
+            try
             {
-                int idx = _grid.Rows.Add(c.CategoryType, c.CategoryName, c.IsOperating ? "Yes" : "No", c.IsSystem ? "System" : "Custom", c.IsActive ? "Active" : "Inactive", c.Description ?? "", c.IsSystem ? "Locked" : (c.IsActive ? "Disable" : "Enable"));
-                _grid.Rows[idx].Tag = c;
+                var list = await _api.GetExpenseCategoriesAsync();
+                _grid.Rows.Clear();
+                foreach (var c in list)
+                {
+                    int idx = _grid.Rows.Add(c.CategoryType, c.CategoryName, c.IsOperating ? "Yes" : "No", c.IsSystem ? "System" : "Custom", c.IsActive ? "Active" : "Inactive", c.Description ?? "", c.IsSystem ? "Locked" : (c.IsActive ? "Disable" : "Enable"));
+                    _grid.Rows[idx].Tag = c;
+                }
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to load financial categories.", ex);
             }
         }
 
@@ -802,15 +821,20 @@ namespace Polarity.Ui
         public BranchAllocationsDialog() : base("Shared Head-Office Overhead Allocation Rules", 560, 420)
         {
             var note = UiKit.Label("Set percentage weights per branch for allocating shared head-office expenses (must total 100%).", 9f, Theme.Muted);
-            note.Dock = DockStyle.Top;
-            note.Height = 32;
+            note.MaximumSize = new Size(500, 0);
+            note.Margin = new Padding(0, 0, 0, 10);
 
             _grid.ReadOnly = false;
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Branch", HeaderText = "Branch", ReadOnly = true });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Pct", HeaderText = "Allocation % (Editable)", ReadOnly = false });
 
-            Body.Controls.Add(_grid);
-            Body.Controls.Add(note);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(note, 0, 0);
+            layout.Controls.Add(_grid, 0, 1);
+            Body.Controls.Add(layout);
 
             _save = AddFooterButton("Save Allocation Rules", ButtonKind.Primary, OnSave, 180);
             AddFooterButton("Cancel", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);

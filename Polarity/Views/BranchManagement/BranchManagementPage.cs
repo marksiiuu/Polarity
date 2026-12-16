@@ -11,19 +11,17 @@ namespace Polarity.Ui
         private readonly OperationsApiService _api = new();
         private readonly InventoryApiService _invApi = new();
         private readonly Func<Task>? _onBranchesChanged;
-        private enum BranchViewMode { Directory, Summary, BranchStock }
+        private enum BranchViewMode { Directory, Summary }
 
-        private BranchViewMode _mode = BranchViewMode.Summary;
+        private BranchViewMode _mode = BranchViewMode.Directory;
         private ComboBox _cboView = null!;
-        private ComboBox _cboFilterBranch = null!;
+        private TextBox _txtSearch = null!;
         private readonly DataGridView _grid;
         private readonly GridPager _pager;
 
         private Label _lblCount = null!, _lblSales = null!, _lblStaff = null!, _lblStockUnits = null!;
         private List<Branch> _branches = new();
         private List<BranchSummaryRowDto> _summaries = new();
-
-        private sealed record BranchOpt(int? Id, string Label) { public override string ToString() => Label; }
 
         public BranchManagementPage(Func<Task>? onBranchesChanged = null)
             : base("Branch Management", "Manage branches, operational KPIs, stock allocation, and inter-branch transfers.")
@@ -55,29 +53,25 @@ namespace Polarity.Ui
             );
 
             _cboView = UiKit.Combo(215);
-            _cboView.Items.AddRange(new object[] { "Branch Directory", "Branch Performance", "Branch Stock Levels" });
-            _cboView.SelectedIndex = 1;
+            _cboView.Items.AddRange(new object[] { "Branch Directory", "Branch Performance" });
+            _cboView.SelectedIndex = 0;
             _cboView.SelectedIndexChanged += async (_, _) =>
             {
                 _mode = (BranchViewMode)_cboView.SelectedIndex;
-                _cboFilterBranch.Visible = _mode == BranchViewMode.BranchStock;
                 await LoadAsync();
             };
 
-            _cboFilterBranch = UiKit.Combo(210);
-            _cboFilterBranch.Visible = false;
-            _cboFilterBranch.SelectedIndexChanged += async (_, _) =>
-            {
-                if (_mode == BranchViewMode.BranchStock) await LoadAsync();
-            };
+            _txtSearch = UiKit.SearchBox("Search branch code, name, manager…", 240);
+            _txtSearch.TextChanged += (_, _) => BindRows();
 
-            AddFilters(_cboView, _cboFilterBranch);
+            AddFilters(_cboView, _txtSearch);
 
             _grid = UiKit.Grid();
             _grid.CellContentClick += OnGridClick;
             SetContent(_grid);
             _pager = new GridPager(_grid);
             SetFooter(_pager);
+            ConfigureColumns();
         }
 
         public override async Task LoadAsync()
@@ -95,75 +89,71 @@ namespace Polarity.Ui
                 _lblStaff.Text = _summaries.Sum(s => s.EmployeeCount).ToString("#,##0");
                 _lblStockUnits.Text = _summaries.Sum(s => s.StockUnits).ToString("#,##0.##");
 
-                int? prevBranchFilter = (_cboFilterBranch.SelectedItem as BranchOpt)?.Id;
-                _cboFilterBranch.Items.Clear();
-                _cboFilterBranch.Items.Add(new BranchOpt(null, "All Branches"));
-                foreach (var b in _branches)
-                    _cboFilterBranch.Items.Add(new BranchOpt(b.BranchId, b.IsHeadOffice ? $"{b.BranchCode} — {b.BranchName} (Main Branch)" : $"{b.BranchCode} — {b.BranchName}"));
-                int selIdx = 0;
-                if (prevBranchFilter.HasValue)
-                {
-                    for (int i = 0; i < _cboFilterBranch.Items.Count; i++)
-                        if (((BranchOpt)_cboFilterBranch.Items[i]!).Id == prevBranchFilter.Value) selIdx = i;
-                }
-                _cboFilterBranch.SelectedIndex = selIdx;
-
                 ConfigureColumns();
-
-                if (_mode == BranchViewMode.Directory)
-                {
-                    bool canEdit = Session.IsAdminOrAbove;
-                    _pager.SetRows(_branches.Select(b =>
-                    {
-                        var cols = new List<object>
-                        {
-                            b.BranchCode,
-                            b.BranchName + (b.IsHeadOffice ? " (Main Branch)" : ""),
-                            b.ManagerName ?? "—",
-                            b.Address ?? "—",
-                            b.ContactNumber ?? "—",
-                            b.IsActive ? "Active" : "Inactive"
-                        };
-                        if (canEdit) cols.Add("Edit");
-                        return cols.ToArray();
-                    }).ToList(), _branches.Select(b => (object?)b).ToList());
-                    if (_branches.Count == 0) ShowEmpty("No branches configured yet. Click '+ Add Branch' to add one."); else HideState();
-                }
-                else if (_mode == BranchViewMode.Summary)
-                {
-                    _pager.SetRows(_summaries.Select(s => new object[]
-                    {
-                        s.BranchCode,
-                        s.BranchName + (s.IsHeadOffice ? " (Main Branch)" : ""),
-                        s.ManagerName ?? "—",
-                        s.SalesCount.ToString("#,##0"),
-                        Theme.Money(s.SalesTotal),
-                        s.EmployeeCount.ToString("#,##0"),
-                        s.StockUnits.ToString("#,##0.##"),
-                        s.DeliveryCount.ToString("#,##0"),
-                        s.IsActive ? "Active" : "Inactive"
-                    }).ToList());
-                    if (_summaries.Count == 0) ShowEmpty("No branch performance data available."); else HideState();
-                }
-                else
-                {
-                    int? branchId = (_cboFilterBranch.SelectedItem as BranchOpt)?.Id;
-                    var stock = await _api.GetBranchStockAsync(branchId);
-                    _pager.SetRows(stock.Select(s => new object[]
-                    {
-                        $"{s.BranchCode} — {s.BranchName}",
-                        s.ProductCode,
-                        s.ProductName,
-                        s.QuantityOnHand.ToString("#,##0.##"),
-                        Theme.Money(s.AverageCost),
-                        Theme.Money(s.UnitPrice),
-                        Theme.Money(s.QuantityOnHand * s.AverageCost),
-                        s.LastUpdatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
-                    }).ToList());
-                    if (stock.Count == 0) ShowEmpty("No branch stock movements recorded yet. Receive POs or transfer stock into a branch."); else HideState();
-                }
+                BindRows();
             }
             catch (Exception ex) { ShowError("Unable to load branches: " + ex.Message, LoadAsync); }
+        }
+
+        private void BindRows()
+        {
+            string term = _txtSearch.Text.Trim();
+            bool hasTerm = !string.IsNullOrEmpty(term);
+
+            if (_mode == BranchViewMode.Directory)
+            {
+                bool canEdit = Session.IsAdminOrAbove;
+                var filtered = _branches.Where(b => !hasTerm ||
+                    b.BranchCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    b.BranchName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (b.ManagerName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (b.Address?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+
+                _pager.SetRows(filtered.Select(b =>
+                {
+                    var cols = new List<object>
+                    {
+                        b.BranchCode,
+                        b.BranchName + (b.IsHeadOffice ? " (Main Branch)" : ""),
+                        b.ManagerName ?? "—",
+                        b.Address ?? "—",
+                        b.ContactNumber ?? "—",
+                        b.IsActive ? "Active" : "Inactive"
+                    };
+                    if (canEdit)
+                    {
+                        cols.Add("Edit");
+                        cols.Add(b.IsActive ? "Archive" : "Restore");
+                    }
+                    return cols.ToArray();
+                }).ToList(), filtered.Select(b => (object?)b).ToList());
+                if (_branches.Count == 0) ShowEmpty("No branches configured yet. Click '+ Add Branch' to add one.");
+                else if (filtered.Count == 0) ShowEmpty("No branches match your search filter.");
+                else HideState();
+            }
+            else
+            {
+                var filtered = _summaries.Where(s => !hasTerm ||
+                    s.BranchCode.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    s.BranchName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    (s.ManagerName?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+
+                _pager.SetRows(filtered.Select(s => new object[]
+                {
+                    s.BranchCode,
+                    s.BranchName + (s.IsHeadOffice ? " (Main Branch)" : ""),
+                    s.ManagerName ?? "—",
+                    s.SalesCount.ToString("#,##0"),
+                    Theme.Money(s.SalesTotal),
+                    s.EmployeeCount.ToString("#,##0"),
+                    s.StockUnits.ToString("#,##0.##"),
+                    s.DeliveryCount.ToString("#,##0"),
+                    s.IsActive ? "Active" : "Inactive"
+                }).ToList());
+                if (_summaries.Count == 0) ShowEmpty("No branch performance data available.");
+                else if (filtered.Count == 0) ShowEmpty("No branches match your search filter.");
+                else HideState();
+            }
         }
 
         private void ConfigureColumns()
@@ -179,9 +169,12 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Status", "Status");
                 UiKit.ColorStatusColumn(_grid, "Status");
                 if (Session.IsAdminOrAbove)
-                    _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 70));
+                {
+                    _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 68));
+                    _grid.Columns.Add(UiKit.GridButton("Toggle", "Archive", 82));
+                }
             }
-            else if (_mode == BranchViewMode.Summary)
+            else
             {
                 _grid.Columns.Add("Code", "Code");
                 _grid.Columns.Add("Name", "Branch");
@@ -193,17 +186,6 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Del", "Deliveries");
                 _grid.Columns.Add("Status", "Status");
                 UiKit.ColorStatusColumn(_grid, "Status");
-            }
-            else
-            {
-                _grid.Columns.Add("Branch", "Branch");
-                _grid.Columns.Add("Code", "SKU");
-                _grid.Columns.Add("Product", "Product");
-                _grid.Columns.Add("Qty", "Qty On Hand");
-                _grid.Columns.Add("Cost", "Avg Cost");
-                _grid.Columns.Add("Price", "Selling Price");
-                _grid.Columns.Add("Val", "Inventory Value");
-                _grid.Columns.Add("Updated", "Updated");
             }
         }
 
@@ -219,27 +201,48 @@ namespace Polarity.Ui
 
         private async void OnTransferStock(object? sender, EventArgs e)
         {
-            int? preferredDest = (_cboFilterBranch.SelectedItem as BranchOpt)?.Id ?? Session.ActiveBranchId;
+            int? preferredDest = Session.ActiveBranchId;
             using var dlg = new TransferBranchStockDialog(_api, _invApi, _branches, preferredDest);
             if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
         }
 
         private async void OnSupplyFromSupplier(object? sender, EventArgs e)
         {
-            int? preferredDest = (_cboFilterBranch.SelectedItem as BranchOpt)?.Id ?? Session.ActiveBranchId;
+            int? preferredDest = Session.ActiveBranchId;
             using var dlg = new SupplyBranchFromSupplierDialog(_api, _invApi, _branches, preferredDest);
             if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
         }
 
         private async void OnGridClick(object? sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0 || !Session.IsAdminOrAbove || _mode != BranchViewMode.Directory || _grid.Columns[e.ColumnIndex].Name != "Edit") return;
+            if (e.RowIndex < 0 || _mode != BranchViewMode.Directory || !Session.IsAdminOrAbove) return;
             if (_grid.Rows[e.RowIndex].Tag is not Branch b) return;
-            using var dlg = new BranchDialog(b);
-            if (dlg.ShowDialog(this) == DialogResult.OK)
+            string col = _grid.Columns[e.ColumnIndex].Name;
+
+            if (col == "Edit")
             {
-                await LoadAsync();
-                if (_onBranchesChanged != null) await _onBranchesChanged();
+                using var dlg = new BranchDialog(b);
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    await LoadAsync();
+                    if (_onBranchesChanged != null) await _onBranchesChanged();
+                }
+            }
+            else if (col == "Toggle")
+            {
+                string verb = b.IsActive ? "archive" : "restore";
+                if (!Dialogs.Confirm(this,
+                    $"Are you sure you want to {verb} branch '{b.BranchName}' ({b.BranchCode})?",
+                    $"{(b.IsActive ? "Archive" : "Restore")} Branch",
+                    destructive: b.IsActive))
+                    return;
+                try
+                {
+                    await _api.ToggleBranchActiveAsync(b.BranchId);
+                    await LoadAsync();
+                    if (_onBranchesChanged != null) await _onBranchesChanged();
+                }
+                catch (Exception ex) { Dialogs.Error(this, $"Unable to {verb} branch.", ex); }
             }
         }
     }

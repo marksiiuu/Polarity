@@ -36,11 +36,16 @@ namespace Polarity.Ui
             Controls.Add(_info);
             Controls.Add(_prev);
             Controls.Add(_next);
-            Resize += (_, _) =>
+            void PositionPagerButtons()
             {
                 _next.Location = new Point(Width - _next.Width, 4);
                 _prev.Location = new Point(_next.Left - _prev.Width - 10, 4);
-            };
+            }
+            Resize += (_, _) => PositionPagerButtons();
+            HandleCreated += (_, _) => PositionPagerButtons();
+            _prev.SizeChanged += (_, _) => PositionPagerButtons();
+            _next.SizeChanged += (_, _) => PositionPagerButtons();
+            PositionPagerButtons();
         }
 
         private static Button CreatePagerButton(string text, EventHandler onClick)
@@ -57,6 +62,7 @@ namespace Polarity.Ui
                 Cursor = Cursors.Hand,
                 UseVisualStyleBackColor = false
             };
+            UiKit.AttachButtonAutoFit(btn, 118);
             btn.FlatAppearance.BorderColor = Theme.Border;
             btn.FlatAppearance.BorderSize = 1;
             btn.FlatAppearance.MouseOverBackColor = Theme.Hover;

@@ -218,6 +218,42 @@ namespace Polarity.infrastructure.services
             await _masterDb.SaveChangesAsync();
             return newlyUnlocked;
         }
+
+        /// <summary>
+        /// Explicitly sets enabled modules for a tenant while guaranteeing all core ERP modules remain enabled.
+        /// </summary>
+        public async Task SetEnabledModulesAsync(int companyId, IEnumerable<string> enabledKeys)
+        {
+            var requested = new HashSet<string>(
+                (enabledKeys ?? Array.Empty<string>()).Where(k => !string.IsNullOrWhiteSpace(k)),
+                StringComparer.OrdinalIgnoreCase);
+
+            var existing = await _masterDb.TenantModules
+                .Where(m => m.CompanyId == companyId)
+                .ToListAsync();
+
+            foreach (var mod in ErpModules.AllModules)
+            {
+                bool isCore = ErpModules.CoreModules.Contains(mod, StringComparer.OrdinalIgnoreCase);
+                bool enabled = isCore || requested.Contains(mod);
+                var row = existing.FirstOrDefault(m => m.ModuleKey.Equals(mod, StringComparison.OrdinalIgnoreCase));
+                if (row == null)
+                {
+                    _masterDb.TenantModules.Add(new TenantModule
+                    {
+                        CompanyId = companyId,
+                        ModuleKey = mod,
+                        IsEnabled = enabled
+                    });
+                }
+                else
+                {
+                    row.IsEnabled = enabled;
+                }
+            }
+
+            await _masterDb.SaveChangesAsync();
+        }
     }
 }
 

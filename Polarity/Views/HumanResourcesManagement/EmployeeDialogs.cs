@@ -13,7 +13,7 @@ namespace Polarity.Ui
         private readonly Employee? _editing;
 
         private readonly TextBox _code = UiKit.TextBox("Auto-generated (EMP-0001)", 190);
-        private readonly TextBox _name = UiKit.TextBox("Full name *", 230);
+        private readonly TextBox _name = UiKit.NameBox("Full name *", 230);
         private readonly ComboBox _cboEmpType = UiKit.Combo(160);
         private readonly TextBox _phone = UiKit.ContactBox("09XXXXXXXXX (11 digits)", 190);
         private readonly TextBox _email = UiKit.TextBox("Email address (@polarity.com)", 230);
@@ -184,9 +184,9 @@ namespace Polarity.Ui
 
         private async void OnSave(object? sender, EventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(_name.Text))
+            if (!UiKit.IsValidPersonName(_name.Text))
             {
-                Dialogs.Warn(this, "Full name is required.");
+                Dialogs.Warn(this, "Full name is required and must contain letters only (no numbers).");
                 return;
             }
             if (!UiKit.IsValidContact(_phone.Text))
@@ -322,37 +322,76 @@ namespace Polarity.Ui
         private readonly HrApiService _api = new();
         private readonly DataGridView _grid;
 
-        public EmployeeProfileDialog(Employee emp) : base($"Employee Profile — {emp.FullName}", 840, 560)
+        public EmployeeProfileDialog(Employee emp) : base($"Employee Profile — {emp.FullName}", 1060, 620)
         {
             bool showConfidential = Session.IsAdminOrAbove || Session.IsInRole(AppRoles.Manager);
             string compLine = showConfidential
-                ? $"Basic Salary: {Theme.Money(emp.BasicSalary)}  |  Allowance: {Theme.Money(emp.DefaultAllowance)}  |  Deduction: {Theme.Money(emp.DefaultDeduction)}  |  SSS: {emp.SssNumber ?? "—"} | TIN: {emp.TinNumber ?? "—"}"
+                ? $"Basic Salary: {Theme.Money(emp.BasicSalary)}  |  Allowance: {Theme.Money(emp.DefaultAllowance)}  |  Deduction: {Theme.Money(emp.DefaultDeduction)}  |  SSS: {emp.SssNumber ?? "—"}  |  TIN: {emp.TinNumber ?? "—"}"
                 : "Compensation & statutory IDs restricted to HR Managers / Administrators.";
             string sepLine = emp.SeparationDate.HasValue
                 ? $"\nSeparated: {emp.SeparationDate.Value.ToLocalTime():yyyy-MM-dd}  |  Reason: {emp.TerminationReason ?? "—"}"
                 : "";
 
             var meta = UiKit.Label(
-                $"ID: {emp.EmployeeCode}   |   Name: {emp.FullName}   |   Type: {emp.EmploymentType}   |   Status: {emp.EmploymentStatus}\n" +
-                $"Branch: {emp.BranchName ?? "Head Office"}   |   Dept: {emp.DepartmentName ?? "—"}   |   Position: {emp.Position}   |   Hired: {emp.DateHired.ToLocalTime():yyyy-MM-dd}\n" +
-                $"Contact: {emp.ContactNumber ?? "—"}   |   Email: {emp.EmailAddress ?? "—"}   |   Recorded By: {emp.RecordedBy ?? "System"}\n" +
+                $"ID: {emp.EmployeeCode}  |  Name: {emp.FullName}  |  Type: {emp.EmploymentType}  |  Status: {emp.EmploymentStatus}\n" +
+                $"Branch: {emp.BranchName ?? "Head Office"}  |  Dept: {emp.DepartmentName ?? "—"}  |  Position: {emp.Position}  |  Hired: {emp.DateHired.ToLocalTime():yyyy-MM-dd}\n" +
+                $"Contact: {emp.ContactNumber ?? "—"}  |  Email: {emp.EmailAddress ?? "—"}  |  Recorded By: {emp.RecordedBy ?? "System"}\n" +
                 compLine + sepLine,
-                9f, Theme.Muted);
-            meta.Dock = DockStyle.Top;
-            meta.Height = emp.SeparationDate.HasValue ? 105 : 88;
+                9.2f, Theme.Text);
+            meta.UseMnemonic = false;
+            meta.AutoSize = true;
+            meta.Margin = Padding.Empty;
+
+            var infoBox = new Panel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.CardAlt,
+                Padding = new Padding(14, 12, 14, 12),
+                Margin = new Padding(0, 0, 0, 14)
+            };
+            meta.Location = new Point(14, 12);
+            infoBox.Controls.Add(meta);
 
             _grid = UiKit.Grid();
+            _grid.Margin = Padding.Empty;
+            _grid.ColumnHeadersHeight = 44;
             _grid.Columns.Add("Date", "Date");
             _grid.Columns.Add("Event", "Event");
-            _grid.Columns.Add("From", "Previous Role / Dept");
-            _grid.Columns.Add("To", "Updated Role / Dept");
+            _grid.Columns.Add("From", "Previous Role");
+            _grid.Columns.Add("To", "Updated Role");
             _grid.Columns.Add("Branch", "Branch");
             _grid.Columns.Add("Salary", "Salary");
             _grid.Columns.Add("Reason", "Reason / Notes");
-            _grid.Columns.Add("By", "Processed / Approved");
+            _grid.Columns.Add("By", "Processed By");
+            UiKit.ConfigureAuditGrid(_grid,
+                ("Date", 108f, 122, false),
+                ("Event", 85f, 88, false),
+                ("From", 125f, 118, true),
+                ("To", 145f, 130, true),
+                ("Branch", 110f, 112, true),
+                ("Salary", 98f, 102, true),
+                ("Reason", 135f, 125, true),
+                ("By", 120f, 118, true));
+            UiKit.EnableRowDetailPreview(_grid, "Employment History Entry");
 
-            Body.Controls.Add(_grid);
-            Body.Controls.Add(meta);
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                BackColor = Theme.Navy,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(infoBox, 0, 0);
+            layout.Controls.Add(_grid, 0, 1);
+            layout.SizeChanged += (_, _) => meta.MaximumSize = new Size(Math.Max(500, layout.ClientSize.Width - 36), 0);
+            Body.Controls.Add(layout);
 
             AddFooterButton("Close", ButtonKind.Secondary, (_, _) => Close());
             Load += async (_, _) =>

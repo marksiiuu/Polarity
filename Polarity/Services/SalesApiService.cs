@@ -86,9 +86,9 @@ namespace Polarity.Services
         public Task RemoveProductImageAsync(int productId) =>
             SendAsync(HttpMethod.Delete, Tenant($"products/{productId}/image"));
 
-        public Task AdjustStockAsync(int productId, decimal change, string reason, int? branchId = null) =>
+        public Task AdjustStockAsync(int productId, decimal change, string reason, int? branchId = null, decimal? reorderLevel = null) =>
             SendAsync(HttpMethod.Post, Tenant($"inventory/{productId}/adjust"),
-                new StockAdjustmentRequest { QuantityChange = change, Reason = reason, BranchId = branchId });
+                new StockAdjustmentRequest { QuantityChange = change, Reason = reason, BranchId = branchId, ReorderLevel = reorderLevel });
 
         public Task<List<StockMovementRow>> GetMovementsAsync(int? productId = null, int take = 500, int? branchId = null) =>
             GetAsync<List<StockMovementRow>>(Tenant("inventory/movements") +

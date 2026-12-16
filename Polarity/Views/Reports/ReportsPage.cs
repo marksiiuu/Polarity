@@ -29,12 +29,12 @@ namespace Polarity.Ui
         private record ReportTypeOpt(string Key, string Label) { public override string ToString() => Label; }
 
         public ReportsPage()
-            : base("Reports", "Generate real-time business reports with charts, date filters, and PDF / Excel / Print export.")
+            : base("Reports", "Generate business reports with charts, date filters, PDF export, and print.")
         {
             AddActions(
                 UiKit.Button("Export PDF", ButtonKind.Primary, 115, OnExportPdf),
-                UiKit.Button("Export Excel (CSV)", ButtonKind.Secondary, 155, OnExportExcel),
                 UiKit.Button("Print", ButtonKind.Secondary, 85, OnPrint),
+                UiKit.Button("Audit Logs", ButtonKind.Secondary, 105, OnOpenAuditLogs),
                 UiKit.Button("↻ Generate", ButtonKind.Secondary, 110, async (_, _) => await LoadAsync())
             );
 
@@ -54,8 +54,11 @@ namespace Polarity.Ui
             }
             SetCards(cards);
 
-            _cboType.Width = 250;
-            _cboType.DropDownWidth = 290;
+            _cboType.Width = 290;
+            _cboType.DropDownWidth = 350;
+            _cboType.Items.Add(new ReportTypeOpt("summary", "Summary — All Modules Overview"));
+            _cboType.Items.Add(new ReportTypeOpt("pending_modules", "Pending — All Pending Reports (Each Module)"));
+            _cboType.Items.Add(new ReportTypeOpt("approved_modules", "Approved — All Approved Reports (Each Module)"));
             _cboType.Items.Add(new ReportTypeOpt("sales", "Sales — Sales Summary"));
             if (Session.IsManagerOrAbove)
             {
@@ -74,7 +77,7 @@ namespace Polarity.Ui
             if (Session.IsManagerOrAbove && Session.IsModuleEnabled(ErpModules.Finance))
                 _cboType.Items.Add(new ReportTypeOpt("product_profitability", "Inventory — Product Profitability"));
 
-            _cboType.Items.Add(new ReportTypeOpt("movements", "System — All Movements & Audit Trail"));
+            _cboType.Items.Add(new ReportTypeOpt("audit_logs", "Audit Logs — All System Movements"));
             if (Session.IsManagerOrAbove)
             {
                 _cboType.Items.Add(new ReportTypeOpt("approvals", "Approvals — Workflow & SLA Summary"));
@@ -138,7 +141,11 @@ namespace Polarity.Ui
             _dtTo.Value = DateTime.Today;
 
             var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 95, async (_, _) => await LoadAsync());
-            AddFilters(_cboType, _cboPreset, _dtFrom, _dtTo, _txtSearch, btnApply);
+            AddFilters(
+                _cboType, _cboPreset,
+                UiKit.FilterLabel("From:", _dtFrom), _dtFrom,
+                UiKit.FilterLabel("To:", _dtTo), _dtTo,
+                _txtSearch, btnApply);
 
             var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Navy };
             split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -234,7 +241,28 @@ namespace Polarity.Ui
                 _current = await _api.GetReportAsync(opt.Key, _dtFrom.Value, _dtTo.Value, _txtSearch.Text.Trim(), Session.ActiveBranchId);
 
                 var ex = _current.ExecutiveSummary;
-                if (ex != null)
+                string branchBadge = string.IsNullOrWhiteSpace(Session.ActiveBranchName) ? "All Branches" : Session.ActiveBranchName;
+
+                if (_current.Cards.Count > 0)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if (i < _current.Cards.Count)
+                        {
+                            string lbl = _current.Cards[i].Label;
+                            _cardTitles[i].Text = lbl.ToUpperInvariant();
+                            _cardValues[i].Text = _current.Cards[i].Value;
+                            _cardValues[i].ForeColor = ResolveCardAccent(lbl, i);
+                        }
+                        else
+                        {
+                            _cardTitles[i].Text = "";
+                            _cardValues[i].Text = "—";
+                            _cardValues[i].ForeColor = Theme.Muted;
+                        }
+                    }
+                }
+                else if (ex != null)
                 {
                     if (ex.IncludeFinancials)
                     {
@@ -274,19 +302,13 @@ namespace Polarity.Ui
                         _cardValues[3].Text = $"{ex.SalesTransactions:#,##0} orders";
                         _cardValues[3].ForeColor = Theme.Gold;
                     }
-                    string branchBadge = string.IsNullOrWhiteSpace(Session.ActiveBranchName) ? "All Branches" : Session.ActiveBranchName;
-                    _lblQuickSummary.Text = $"[{branchBadge}]  SUMMARY:  " + ex.QuickSummaryText;
                 }
-                else
-                {
-                    for (int i = 0; i < 4; i++)
-                    {
-                        _cardValues[i].Text = i < _current.Cards.Count ? _current.Cards[i].Value : "—";
-                        _cardTitles[i].Text = i < _current.Cards.Count ? _current.Cards[i].Label : "";
-                    }
-                    string branchBadge = string.IsNullOrWhiteSpace(Session.ActiveBranchName) ? "All Branches" : Session.ActiveBranchName;
-                    _lblQuickSummary.Text = $"[{branchBadge}]  {_current.Title}";
-                }
+
+                _lblQuickSummary.Text = ex != null
+                    ? (ex.IncludeFinancials
+                        ? $"[{branchBadge}]  SUMMARY:  Income: {Theme.Money(ex.Income)}  |  Expenses: {Theme.Money(ex.Expenses)}  |  Net Profit: {Theme.Money(ex.Profit)}  |  {ex.QuickSummaryText}"
+                        : $"[{branchBadge}]  SUMMARY:  Sales: {Theme.Money(ex.Income)}  |  {ex.QuickSummaryText}")
+                    : $"[{branchBadge}]  {_current.Title}";
 
                 for (int i = 0; i < 4; i++)
                 {
@@ -333,12 +355,33 @@ namespace Polarity.Ui
                     _current.Columns.Select(c => (object)(r.TryGetValue(c.Key, out var v) ? v : "")).ToArray()
                 ).ToList();
                 _pager.SetRows(rows);
+                if (_grid.Columns.Contains("status"))
+                    UiKit.ColorStatusColumn(_grid, "status");
                 _chartPanel.Invalidate();
 
                 if (_current.Rows.Count == 0) ShowEmpty("No records match the selected report criteria.");
                 else HideState();
             }
             catch (Exception ex) { ShowError("Unable to generate report: " + ex.Message, LoadAsync); }
+        }
+
+        private static Color ResolveCardAccent(string label, int index)
+        {
+            if (label.Contains("Pending", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Low", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Voided", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Overdue", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Expense", StringComparison.OrdinalIgnoreCase))
+                return Theme.Warning;
+            if (label.Contains("Approved", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Completed", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Sales", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Revenue", StringComparison.OrdinalIgnoreCase))
+                return Theme.Success;
+            if (label.Contains("Value", StringComparison.OrdinalIgnoreCase) ||
+                label.Contains("Profit", StringComparison.OrdinalIgnoreCase))
+                return Theme.Gold;
+            return index switch { 0 => Theme.Info, 1 => Theme.Warning, 2 => Theme.Success, _ => Theme.Gold };
         }
 
         private void OnDetailMetricClicked(int cardIndex)
@@ -369,28 +412,58 @@ namespace Polarity.Ui
                 ? $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd} (All Branches Consolidated)"
                 : $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd} ({Session.ActiveBranchName})";
 
-        private void OnExportPdf(object? sender, EventArgs e)
+        private async void OnOpenAuditLogs(object? sender, EventArgs e)
         {
-            if (_current == null) return;
-            using var sfd = new SaveFileDialog { Filter = "PDF Files (*.pdf)|*.pdf", FileName = $"{_current.Title.Replace(" ", "_")}_{DateTime.Now:yyyyMMdd}.pdf" };
-            if (sfd.ShowDialog(this) != DialogResult.OK) return;
-            ReportExport.ExportPdf(sfd.FileName, _current, DateRangeLabel);
-            Dialogs.Info(this, "PDF report exported successfully.");
+            for (int i = 0; i < _cboType.Items.Count; i++)
+            {
+                if (_cboType.Items[i] is ReportTypeOpt opt && opt.Key == "audit_logs")
+                {
+                    if (_cboType.SelectedIndex == i) await LoadAsync();
+                    else _cboType.SelectedIndex = i;
+                    return;
+                }
+            }
         }
 
-        private void OnExportExcel(object? sender, EventArgs e)
+        private void OnExportPdf(object? sender, EventArgs e)
         {
-            if (_current == null) return;
-            using var sfd = new SaveFileDialog { Filter = "Excel CSV (*.csv)|*.csv", FileName = $"{_current.Title.Replace(" ", "_")}_{DateTime.Now:yyyyMMdd}.csv" };
-            if (sfd.ShowDialog(this) != DialogResult.OK) return;
-            ReportExport.ExportCsv(sfd.FileName, _current);
-            Dialogs.Info(this, "Excel CSV report exported successfully.");
+            if (_current == null)
+            {
+                Dialogs.Warn(this, "Generate a report before exporting to PDF.");
+                return;
+            }
+            try
+            {
+                using var sfd = new SaveFileDialog
+                {
+                    Filter = "PDF Files (*.pdf)|*.pdf",
+                    FileName = $"{ReportExport.SanitizeFileName(_current.Title)}_{DateTime.Now:yyyyMMdd}.pdf"
+                };
+                if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                ReportExport.ExportPdf(sfd.FileName, _current, DateRangeLabel);
+                Dialogs.Info(this, $"PDF report exported cleanly to:\n{sfd.FileName}");
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to export PDF report.", ex);
+            }
         }
 
         private void OnPrint(object? sender, EventArgs e)
         {
-            if (_current != null)
+            if (_current == null)
+            {
+                Dialogs.Warn(this, "Generate a report before printing.");
+                return;
+            }
+            try
+            {
                 ReportExport.PrintReport(this, _current, DateRangeLabel);
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to open print preview.", ex);
+            }
         }
 
         private void DrawChart(object? sender, PaintEventArgs e)

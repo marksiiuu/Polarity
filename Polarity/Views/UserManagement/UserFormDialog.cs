@@ -10,7 +10,7 @@ namespace Polarity.Ui
         private readonly OperationsApiService _api = new();
         private readonly UserAccountDto? _editing;
         private readonly EmployeeAccountStatusDto? _forEmployee;
-        private readonly TextBox _name = UiKit.TextBox("Full name *", 400);
+        private readonly TextBox _name = UiKit.NameBox("Full name *", 400);
         private readonly TextBox _email = UiKit.TextBox("Work email *", 400);
         private readonly TextBox _pw = UiKit.TextBox("Temporary password *", 400);
         private readonly ComboBox _cboRole = UiKit.Combo(190);
@@ -128,7 +128,7 @@ namespace Polarity.Ui
 
         private async void OnSave(object? sender, EventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(_name.Text)) { Dialogs.Warn(this, "Full name is required."); return; }
+            if (!UiKit.IsValidPersonName(_name.Text)) { Dialogs.Warn(this, "Full name is required and must contain letters only (no numbers)."); return; }
             _save.Enabled = false;
             try
             {

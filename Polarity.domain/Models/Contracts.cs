@@ -99,10 +99,25 @@ namespace Polarity.domain.contracts
 
     public class StockAdjustmentRequest
     {
-        /// <summary>Signed change: positive adds stock, negative removes stock.</summary>
+        /// <summary>Signed change: positive adds stock, negative removes stock (0 allowed when updating ReorderLevel).</summary>
         public decimal QuantityChange { get; set; }
         public string Reason { get; set; } = string.Empty;
         public int? BranchId { get; set; }
+        public decimal? ReorderLevel { get; set; }
+    }
+
+    public class ProductThresholdItemDto
+    {
+        public int ProductId { get; set; }
+        public decimal ReorderLevel { get; set; }
+    }
+
+    public class BulkThresholdUpdateRequest
+    {
+        public int? BranchId { get; set; }
+        public decimal? ApplyToAllValue { get; set; }
+        public bool OnlyWhenZero { get; set; }
+        public List<ProductThresholdItemDto> Items { get; set; } = new();
     }
 
     // ---------------- Dashboard ----------------

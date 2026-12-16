@@ -69,6 +69,7 @@ namespace Polarity.api.Controllers
             var entity = await db.Suppliers.FindAsync(supplierId)
                 ?? throw BusinessRuleException.NotFound("Supplier not found.");
 
+            var oldSnap = AuditTrailService.Snapshot(new { entity.SupplierName, entity.ContactPerson, entity.ContactNumber, entity.EmailAddress, entity.IsVatRegistered, entity.TinNumber, entity.CreditLimit, entity.PaymentTermsDays, entity.IsActive });
             entity.SupplierName = update.SupplierName.Trim();
             entity.ContactPerson = update.ContactPerson?.Trim();
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
@@ -80,7 +81,10 @@ namespace Polarity.api.Controllers
             entity.PaymentTermsDays = update.PaymentTermsDays > 0 ? update.PaymentTermsDays : 30;
             entity.IsActive = update.IsActive;
 
-            StockLedger.Audit(db, User.ToActor(), "Supplier Updated", "Supplier", entity.SupplierCode, entity.SupplierName);
+            AuditTrailService.Record(db, User.ToActor(), "Supplier Updated", "Supplier", entity.SupplierCode, entity.SupplierName,
+                module: "Suppliers", transactionReference: entity.SupplierCode,
+                oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { entity.SupplierName, entity.ContactPerson, entity.ContactNumber, entity.EmailAddress, entity.IsVatRegistered, entity.TinNumber, entity.CreditLimit, entity.PaymentTermsDays, entity.IsActive }));
             await db.SaveChangesAsync();
             return Ok(entity);
         }

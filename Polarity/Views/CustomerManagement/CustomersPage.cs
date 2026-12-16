@@ -31,8 +31,13 @@ namespace Polarity.Ui
             _grid.Columns.Add("Name", "Customer Name");
             _grid.Columns.Add("Phone", "Contact Number");
             _grid.Columns.Add("Email", "Email Address");
-            _grid.Columns.Add("Address", "Address");
+            _grid.Columns.Add("CreditLimit", "Credit Limit");
+            _grid.Columns.Add("OpenAr", "Open Balance");
+            _grid.Columns.Add("AvailCredit", "Available Credit");
+            _grid.Columns.Add("Terms", "Terms");
+            _grid.Columns.Add("CreditStatus", "Credit Status");
             _grid.Columns.Add("Status", "Status");
+            UiKit.ColorStatusColumn(_grid, "CreditStatus");
             UiKit.ColorStatusColumn(_grid, "Status");
             if (Session.IsManagerOrAbove)
             {
@@ -71,9 +76,16 @@ namespace Polarity.Ui
             _pager.SetRows(filtered.Select(c =>
             {
                 string status = c.IsActive ? "Active" : "Archived";
+                string creditLimit = c.CreditLimit > 0m ? Theme.Money(c.CreditLimit) : "No Limit";
+                string openAr = Theme.Money(c.OpenArBalance);
+                string avail = c.CreditLimit > 0m ? Theme.Money(c.AvailableCredit) : "—";
+                string terms = $"Net {c.PaymentTermsDays}d";
+                string creditState = c.CreditHold
+                    ? "Credit Hold"
+                    : (c.OverdueArCount > 0 ? "Overdue" : (c.CreditLimit > 0m && c.AvailableCredit <= 0m ? "Maxed" : "Active"));
                 return Session.IsManagerOrAbove
-                    ? new object[] { c.CustomerCode, c.CustomerName, c.ContactNumber ?? "—", c.EmailAddress ?? "—", c.Address ?? "—", status, "Edit", c.IsActive ? "Archive" : "Restore" }
-                    : new object[] { c.CustomerCode, c.CustomerName, c.ContactNumber ?? "—", c.EmailAddress ?? "—", c.Address ?? "—", status };
+                    ? new object[] { c.CustomerCode, c.CustomerName, c.ContactNumber ?? "—", c.EmailAddress ?? "—", creditLimit, openAr, avail, terms, creditState, status, "Edit", c.IsActive ? "Archive" : "Restore" }
+                    : new object[] { c.CustomerCode, c.CustomerName, c.ContactNumber ?? "—", c.EmailAddress ?? "—", creditLimit, openAr, avail, terms, creditState, status };
             }).ToList(), filtered.Select(c => (object?)c).ToList());
 
             if (_items.Count == 0) ShowEmpty("No customers yet. Click '+ Add Customer' to add one.");

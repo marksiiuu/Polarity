@@ -78,38 +78,48 @@ namespace Polarity.Ui
         private List<CashFlowPoint> _cashFlow = new();
 
         public FinancePage()
-            : base("Finance Management", "Cash flow, Philippine VAT tracking, tax payments, payables & receivables.")
+            : base("Finance Management", "Cash flow, tax payments, payables & receivables.")
         {
-            var btnPayTax = UiKit.Button("Pay Tax", ButtonKind.Secondary, 80, OnPayTax);
+            var btnPayTax = UiKit.Button("Pay Tax", ButtonKind.Secondary, 92, OnPayTax);
             btnPayTax.BackColor = Color.FromArgb(40, 52, 82);
             btnPayTax.ForeColor = Theme.Gold;
             btnPayTax.FlatAppearance.BorderColor = Theme.Gold;
+            btnPayTax.Margin = new Padding(8, 0, 0, 6);
 
-            var btnIncome = UiKit.Button("+ Income", ButtonKind.Secondary, 86, OnRecordIncome);
+            var btnIncome = UiKit.Button("Income", ButtonKind.Secondary, 92, OnRecordIncome);
             btnIncome.BackColor = Color.FromArgb(24, 58, 48);
             btnIncome.ForeColor = Color.FromArgb(145, 240, 200);
             btnIncome.FlatAppearance.BorderColor = Theme.Success;
+            btnIncome.Margin = new Padding(8, 0, 0, 6);
 
-            var btnCats = UiKit.Button("Categories", ButtonKind.Secondary, 92, OnManageCategories);
+            var btnCats = UiKit.Button("Categories", ButtonKind.Secondary, 108, OnManageCategories);
+            btnCats.Margin = new Padding(8, 0, 0, 6);
 
-            var btnAddReceivable = UiKit.Button("Add Receivable", ButtonKind.Secondary, 126, OnAddReceivable);
+            var btnAddReceivable = UiKit.Button("Add Receivables", ButtonKind.Secondary, 145, OnAddReceivable);
             btnAddReceivable.BackColor = Color.FromArgb(24, 62, 52);
             btnAddReceivable.ForeColor = Color.FromArgb(145, 240, 200);
             btnAddReceivable.FlatAppearance.BorderColor = Theme.Success;
+            btnAddReceivable.Margin = new Padding(8, 0, 0, 6);
 
-            var btnAddPayable = UiKit.Button("Add Payable", ButtonKind.Secondary, 112, OnAddPayable);
+            var btnAddPayable = UiKit.Button("Add Payables", ButtonKind.Secondary, 132, OnAddPayable);
             btnAddPayable.BackColor = Color.FromArgb(66, 50, 24);
             btnAddPayable.ForeColor = Color.FromArgb(255, 210, 125);
             btnAddPayable.FlatAppearance.BorderColor = Theme.Warning;
+            btnAddPayable.Margin = new Padding(8, 0, 0, 6);
+
+            var btnExpense = UiKit.Button("Expense", ButtonKind.Primary, 96, OnRecordExpense);
+            btnExpense.Margin = new Padding(8, 0, 0, 6);
+            var btnRefresh = UiKit.Button("↻", ButtonKind.Secondary, 44, async (_, _) => await LoadAsync());
+            btnRefresh.Margin = new Padding(8, 0, 0, 6);
 
             AddActions(
-                UiKit.Button("+ Expense", ButtonKind.Primary, 94, OnRecordExpense),
+                btnExpense,
                 btnIncome,
                 btnPayTax,
                 btnCats,
                 btnAddReceivable,
                 btnAddPayable,
-                UiKit.Button("↻", ButtonKind.Secondary, 40, async (_, _) => await LoadAsync())
+                btnRefresh
             );
 
             SetCards(
@@ -139,6 +149,7 @@ namespace Polarity.Ui
 
             _grid = UiKit.Grid();
             _grid.CellContentClick += OnGridClick;
+            UiKit.EnableRowDetailPreview(_grid, "Financial Record");
 
             _split.Controls.Add(chartSec, 0, 0);
             _split.Controls.Add(_grid, 0, 1);
@@ -234,7 +245,7 @@ namespace Polarity.Ui
             _cboAgingType.Visible = false;
             _cboAgingType.SelectedIndexChanged += async (_, _) => { if (_mode == ViewMode.Aging) await LoadAsync(); };
 
-            _btnAllocations = UiKit.Button("Allocations %", ButtonKind.Secondary, 112, OnConfigureAllocations);
+            _btnAllocations = UiKit.Button("Allocations", ButtonKind.Secondary, 112, OnConfigureAllocations);
             _btnAllocations.Visible = false;
 
             _txtSearch = UiKit.SearchBox("Search ref, desc, product…", 160);
@@ -242,7 +253,11 @@ namespace Polarity.Ui
             var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 72, async (_, _) => await LoadAsync());
             var btnPdf = UiKit.Button("Export PDF", ButtonKind.Secondary, 100, OnExportPdf);
 
-            AddFilters(_cboView, _cboPeriodMode, _dtMonth, _cboQuarter, _numYear, _dtFrom, _dtTo, _cboAgingType, _btnAllocations, _txtSearch, btnApply, btnPdf);
+            AddFilters(
+                _cboView, _cboPeriodMode, _dtMonth, _cboQuarter, _numYear,
+                UiKit.FilterLabel("From:", _dtFrom), _dtFrom,
+                UiKit.FilterLabel("To:", _dtTo), _dtTo,
+                _cboAgingType, _btnAllocations, _txtSearch, btnApply, btnPdf);
             SyncPeriodControls();
         }
 
@@ -319,9 +334,9 @@ namespace Polarity.Ui
                 Dock = DockStyle.Fill,
                 DrawMode = TabDrawMode.OwnerDrawFixed,
                 SizeMode = TabSizeMode.Fixed,
-                ItemSize = new Size(165, 32),
+                ItemSize = new Size(195, 36),
                 Font = Theme.BodyBold,
-                Padding = new Point(12, 4)
+                Padding = new Point(14, 5)
             };
             tabs.DrawItem += (_, e) =>
             {
@@ -352,20 +367,23 @@ namespace Polarity.Ui
             var page = new TabPage("Financial Statements") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             _lblStatementsPeriod = UiKit.Label("Financial Statements • Income Statement, Balance Sheet & Cash Flow", 9.5f, Theme.Muted);
-            _lblStatementsPeriod.Dock = DockStyle.Fill;
-            _lblStatementsPeriod.TextAlign = ContentAlignment.MiddleLeft;
+            _lblStatementsPeriod.UseMnemonic = false;
+            _lblStatementsPeriod.Padding = new Padding(2, 4, 2, 10);
+            layout.SizeChanged += (_, _) => _lblStatementsPeriod.MaximumSize = new Size(Math.Max(360, layout.ClientSize.Width - 12), 0);
 
             _gridStatements = UiKit.Grid();
             _gridStatements.Columns.Add("Statement", "Statement");
             _gridStatements.Columns.Add("LineItem", "Line Item");
             _gridStatements.Columns.Add("Amount", "Amount");
-            _gridStatements.Columns["Statement"]!.FillWeight = 70;
-            _gridStatements.Columns["LineItem"]!.FillWeight = 165;
-            _gridStatements.Columns["Amount"]!.FillWeight = 85;
+            UiKit.ConfigureAuditGrid(_gridStatements,
+                ("Statement", 75f, 120, false),
+                ("LineItem", 185f, 220, true),
+                ("Amount", 95f, 120, true));
+            UiKit.EnableRowDetailPreview(_gridStatements, "Statement Line Item");
 
             layout.Controls.Add(_lblStatementsPeriod, 0, 0);
             layout.Controls.Add(_gridStatements, 0, 1);
@@ -378,11 +396,11 @@ namespace Polarity.Ui
             var page = new TabPage("1. VAT Summary") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var kpiRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Theme.Navy, Margin = new Padding(0, 0, 0, 6) };
+            var kpiRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Theme.Navy, Margin = new Padding(0, 0, 0, 8) };
             for (int i = 0; i < 4; i++) kpiRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
 
             var c1 = UiKit.SummaryCard("Output VAT (Sales)", out _lblVatOut, out _lblVatOutCap, Theme.Info);
@@ -398,39 +416,66 @@ namespace Polarity.Ui
             kpiRow.Controls.Add(c3, 2, 0);
             kpiRow.Controls.Add(c4, 3, 0);
 
-            var actionStrip = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardAlt, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 4, 0, 8) };
+            var actionStrip = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Theme.CardAlt,
+                Padding = new Padding(12, 8, 12, 8),
+                Margin = new Padding(0, 2, 0, 10)
+            };
+            actionStrip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            actionStrip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
             _lblVatBanner = UiKit.Label("VAT Summary", 9.5f, Theme.Text);
-            _lblVatBanner.Dock = DockStyle.Fill;
-            _lblVatBanner.TextAlign = ContentAlignment.MiddleLeft;
+            _lblVatBanner.UseMnemonic = false;
+            _lblVatBanner.Anchor = AnchorStyles.Left;
+            _lblVatBanner.Margin = new Padding(0, 4, 12, 4);
 
-            var btnPayVat = UiKit.Button("Pay VAT / Tax", ButtonKind.Primary, 128, OnPayVatQuick);
-            btnPayVat.Dock = DockStyle.Right;
-            var btnAdj = UiKit.Button("+ Tax Adjustment", ButtonKind.Secondary, 142, OnRecordAdjustment);
-            btnAdj.Dock = DockStyle.Right;
-            var spacer = new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Theme.CardAlt };
+            var btnPayVat = UiKit.Button("Pay VAT", ButtonKind.Primary, 108, OnPayVatQuick);
+            btnPayVat.Margin = new Padding(8, 0, 0, 0);
+            var btnAdj = UiKit.Button("Tax Adjustment", ButtonKind.Secondary, 145, OnRecordAdjustment);
+            btnAdj.Margin = new Padding(0);
+            var stripBtns = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = Theme.CardAlt,
+                Margin = Padding.Empty
+            };
+            stripBtns.Controls.Add(btnAdj);
+            stripBtns.Controls.Add(btnPayVat);
 
-            actionStrip.Controls.Add(_lblVatBanner);
-            actionStrip.Controls.Add(btnAdj);
-            actionStrip.Controls.Add(spacer);
-            actionStrip.Controls.Add(btnPayVat);
+            actionStrip.Controls.Add(_lblVatBanner, 0, 0);
+            actionStrip.Controls.Add(stripBtns, 1, 0);
+            actionStrip.SizeChanged += (_, _) =>
+            {
+                int w = Math.Max(220, actionStrip.ClientSize.Width - stripBtns.Width - 40);
+                _lblVatBanner.MaximumSize = new Size(w, 0);
+            };
 
             var bodySplit = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             bodySplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            bodySplit.RowStyles.Add(new RowStyle(SizeType.Percent, 68));
-            bodySplit.RowStyles.Add(new RowStyle(SizeType.Percent, 32));
+            bodySplit.RowStyles.Add(new RowStyle(SizeType.Percent, 64));
+            bodySplit.RowStyles.Add(new RowStyle(SizeType.Percent, 36));
 
             _gridVatSummary = UiKit.Grid();
             _gridVatSummary.Columns.Add("Section", "Section");
             _gridVatSummary.Columns.Add("LineItem", "VAT / Tax Metric");
             _gridVatSummary.Columns.Add("Amount", "Amount / Status");
             _gridVatSummary.Columns.Add("Details", "Calculation Basis");
-            _gridVatSummary.Columns["Section"]!.FillWeight = 65;
-            _gridVatSummary.Columns["LineItem"]!.FillWeight = 115;
-            _gridVatSummary.Columns["Amount"]!.FillWeight = 75;
-            _gridVatSummary.Columns["Details"]!.FillWeight = 160;
+            UiKit.ConfigureAuditGrid(_gridVatSummary,
+                ("Section", 68f, 90, false),
+                ("LineItem", 125f, 145, true),
+                ("Amount", 95f, 115, true),
+                ("Details", 185f, 180, true));
+            UiKit.EnableRowDetailPreview(_gridVatSummary, "VAT Summary Line");
 
             var adjSec = UiKit.Section("Tax Adjustments (Selected Period)", null, out var adjBody);
-            adjSec.Margin = new Padding(0, 8, 0, 0);
+            adjSec.Margin = new Padding(0, 10, 0, 0);
             _gridVatAdjustments = UiKit.Grid();
             _gridVatAdjustments.Columns.Add("No", "Adj #");
             _gridVatAdjustments.Columns.Add("Date", "Date");
@@ -440,6 +485,16 @@ namespace Polarity.Ui
             _gridVatAdjustments.Columns.Add("Ref", "Reference");
             _gridVatAdjustments.Columns.Add("Reason", "Reason");
             _gridVatAdjustments.Columns.Add("By", "Recorded By");
+            UiKit.ConfigureAuditGrid(_gridVatAdjustments,
+                ("No", 85f, 90, false),
+                ("Date", 82f, 90, false),
+                ("Period", 72f, 80, false),
+                ("Type", 125f, 130, true),
+                ("Amount", 95f, 105, false),
+                ("Ref", 85f, 90, true),
+                ("Reason", 145f, 140, true),
+                ("By", 95f, 95, true));
+            UiKit.EnableRowDetailPreview(_gridVatAdjustments, "Tax Adjustment");
             adjBody.Controls.Add(_gridVatAdjustments);
 
             bodySplit.Controls.Add(_gridVatSummary, 0, 0);
@@ -457,18 +512,28 @@ namespace Polarity.Ui
             var page = new TabPage("2. Tax Transactions") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Theme.CardAlt, Padding = new Padding(8, 5, 8, 5) };
+            var bar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                BackColor = Theme.CardAlt,
+                Padding = new Padding(10, 8, 10, 8),
+                Margin = new Padding(0, 0, 0, 10)
+            };
             var lblSrc = UiKit.Label("Source:", 9.5f, Theme.Muted);
             lblSrc.Padding = new Padding(0, 6, 4, 0);
-            _cboTxSource = UiKit.Combo(155);
+            _cboTxSource = UiKit.Combo(160);
             _cboTxSource.Items.AddRange(new object[] { "All Sources", "POS / Sales", "Procurement", "Tax Adjustment" });
             _cboTxSource.SelectedIndex = 0;
             _cboTxSource.SelectedIndexChanged += (_, _) => BindTaxTransactionsGrid();
 
-            _txtTxSearch = UiKit.SearchBox("Filter doc #, customer, supplier, classification…", 260);
+            _txtTxSearch = UiKit.SearchBox("Filter doc #, customer, supplier, classification…", 270);
             _txtTxSearch.TextChanged += (_, _) => BindTaxTransactionsGrid();
 
             _lblTxCount = UiKit.Label("0 transactions", 9.5f, Theme.Gold);
@@ -493,6 +558,20 @@ namespace Polarity.Ui
             _gridTaxTxs.Columns.Add("Vat", "VAT (₱)");
             _gridTaxTxs.Columns.Add("Gross", "Gross (₱)");
             _gridTaxTxs.Columns.Add("Status", "Status");
+            UiKit.ConfigureAuditGrid(_gridTaxTxs,
+                ("Date", 105f, 115, false),
+                ("Source", 85f, 95, false),
+                ("Doc", 100f, 105, true),
+                ("Party", 130f, 125, true),
+                ("PartyVat", 85f, 90, true),
+                ("Class", 90f, 95, false),
+                ("Mode", 82f, 88, false),
+                ("Rate", 55f, 60, false),
+                ("Net", 88f, 90, false),
+                ("Vat", 82f, 85, false),
+                ("Gross", 88f, 90, false),
+                ("Status", 82f, 85, true));
+            UiKit.EnableRowDetailPreview(_gridTaxTxs, "Tax Transaction");
 
             layout.Controls.Add(bar, 0, 0);
             layout.Controls.Add(_gridTaxTxs, 0, 1);
@@ -505,20 +584,34 @@ namespace Polarity.Ui
             var page = new TabPage("3. Tax Payments") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var bar = new Panel { Dock = DockStyle.Fill, BackColor = Theme.CardAlt, Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 8) };
+            var bar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Theme.CardAlt,
+                Padding = new Padding(12, 8, 12, 8),
+                Margin = new Padding(0, 0, 0, 10)
+            };
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
             var note = UiKit.Label(
                 "Recorded payments create Expense entries in Financial Transactions and reduce remaining Tax Payable without altering original POS/Sales/Procurement tax records.",
                 9f, Theme.Muted);
-            note.Dock = DockStyle.Fill;
-            note.TextAlign = ContentAlignment.MiddleLeft;
+            note.UseMnemonic = false;
+            note.Anchor = AnchorStyles.Left;
+            note.Margin = new Padding(0, 4, 14, 4);
 
-            var btnPay = UiKit.Button("+ Record Tax Payment", ButtonKind.Primary, 175, OnPayTax);
-            btnPay.Dock = DockStyle.Right;
-            bar.Controls.Add(note);
-            bar.Controls.Add(btnPay);
+            var btnPay = UiKit.Button("Record Tax Payment", ButtonKind.Primary, 175, OnPayTax);
+            btnPay.Margin = Padding.Empty;
+            bar.Controls.Add(note, 0, 0);
+            bar.Controls.Add(btnPay, 1, 0);
+            bar.SizeChanged += (_, _) => note.MaximumSize = new Size(Math.Max(260, bar.ClientSize.Width - btnPay.Width - 44), 0);
 
             _gridTaxPayments = UiKit.Grid();
             _gridTaxPayments.Columns.Add("PayNo", "Payment #");
@@ -533,6 +626,20 @@ namespace Polarity.Ui
             _gridTaxPayments.Columns.Add("Doc", "Supporting Doc");
             _gridTaxPayments.Columns.Add("By", "Recorded By");
             _gridTaxPayments.Columns.Add("Notes", "Notes");
+            UiKit.ConfigureAuditGrid(_gridTaxPayments,
+                ("PayNo", 92f, 98, false),
+                ("Date", 82f, 90, false),
+                ("Type", 108f, 115, true),
+                ("Period", 75f, 82, false),
+                ("Payable", 92f, 96, false),
+                ("Paid", 88f, 92, false),
+                ("Unpaid", 92f, 96, true),
+                ("Method", 78f, 82, false),
+                ("BirRef", 95f, 98, true),
+                ("Doc", 95f, 98, true),
+                ("By", 92f, 95, true),
+                ("Notes", 120f, 120, true));
+            UiKit.EnableRowDetailPreview(_gridTaxPayments, "Tax Payment Record");
 
             layout.Controls.Add(bar, 0, 0);
             layout.Controls.Add(_gridTaxPayments, 0, 1);
@@ -545,7 +652,7 @@ namespace Polarity.Ui
             var page = new TabPage("4. Tax Configuration") { BackColor = Theme.Navy, Padding = new Padding(0, 8, 0, 0) };
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 235));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 278));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             var cfgSec = UiKit.Section(
@@ -553,21 +660,28 @@ namespace Polarity.Ui
                 "Saving creates a new effective-dated record while preserving historical rates for past transactions.",
                 out var cfgBody);
 
-            var cfgStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            var cfgStack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Padding = new Padding(0, 4, 0, 0)
+            };
 
-            _cboCfgStatus = UiKit.Combo(165);
+            _cboCfgStatus = UiKit.Combo(175);
             _cboCfgStatus.Items.AddRange(VatRegistrationStatuses.All);
             _cboCfgStatus.SelectedIndex = 0;
 
-            _numCfgVat = UiKit.Number(0m, 100m, 2, 110, 12m);
-            _numCfgCorp = UiKit.Number(0m, 100m, 2, 110, 20m);
+            _numCfgVat = UiKit.Number(0m, 100m, 2, 120, 12m);
+            _numCfgCorp = UiKit.Number(0m, 100m, 2, 120, 20m);
 
-            _cboCfgDefaultClass = UiKit.Combo(145);
+            _cboCfgDefaultClass = UiKit.Combo(155);
             _cboCfgDefaultClass.Items.AddRange(TaxClassifications.All);
             _cboCfgDefaultClass.SelectedIndex = 0;
 
-            _txtCfgTin = UiKit.TextBox("000-000-000-000", 170);
-            _dtCfgEffective = UiKit.DatePicker(145);
+            _txtCfgTin = UiKit.TextBox("000-000-000-000", 175);
+            _dtCfgEffective = UiKit.DatePicker(155);
             _chkCfgInclusive = new CheckBox
             {
                 Text = "Default Prices VAT-Inclusive",
@@ -576,24 +690,43 @@ namespace Polarity.Ui
                 Font = Theme.Body,
                 ForeColor = Theme.Text,
                 BackColor = Theme.Card,
-                Margin = new Padding(8, 22, 14, 0)
+                Margin = new Padding(4, 24, 18, 0)
             };
-            _txtCfgNotes = UiKit.TextBox("Reason for rate / VAT status update", 290);
-            _btnSaveCfg = UiKit.Button("Save Configuration", ButtonKind.Primary, 165, OnSaveTaxConfiguration);
-            _btnSaveCfg.Margin = new Padding(8, 14, 0, 0);
+            _txtCfgNotes = UiKit.TextBox("Reason for rate / VAT status update", 300);
+            _btnSaveCfg = UiKit.Button("Save Configuration", ButtonKind.Primary, 175, OnSaveTaxConfiguration);
+            _btnSaveCfg.Margin = new Padding(8, 16, 0, 0);
 
-            var row1 = new FlowLayoutPanel { Width = 860, Height = 58, Margin = Padding.Empty, WrapContents = false };
-            row1.Controls.Add(UiKit.Field("VAT Registration Status *", _cboCfgStatus, 175));
-            row1.Controls.Add(UiKit.Field("VAT Rate (%) *", _numCfgVat, 120));
-            row1.Controls.Add(UiKit.Field("Corp Income Tax (%) *", _numCfgCorp, 130));
-            row1.Controls.Add(UiKit.Field("Default Classification *", _cboCfgDefaultClass, 155));
-            row1.Controls.Add(UiKit.Field("Company TIN", _txtCfgTin, 175));
+            var row1 = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = new Padding(0, 0, 0, 8),
+                WrapContents = true
+            };
+            row1.Controls.Add(UiKit.Field("VAT Registration Status *", _cboCfgStatus, 185));
+            row1.Controls.Add(UiKit.Field("VAT Rate (%) *", _numCfgVat, 125));
+            row1.Controls.Add(UiKit.Field("Corp Income Tax (%) *", _numCfgCorp, 145));
+            row1.Controls.Add(UiKit.Field("Default Classification *", _cboCfgDefaultClass, 165));
+            row1.Controls.Add(UiKit.Field("Company TIN", _txtCfgTin, 180));
 
-            var row2 = new FlowLayoutPanel { Width = 860, Height = 64, Margin = Padding.Empty, WrapContents = false };
-            row2.Controls.Add(UiKit.Field("Effective From *", _dtCfgEffective, 155));
+            var row2 = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Margin = Padding.Empty,
+                WrapContents = true
+            };
+            row2.Controls.Add(UiKit.Field("Effective From *", _dtCfgEffective, 160));
             row2.Controls.Add(_chkCfgInclusive);
-            row2.Controls.Add(UiKit.Field("Change Notes", _txtCfgNotes, 295));
+            row2.Controls.Add(UiKit.Field("Change Notes", _txtCfgNotes, 305));
             row2.Controls.Add(_btnSaveCfg);
+
+            cfgBody.SizeChanged += (_, _) =>
+            {
+                int rowW = Math.Max(480, cfgBody.ClientSize.Width - 20);
+                row1.MaximumSize = new Size(rowW, 0);
+                row2.MaximumSize = new Size(rowW, 0);
+            };
 
             cfgStack.Controls.Add(row1);
             cfgStack.Controls.Add(row2);
@@ -612,6 +745,18 @@ namespace Polarity.Ui
             _gridCfgHistory.Columns.Add("State", "Status");
             _gridCfgHistory.Columns.Add("By", "Updated By");
             _gridCfgHistory.Columns.Add("Notes", "Notes");
+            UiKit.ConfigureAuditGrid(_gridCfgHistory,
+                ("Effective", 105f, 115, false),
+                ("VatStatus", 100f, 105, true),
+                ("VatRate", 65f, 68, false),
+                ("CorpRate", 75f, 78, false),
+                ("Mode", 95f, 100, false),
+                ("Class", 90f, 95, false),
+                ("Tin", 95f, 100, false),
+                ("State", 72f, 75, false),
+                ("By", 95f, 100, true),
+                ("Notes", 145f, 130, true));
+            UiKit.EnableRowDetailPreview(_gridCfgHistory, "Tax Configuration Record");
             histBody.Controls.Add(_gridCfgHistory);
 
             layout.Controls.Add(cfgSec, 0, 0);
@@ -1020,6 +1165,15 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Amount", "Amount");
                 _grid.Columns.Add("Desc", "Description");
                 _grid.Columns.Add("By", "Recorded By");
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Date", 105f, 115, false),
+                    ("Type", 78f, 82, false),
+                    ("Category", 105f, 105, true),
+                    ("Ref", 95f, 95, true),
+                    ("Method", 78f, 82, false),
+                    ("Amount", 92f, 96, false),
+                    ("Desc", 175f, 160, true),
+                    ("By", 95f, 95, true));
             }
             else if (_mode == ViewMode.Payables || _mode == ViewMode.Receivables)
             {
@@ -1034,6 +1188,16 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Status", "Status");
                 UiKit.ColorStatusColumn(_grid, "Status");
                 _grid.Columns.Add(UiKit.GridButton("Action", "", 85));
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Ref", 88f, 92, false),
+                    ("Party", 135f, 130, true),
+                    ("Terms", 72f, 75, false),
+                    ("Issued", 82f, 88, false),
+                    ("Due", 82f, 88, false),
+                    ("Total", 88f, 90, false),
+                    ("Paid", 82f, 85, false),
+                    ("Balance", 88f, 90, false),
+                    ("Status", 78f, 82, false));
             }
             else if (_mode == ViewMode.Payments)
             {
@@ -1045,6 +1209,15 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Amount", "Amount");
                 _grid.Columns.Add("Ref", "External Ref");
                 _grid.Columns.Add("By", "Recorded By");
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("PayNo", 92f, 96, false),
+                    ("Date", 102f, 112, false),
+                    ("Type", 70f, 72, false),
+                    ("Target", 95f, 98, true),
+                    ("Method", 78f, 82, false),
+                    ("Amount", 92f, 96, false),
+                    ("Ref", 100f, 98, true),
+                    ("By", 95f, 96, true));
             }
             else if (_mode == ViewMode.ProductCosting)
             {
@@ -1062,6 +1235,21 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Rev", "Sales Rev");
                 _grid.Columns.Add("Cogs", "COGS");
                 _grid.Columns.Add("Gross", "Gross Profit");
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Code", 76f, 78, false),
+                    ("Name", 130f, 125, true),
+                    ("Method", 78f, 80, false),
+                    ("Qoh", 58f, 60, false),
+                    ("AvgCost", 80f, 82, false),
+                    ("LastCost", 80f, 82, false),
+                    ("Price", 80f, 82, false),
+                    ("UnitProf", 80f, 82, false),
+                    ("Margin", 68f, 70, false),
+                    ("Markup", 68f, 70, false),
+                    ("Sold", 58f, 60, false),
+                    ("Rev", 85f, 86, false),
+                    ("Cogs", 80f, 82, false),
+                    ("Gross", 88f, 90, false));
             }
             else if (_mode == ViewMode.CostHistory)
             {
@@ -1076,6 +1264,18 @@ namespace Polarity.Ui
                 _grid.Columns.Add("ExVat", "Unit ex-VAT");
                 _grid.Columns.Add("PrevAvg", "Prev Avg Cost");
                 _grid.Columns.Add("NewAvg", "New Avg Cost");
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Date", 102f, 112, false),
+                    ("Prod", 140f, 135, true),
+                    ("Sup", 115f, 115, true),
+                    ("Po", 88f, 92, false),
+                    ("Gr", 88f, 92, false),
+                    ("Qty", 66f, 68, false),
+                    ("Pu", 82f, 85, false),
+                    ("Add", 78f, 80, false),
+                    ("ExVat", 82f, 85, false),
+                    ("PrevAvg", 88f, 90, false),
+                    ("NewAvg", 88f, 90, false));
             }
             else if (_mode == ViewMode.Aging)
             {
@@ -1090,6 +1290,17 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Bal", "Balance");
                 _grid.Columns.Add("Status", "Status");
                 UiKit.ColorStatusColumn(_grid, "Status");
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Ref", 90f, 95, false),
+                    ("Party", 135f, 130, true),
+                    ("Terms", 75f, 78, false),
+                    ("Due", 85f, 90, false),
+                    ("Days", 78f, 82, false),
+                    ("Bucket", 95f, 98, false),
+                    ("Total", 88f, 92, false),
+                    ("Paid", 85f, 88, false),
+                    ("Bal", 88f, 92, false),
+                    ("Status", 78f, 82, false));
             }
             else if (_mode == ViewMode.BranchPnl)
             {
@@ -1105,6 +1316,19 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Shared", "Shared Alloc");
                 _grid.Columns.Add("Net", "Net Profit");
                 _grid.Columns.Add("Margin", "Margin %");
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Code", 72f, 75, false),
+                    ("Branch", 125f, 120, true),
+                    ("Cnt", 65f, 68, false),
+                    ("Rev", 88f, 90, false),
+                    ("Oth", 82f, 85, false),
+                    ("Cogs", 82f, 85, false),
+                    ("Gross", 88f, 90, false),
+                    ("OpEx", 85f, 88, false),
+                    ("Pay", 85f, 88, false),
+                    ("Shared", 85f, 88, false),
+                    ("Net", 88f, 90, false),
+                    ("Margin", 70f, 72, false));
             }
         }
 

@@ -42,7 +42,7 @@ namespace Polarity.api.Controllers
                 .AsNoTracking()
                 .FirstOrDefaultAsync(c => c.CompanyId == companyId);
             if (company == null)
-                return NotFound(new { error = "Tenant company was not found." });
+                return Problem(detail: "Tenant company was not found.", statusCode: StatusCodes.Status404NotFound);
 
             var sub = await _masterDb.TenantSubscriptions
                 .AsNoTracking()
@@ -113,10 +113,9 @@ namespace Polarity.api.Controllers
 
             if (!SubscriptionPlans.TryNormalizePlan(req.TargetPlan, out var targetPlan))
             {
-                return BadRequest(new
-                {
-                    error = $"Invalid target plan '{req.TargetPlan}'. Valid plans are {string.Join(", ", SubscriptionPlans.All)}."
-                });
+                return Problem(
+                    detail: $"Invalid target plan '{req.TargetPlan}'. Valid plans are {string.Join(", ", SubscriptionPlans.All)}.",
+                    statusCode: StatusCodes.Status400BadRequest);
             }
 
             string rawCycle = string.IsNullOrWhiteSpace(req.BillingCycle) ? "Monthly" : req.BillingCycle.Trim();
@@ -126,15 +125,15 @@ namespace Polarity.api.Controllers
             else if (rawCycle.Equals("Annual", StringComparison.OrdinalIgnoreCase))
                 cycle = "Annual";
             else
-                return BadRequest(new { error = "Billing cycle must be Monthly or Annual." });
+                return Problem(detail: "Billing cycle must be Monthly or Annual.", statusCode: StatusCodes.Status400BadRequest);
 
             var company = await _masterDb.Companies
                 .FirstOrDefaultAsync(c => c.CompanyId == companyId);
             if (company == null)
-                return NotFound(new { error = "Tenant company was not found." });
+                return Problem(detail: "Tenant company was not found.", statusCode: StatusCodes.Status404NotFound);
 
             if (!company.IsActive)
-                return Conflict(new { error = "This tenant account is inactive and cannot be upgraded." });
+                return Problem(detail: "This tenant account is inactive and cannot be upgraded.", statusCode: StatusCodes.Status409Conflict);
 
             var sub = await _masterDb.TenantSubscriptions
                 .FirstOrDefaultAsync(s => s.CompanyId == companyId);
@@ -145,26 +144,24 @@ namespace Polarity.api.Controllers
                 (sub.Status.Equals("Suspended", StringComparison.OrdinalIgnoreCase) ||
                  sub.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase)))
             {
-                return Conflict(new { error = $"Subscription is {sub.Status} and cannot be upgraded." });
+                return Problem(detail: $"Subscription is {sub.Status} and cannot be upgraded.", statusCode: StatusCodes.Status409Conflict);
             }
 
             if (SubscriptionPlans.IsTopPlan(previousPlan))
             {
-                return Conflict(new
-                {
-                    error = $"Your organization is already on the highest subscription plan ({SubscriptionPlans.MediumEnterprise}). No higher plan is available."
-                });
+                return Problem(
+                    detail: $"Your organization is already on the highest subscription plan ({SubscriptionPlans.MediumEnterprise}). No higher plan is available.",
+                    statusCode: StatusCodes.Status409Conflict);
             }
 
             if (string.Equals(previousPlan, targetPlan, StringComparison.OrdinalIgnoreCase))
-                return Conflict(new { error = $"Your organization is already subscribed to {previousPlan}." });
+                return Problem(detail: $"Your organization is already subscribed to {previousPlan}.", statusCode: StatusCodes.Status409Conflict);
 
             if (!SubscriptionPlans.CanUpgradeTo(previousPlan, targetPlan))
             {
-                return Conflict(new
-                {
-                    error = $"Self-service plan changes are upgrade-only. You cannot switch from {previousPlan} to {targetPlan}."
-                });
+                return Problem(
+                    detail: $"Self-service plan changes are upgrade-only. You cannot switch from {previousPlan} to {targetPlan}.",
+                    statusCode: StatusCodes.Status409Conflict);
             }
 
             var oldSnap = sub != null

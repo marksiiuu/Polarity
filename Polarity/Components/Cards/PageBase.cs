@@ -16,7 +16,11 @@ namespace Polarity.Ui
     public class PageBase : UserControl
     {
         private readonly TableLayoutPanel _root;
+        private readonly TableLayoutPanel _header;
+        private readonly FlowLayoutPanel _titles;
         private readonly FlowLayoutPanel _actions;
+        private readonly int _idealTitleWidth;
+        private bool _syncingHeader;
         private readonly TableLayoutPanel _cards;
         private readonly FlowLayoutPanel _filters;
         private readonly Panel _content;
@@ -52,19 +56,21 @@ namespace Polarity.Ui
             _root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // footer
 
             // 1. Header
-            var header = new TableLayoutPanel
+            _header = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 2,
-                RowCount = 1,
+                RowCount = 2,
                 Margin = new Padding(0, 0, 0, 16),
                 BackColor = Theme.Navy
             };
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var titles = new FlowLayoutPanel
+            _titles = new FlowLayoutPanel
             {
                 FlowDirection = FlowDirection.TopDown,
                 AutoSize = true,
@@ -73,10 +79,15 @@ namespace Polarity.Ui
                 BackColor = Theme.Navy
             };
             TitleLabel = UiKit.Label(title, 20, Theme.Text, true);
+            TitleLabel.UseMnemonic = false;
             DescriptionLabel = UiKit.Label(description, 10, Theme.Muted);
+            DescriptionLabel.UseMnemonic = false;
             DescriptionLabel.Margin = new Padding(2, 2, 0, 0);
-            titles.Controls.Add(TitleLabel);
-            titles.Controls.Add(DescriptionLabel);
+            _titles.Controls.Add(TitleLabel);
+            _titles.Controls.Add(DescriptionLabel);
+            int measuredTitle = TextRenderer.MeasureText(title, TitleLabel.Font).Width;
+            int measuredDesc = Math.Min(480, TextRenderer.MeasureText(description, DescriptionLabel.Font).Width);
+            _idealTitleWidth = Math.Max(measuredTitle, measuredDesc) + 32;
 
             _actions = new FlowLayoutPanel
             {
@@ -88,8 +99,11 @@ namespace Polarity.Ui
                 BackColor = Theme.Navy
             };
 
-            header.Controls.Add(titles, 0, 0);
-            header.Controls.Add(_actions, 1, 0);
+            _header.Controls.Add(_titles, 0, 0);
+            _header.Controls.Add(_actions, 1, 0);
+            SizeChanged += (_, _) => SyncHeaderLayout();
+            HandleCreated += (_, _) => BeginInvoke(SyncHeaderLayout);
+            VisibleChanged += (_, _) => { if (Visible) SyncHeaderLayout(); };
 
             // 2. Cards
             _cards = new TableLayoutPanel
@@ -143,7 +157,7 @@ namespace Polarity.Ui
             // 5. Footer
             _footer = new Panel { Dock = DockStyle.Top, Height = 44, Visible = false, Margin = Padding.Empty, BackColor = Theme.Navy };
 
-            _root.Controls.Add(header, 0, 0);
+            _root.Controls.Add(_header, 0, 0);
             _root.Controls.Add(_cards, 0, 1);
             _root.Controls.Add(_filters, 0, 2);
             _root.Controls.Add(_content, 0, 3);
@@ -159,7 +173,71 @@ namespace Polarity.Ui
         /// <summary>Adds buttons to the header, right-aligned. First = right-most.</summary>
         protected void AddActions(params Control[] buttons)
         {
-            foreach (var b in buttons) _actions.Controls.Add(b);
+            foreach (var b in buttons)
+            {
+                b.SizeChanged += (_, _) => SyncHeaderLayout();
+                b.VisibleChanged += (_, _) => SyncHeaderLayout();
+                _actions.Controls.Add(b);
+            }
+            SyncHeaderLayout();
+        }
+
+        private void SyncHeaderLayout()
+        {
+            if (_syncingHeader) return;
+            int w = ClientSize.Width > 0
+                ? ClientSize.Width - Theme.PagePadding.Horizontal
+                : _header.ClientSize.Width;
+            if (w <= 120) return;
+
+            _syncingHeader = true;
+            SuspendLayout();
+            _header.SuspendLayout();
+            try
+            {
+                int buttonsWidth = 0;
+                foreach (Control c in _actions.Controls)
+                {
+                    if (!c.Visible) continue;
+                    buttonsWidth += Math.Max(c.Width, c.PreferredSize.Width) + c.Margin.Horizontal;
+                }
+                int scaledIdeal = DeviceDpi > 0 ? (int)Math.Ceiling(_idealTitleWidth * (DeviceDpi / 96f)) : _idealTitleWidth;
+                int titleWidth = Math.Max(scaledIdeal, TitleLabel.PreferredWidth + 24);
+                bool stackActionsBelow = buttonsWidth > 0 && buttonsWidth + titleWidth + 16 > w;
+
+                if (stackActionsBelow)
+                {
+                    DescriptionLabel.MaximumSize = new Size(Math.Max(280, w - 12), 0);
+                    _header.SetColumnSpan(_titles, 2);
+                    _header.SetCellPosition(_actions, new TableLayoutPanelCellPosition(0, 1));
+                    _header.SetColumnSpan(_actions, 2);
+                    _actions.Dock = DockStyle.Top;
+                    _actions.WrapContents = true;
+                    _actions.MinimumSize = new Size(w, 42);
+                    _actions.MaximumSize = new Size(w, 0);
+                    _actions.Margin = new Padding(0, 10, 0, 0);
+                }
+                else
+                {
+                    int descMax = Math.Max(240, w - buttonsWidth - 28);
+                    DescriptionLabel.MaximumSize = new Size(descMax, 0);
+                    _header.SetColumnSpan(_titles, 1);
+                    _header.SetColumnSpan(_actions, 1);
+                    _header.SetCellPosition(_actions, new TableLayoutPanelCellPosition(1, 0));
+                    _actions.Dock = DockStyle.None;
+                    _actions.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+                    _actions.WrapContents = false;
+                    _actions.MinimumSize = Size.Empty;
+                    _actions.MaximumSize = Size.Empty;
+                    _actions.Margin = new Padding(0, 6, 0, 0);
+                }
+            }
+            finally
+            {
+                _header.ResumeLayout(true);
+                ResumeLayout(true);
+                _syncingHeader = false;
+            }
         }
 
         protected void SetCards(params Panel[] cards)

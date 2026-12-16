@@ -21,6 +21,17 @@ namespace Polarity.Ui
         private readonly TableLayoutPanel _planCardsGrid;
         private readonly Label _lblSysInfo;
 
+        private readonly InventoryApiService _invApi = new();
+        private Label _lblThreshScope = null!;
+        private TextBox _txtThreshSearch = null!;
+        private NumericUpDown _numDefaultThreshold = null!;
+        private CheckBox _chkOnlyZero = null!;
+        private Button _btnApplyDefault = null!;
+        private Button _btnSaveThresholds = null!;
+        private DataGridView _threshGrid = null!;
+        private readonly List<ThresholdRowState> _thresholdRows = new();
+        private decimal _loadedDefaultThreshold = 10m;
+
         private TenantSubscriptionOverviewDto? _overview;
 
         public SettingsPage(Func<string[], Task>? onSubscriptionUpgraded = null)
@@ -49,12 +60,13 @@ namespace Polarity.Ui
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 ColumnCount = 1,
-                RowCount = 2,
+                RowCount = 3,
                 BackColor = Theme.Navy,
                 Margin = Padding.Empty,
                 Padding = Padding.Empty
             };
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -115,8 +127,11 @@ namespace Polarity.Ui
             };
             sysBody.Controls.Add(_lblSysInfo);
 
+            var threshSection = BuildLowStockThresholdSection();
+
             stack.Controls.Add(plansSection, 0, 0);
-            stack.Controls.Add(sysSection, 0, 1);
+            stack.Controls.Add(threshSection, 0, 1);
+            stack.Controls.Add(sysSection, 0, 2);
             scrollHost.Controls.Add(stack);
 
             SetContent(scrollHost);
@@ -127,15 +142,20 @@ namespace Polarity.Ui
             ShowLoading("Loading subscription plan and settings...");
             try
             {
-                var overview = await _opsApi.GetTenantSubscriptionAsync();
-                _overview = overview;
+                var overviewTask = _opsApi.GetTenantSubscriptionAsync();
+                var productsTask = _invApi.GetProductsAsync();
+                var inventoryTask = _invApi.GetInventoryAsync(Session.ActiveBranchId);
+                var defaultThreshTask = _invApi.GetDefaultThresholdAsync(Session.ActiveBranchId);
+                await Task.WhenAll(overviewTask, productsTask, inventoryTask, defaultThreshTask);
 
-                RenderOverview(overview);
+                _overview = overviewTask.Result;
+                RenderOverview(_overview);
+                LoadThresholdState(productsTask.Result, inventoryTask.Result, defaultThreshTask.Result);
                 HideState();
             }
             catch (Exception ex)
             {
-                ShowError("Unable to load subscription settings: " + ex.Message, LoadAsync);
+                ShowError("Unable to load settings: " + ex.Message, LoadAsync);
             }
         }
 
@@ -364,6 +384,371 @@ namespace Polarity.Ui
                 "Subscription Upgraded");
 
             await LoadAsync();
+        }
+
+        private Panel BuildLowStockThresholdSection()
+        {
+            var section = UiKit.Section(
+                "Low Stock Threshold Settings",
+                "Configure minimum stock thresholds used for Low Stock alerts (edited directly per product or applied in bulk).",
+                out var body);
+            section.Dock = DockStyle.Top;
+            section.Height = 390;
+            section.Margin = new Padding(0, 0, 0, 14);
+
+            bool canEdit = Session.IsAdminOrAbove;
+
+            _lblThreshScope = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 22,
+                Font = Theme.Font(9f, FontStyle.Bold),
+                ForeColor = Theme.Gold,
+                BackColor = Theme.Card,
+                UseMnemonic = false,
+                Text = GetScopeBannerText()
+            };
+
+            var toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                WrapContents = true,
+                BackColor = Theme.Card,
+                Padding = new Padding(0, 4, 0, 8),
+                Margin = Padding.Empty
+            };
+
+            _txtThreshSearch = UiKit.SearchBox("Search product code or name...", 220);
+            _txtThreshSearch.TextChanged += (_, _) => RenderThresholdRows();
+
+            _numDefaultThreshold = UiKit.Number(0m, 1_000_000m, 2, 100, 10m);
+            _numDefaultThreshold.Enabled = canEdit;
+
+            _chkOnlyZero = new CheckBox
+            {
+                Text = "Only when 0",
+                AutoSize = true,
+                Checked = false,
+                Enabled = canEdit,
+                ForeColor = Theme.Muted,
+                BackColor = Theme.Card,
+                Font = Theme.Font(9f),
+                Margin = new Padding(0, 6, 12, 0)
+            };
+
+            _btnApplyDefault = UiKit.Button("Apply to All", ButtonKind.Secondary, 110, OnApplyDefaultThresholdAsync);
+            _btnApplyDefault.Enabled = canEdit;
+
+            _btnSaveThresholds = UiKit.Button("Save Thresholds", ButtonKind.Primary, 130, OnSaveThresholdsAsync);
+            _btnSaveThresholds.Enabled = canEdit;
+
+            toolbar.Controls.Add(_txtThreshSearch);
+            toolbar.Controls.Add(UiKit.FilterLabel("Default:", _numDefaultThreshold));
+            toolbar.Controls.Add(_numDefaultThreshold);
+            toolbar.Controls.Add(_chkOnlyZero);
+            toolbar.Controls.Add(_btnApplyDefault);
+            toolbar.Controls.Add(_btnSaveThresholds);
+
+            _threshGrid = UiKit.Grid();
+            _threshGrid.ReadOnly = !canEdit;
+            _threshGrid.EditMode = canEdit ? DataGridViewEditMode.EditOnEnter : DataGridViewEditMode.EditProgrammatically;
+            _threshGrid.DataError += (_, ev) => ev.ThrowException = false;
+            _threshGrid.EditingControlShowing += OnThreshGridEditingControlShowing;
+            _threshGrid.CellEndEdit += OnThreshGridCellEndEdit;
+
+            _threshGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "ProductId",
+                Visible = false,
+                ReadOnly = true
+            });
+            _threshGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "ProductCode",
+                HeaderText = "Code",
+                FillWeight = 16,
+                ReadOnly = true
+            });
+            _threshGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "ProductName",
+                HeaderText = "Product",
+                FillWeight = 34,
+                ReadOnly = true
+            });
+            _threshGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "QuantityOnHand",
+                HeaderText = "On Hand",
+                FillWeight = 14,
+                ReadOnly = true,
+                DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleRight }
+            });
+            _threshGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "ReorderLevel",
+                HeaderText = canEdit ? "Low Stock Threshold (Edit)" : "Low Stock Threshold",
+                FillWeight = 20,
+                ReadOnly = !canEdit,
+                DefaultCellStyle = new DataGridViewCellStyle
+                {
+                    Alignment = DataGridViewContentAlignment.MiddleRight,
+                    BackColor = canEdit ? Theme.Input : Theme.Card,
+                    ForeColor = canEdit ? Theme.Gold : Theme.Text
+                }
+            });
+            _threshGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Status",
+                HeaderText = "Stock Status",
+                FillWeight = 16,
+                ReadOnly = true
+            });
+            UiKit.ColorStatusColumn(_threshGrid, "Status");
+
+            body.Controls.Add(_threshGrid);
+            body.Controls.Add(toolbar);
+            body.Controls.Add(_lblThreshScope);
+            return section;
+        }
+
+        private string GetScopeBannerText()
+        {
+            string scope = Session.ActiveBranchId.HasValue
+                ? $"Branch Scope: {Session.ActiveBranchName ?? $"Branch #{Session.ActiveBranchId.Value}"}"
+                : "Global Scope: All Branches (Consolidated)";
+            string perm = Session.IsAdminOrAbove ? "Editable (Administrator)" : "Read-only (Administrator required to change)";
+            return $"{scope}   •   {perm}";
+        }
+
+        private void LoadThresholdState(
+            List<global::Polarity.domain.entities.Product> products,
+            List<global::Polarity.domain.entities.Inventory> inventories,
+            decimal defaultThreshold)
+        {
+            _lblThreshScope.Text = GetScopeBannerText();
+            var invMap = inventories.ToDictionary(i => i.ProductId);
+
+            _thresholdRows.Clear();
+            foreach (var p in products.Where(p => p.IsActive).OrderBy(p => p.ProductCode))
+            {
+                invMap.TryGetValue(p.ProductId, out var inv);
+                decimal level = inv?.ReorderLevel ?? 0m;
+                _thresholdRows.Add(new ThresholdRowState
+                {
+                    ProductId = p.ProductId,
+                    ProductCode = p.ProductCode,
+                    ProductName = p.ProductName,
+                    QuantityOnHand = inv?.QuantityOnHand ?? 0m,
+                    OriginalReorderLevel = level,
+                    CurrentReorderLevel = level
+                });
+            }
+
+            decimal clampedDefault = Math.Clamp(decimal.Round(defaultThreshold, 2), _numDefaultThreshold.Minimum, _numDefaultThreshold.Maximum);
+            _loadedDefaultThreshold = clampedDefault;
+            _numDefaultThreshold.Value = clampedDefault;
+
+            RenderThresholdRows();
+        }
+
+        private void RenderThresholdRows()
+        {
+            if (_threshGrid == null) return;
+            string q = (_txtThreshSearch?.Text ?? string.Empty).Trim();
+
+            var filtered = string.IsNullOrWhiteSpace(q)
+                ? _thresholdRows
+                : _thresholdRows.Where(r =>
+                    r.ProductCode.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    r.ProductName.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            _threshGrid.Rows.Clear();
+            foreach (var item in filtered)
+            {
+                string status = ComputeStockStatus(item.QuantityOnHand, item.CurrentReorderLevel);
+                _threshGrid.Rows.Add(
+                    item.ProductId,
+                    item.ProductCode,
+                    item.ProductName,
+                    item.QuantityOnHand.ToString("N2"),
+                    item.CurrentReorderLevel.ToString("0.##"),
+                    status);
+            }
+        }
+
+        private static string ComputeStockStatus(decimal qtyOnHand, decimal reorderLevel)
+        {
+            if (qtyOnHand <= 0m) return "Out of Stock";
+            if (reorderLevel > 0m && qtyOnHand <= reorderLevel) return "Low Stock";
+            return "In Stock";
+        }
+
+        private void OnThreshGridEditingControlShowing(object? sender, DataGridViewEditingControlShowingEventArgs e)
+        {
+            if (_threshGrid.CurrentCell?.OwningColumn?.Name != "ReorderLevel") return;
+            if (e.Control is TextBox tb)
+            {
+                tb.KeyPress -= ThresholdNumericKeyPress;
+                tb.KeyPress += ThresholdNumericKeyPress;
+            }
+        }
+
+        private static void ThresholdNumericKeyPress(object? sender, KeyPressEventArgs e)
+        {
+            if (char.IsControl(e.KeyChar) || char.IsDigit(e.KeyChar)) return;
+            if (e.KeyChar == '.' && sender is TextBox tb && !tb.Text.Contains('.')) return;
+            e.Handled = true;
+        }
+
+        private void OnThreshGridCellEndEdit(object? sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (_threshGrid.Columns[e.ColumnIndex].Name != "ReorderLevel") return;
+
+            var row = _threshGrid.Rows[e.RowIndex];
+            if (row.Cells["ProductId"].Value == null) return;
+            int productId = Convert.ToInt32(row.Cells["ProductId"].Value);
+            var state = _thresholdRows.FirstOrDefault(r => r.ProductId == productId);
+            if (state == null) return;
+
+            string raw = (row.Cells["ReorderLevel"].Value?.ToString() ?? string.Empty).Replace(",", "").Trim();
+            if (!decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal parsed)
+                && !decimal.TryParse(raw, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.CurrentCulture, out parsed))
+            {
+                Dialogs.Warn(this, "Low stock threshold must be a valid number (0 or greater).");
+                row.Cells["ReorderLevel"].Value = state.CurrentReorderLevel.ToString("0.##");
+                return;
+            }
+
+            if (parsed < 0m || parsed > 1_000_000m)
+            {
+                Dialogs.Warn(this, "Low stock threshold must be between 0 and 1,000,000.");
+                row.Cells["ReorderLevel"].Value = state.CurrentReorderLevel.ToString("0.##");
+                return;
+            }
+
+            state.CurrentReorderLevel = decimal.Round(parsed, 2);
+            row.Cells["ReorderLevel"].Value = state.CurrentReorderLevel.ToString("0.##");
+            row.Cells["Status"].Value = ComputeStockStatus(state.QuantityOnHand, state.CurrentReorderLevel);
+        }
+
+        private async void OnApplyDefaultThresholdAsync(object? sender, EventArgs e)
+        {
+            if (!Session.IsAdminOrAbove)
+            {
+                Dialogs.Warn(this, "Only administrators can modify low stock thresholds.");
+                return;
+            }
+            if (!UiKit.TryCommitNumber(_numDefaultThreshold, "Default Threshold", out decimal defaultVal, this))
+                return;
+
+            string targetScope = Session.ActiveBranchId.HasValue
+                ? (Session.ActiveBranchName ?? $"Branch #{Session.ActiveBranchId.Value}")
+                : "All Branches (Global)";
+            string modeNote = _chkOnlyZero.Checked
+                ? "only to products whose threshold is currently 0"
+                : "to ALL active products";
+
+            if (!Dialogs.Confirm(
+                this,
+                $"Apply a low stock threshold of {defaultVal:0.##} {modeNote} for {targetScope}?",
+                "Confirm Bulk Threshold Update"))
+                return;
+
+            _btnApplyDefault.Enabled = false;
+            _btnSaveThresholds.Enabled = false;
+            try
+            {
+                var req = new global::Polarity.domain.contracts.BulkThresholdUpdateRequest
+                {
+                    BranchId = Session.ActiveBranchId,
+                    ApplyToAllValue = decimal.Round(defaultVal, 2),
+                    OnlyWhenZero = _chkOnlyZero.Checked
+                };
+                await _invApi.SaveThresholdsAsync(req, Session.ActiveBranchId);
+                _loadedDefaultThreshold = decimal.Round(defaultVal, 2);
+                Dialogs.Info(this, $"Updated low stock thresholds to {defaultVal:0.##} ({modeNote}).", "Thresholds Updated");
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Could not update default thresholds.", ex);
+            }
+            finally
+            {
+                _btnApplyDefault.Enabled = Session.IsAdminOrAbove;
+                _btnSaveThresholds.Enabled = Session.IsAdminOrAbove;
+            }
+        }
+
+        private async void OnSaveThresholdsAsync(object? sender, EventArgs e)
+        {
+            if (!Session.IsAdminOrAbove)
+            {
+                Dialogs.Warn(this, "Only administrators can modify low stock thresholds.");
+                return;
+            }
+
+            if (_threshGrid.IsCurrentCellInEditMode)
+                _threshGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+            _threshGrid.EndEdit();
+
+            var changed = _thresholdRows
+                .Where(r => r.CurrentReorderLevel != r.OriginalReorderLevel)
+                .Select(r => new global::Polarity.domain.contracts.ProductThresholdItemDto
+                {
+                    ProductId = r.ProductId,
+                    ReorderLevel = r.CurrentReorderLevel
+                })
+                .ToList();
+
+            if (changed.Count == 0)
+            {
+                if (!UiKit.TryCommitNumber(_numDefaultThreshold, "Default Threshold", out decimal editedDefault, this))
+                    return;
+                if (editedDefault != _loadedDefaultThreshold)
+                {
+                    OnApplyDefaultThresholdAsync(sender, e);
+                    return;
+                }
+                Dialogs.Info(this, "No low stock threshold changes detected.", "Up to Date");
+                return;
+            }
+
+            _btnApplyDefault.Enabled = false;
+            _btnSaveThresholds.Enabled = false;
+            try
+            {
+                var req = new global::Polarity.domain.contracts.BulkThresholdUpdateRequest
+                {
+                    BranchId = Session.ActiveBranchId,
+                    Items = changed
+                };
+                await _invApi.SaveThresholdsAsync(req, Session.ActiveBranchId);
+                Dialogs.Info(this, $"Saved low stock threshold changes for {changed.Count} product(s).", "Thresholds Saved");
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Could not save threshold changes.", ex);
+            }
+            finally
+            {
+                _btnApplyDefault.Enabled = Session.IsAdminOrAbove;
+                _btnSaveThresholds.Enabled = Session.IsAdminOrAbove;
+            }
+        }
+
+        private sealed class ThresholdRowState
+        {
+            public int ProductId { get; init; }
+            public string ProductCode { get; init; } = string.Empty;
+            public string ProductName { get; init; } = string.Empty;
+            public decimal QuantityOnHand { get; init; }
+            public decimal OriginalReorderLevel { get; set; }
+            public decimal CurrentReorderLevel { get; set; }
         }
 
         private static string BuildSystemInfoText(TenantSubscriptionOverviewDto? overview)

@@ -482,6 +482,24 @@ namespace Polarity.infrastructure.services
                     CreatedBy = actor.Name
                 });
 
+                if (string.Equals(sale.PaymentMethod, PaymentMethods.Credit, StringComparison.OrdinalIgnoreCase))
+                {
+                    var linkedAr = await _db.AccountsReceivable.FirstOrDefaultAsync(ar => ar.SaleId == sale.SaleId);
+                    if (linkedAr != null)
+                    {
+                        linkedAr.TotalAmount = Math.Max(linkedAr.PaidAmount, Math.Round(linkedAr.TotalAmount - ret.RefundAmount, 2));
+                        decimal arRem = linkedAr.TotalAmount - linkedAr.PaidAmount;
+                        linkedAr.Status = arRem <= 0m
+                            ? BalanceStatus.Paid
+                            : (linkedAr.PaidAmount > 0m
+                                ? BalanceStatus.Partial
+                                : (linkedAr.DueDate < DateTime.UtcNow ? BalanceStatus.Overdue : BalanceStatus.Unpaid));
+                        linkedAr.Notes = string.IsNullOrWhiteSpace(linkedAr.Notes)
+                            ? $"Adjusted by return {ret.ReturnNumber} (-₱{ret.RefundAmount:N2})"
+                            : $"{linkedAr.Notes} | Return {ret.ReturnNumber} (-₱{ret.RefundAmount:N2})";
+                    }
+                }
+
                 AuditTrailService.Record(_db, actor, "Sale Returned", "Sale", sale.SaleId.ToString(),
                     $"{ret.ReturnNumber} for {sale.SaleNumber} • Refund {ret.RefundAmount:N2} • Reason: {ret.Reason}",
                     module: "Sales",

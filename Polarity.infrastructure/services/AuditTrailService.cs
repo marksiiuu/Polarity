@@ -21,16 +21,18 @@ namespace Polarity.infrastructure.services
         {
             "Sale" or "SaleReturn" => "Sales & POS",
             "Customer" => "Customers",
-            "Product" or "ProductCategory" or "Inventory" => "Inventory",
+            "Product" or "ProductCategory" or "Inventory" or "StockMovement" => "Inventory",
             "Supplier" => "Suppliers",
             "PurchaseOrder" or "PurchaseRequest" or "GoodsReceipt" => "Procurement",
             "DeliveryOrder" => "Deliveries",
             "FinancialTransaction" or "AccountPayable" or "AccountReceivable" or "PaymentRecord"
-                or "TaxConfiguration" or "TaxAdjustment" or "TaxPayment" or "ExpenseCategory" => "Finance & Tax",
-            "PayrollPeriod" or "PayrollRecord" => "Payroll",
+                or "TaxConfiguration" or "TaxAdjustment" or "TaxPayment" or "TaxManagement"
+                or "ExpenseCategory" or "BranchExpenseAllocationRule" => "Finance & Tax",
+            "PayrollPeriod" or "PayrollRecord" or "EmployeeLoan"
+                or "PayrollContributionConfig" or "PayrollContributionSetting" => "Payroll",
             "Employee" or "Department" or "LeaveRequest" or "AttendanceRecord" or "CompensationSetting"
                 or "EmploymentHistory" => "HR & Attendance",
-            "Branch" => "Branch Management",
+            "Branch" or "BranchInventory" => "Branch Management",
             "ApplicationUser" => "User Management",
             "ApprovalRequest" => "Approval Workflow",
             "TenantSubscription" or "TenantModule" or "Company" or "CompanyDatabase" or "Device"
@@ -38,6 +40,29 @@ namespace Polarity.infrastructure.services
             "System" => "Backup & System",
             _ => "General"
         };
+
+        /// <summary>
+        /// Excludes routine sign-in events and background auto-backup syncs from audit reports
+        /// so operational and administrative system movements remain clear and signal-focused.
+        /// </summary>
+        public static bool IsExcludedSystemNoise(AuditLog entry) =>
+            IsExcludedSystemNoise(entry.Action, entry.UserId, entry.UserName);
+
+        public static bool IsExcludedSystemNoise(string? action, string? userId, string? userName)
+        {
+            if (string.Equals(userId, "system-auto-backup", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(userName, "Auto Cloud Backup", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (string.IsNullOrWhiteSpace(action)) return false;
+            string act = action.Trim();
+            return act.Equals("User Signed In", StringComparison.OrdinalIgnoreCase) ||
+                   act.Equals("Signed In", StringComparison.OrdinalIgnoreCase) ||
+                   act.Equals("Sign In", StringComparison.OrdinalIgnoreCase) ||
+                   act.Equals("Login", StringComparison.OrdinalIgnoreCase) ||
+                   (act.Contains("Auto", StringComparison.OrdinalIgnoreCase) &&
+                    act.Contains("Backup", StringComparison.OrdinalIgnoreCase));
+        }
 
         public static string? Snapshot(object? value)
         {
@@ -128,9 +153,21 @@ namespace Polarity.infrastructure.services
             int? branchId = null,
             string? transactionRef = null,
             string? search = null,
-            int take = 500)
+            int take = 500,
+            bool includeSystemNoise = false)
         {
             var q = db.AuditLogs.AsNoTracking().AsQueryable();
+
+            if (!includeSystemNoise)
+            {
+                q = q.Where(a =>
+                    a.UserId != "system-auto-backup" &&
+                    a.UserName != "Auto Cloud Backup" &&
+                    a.Action != "User Signed In" &&
+                    a.Action != "Signed In" &&
+                    a.Action != "Sign In" &&
+                    a.Action != "Login");
+            }
 
             if (fromUtc.HasValue)
                 q = q.Where(a => a.Timestamp >= fromUtc.Value);
@@ -168,17 +205,28 @@ namespace Polarity.infrastructure.services
                                  (a.Details != null && a.Details.Contains(s)));
             }
 
+            if (!string.IsNullOrWhiteSpace(module))
+            {
+                string mod = module.Trim();
+                var aliases = ResolveModuleAliases(mod);
+                var entityTypes = ResolveEntityTypesForModule(mod);
+                q = q.Where(a => aliases.Contains(a.Module) || a.Module.Contains(mod) ||
+                                 ((a.Module == "General" || a.Module == "") && entityTypes.Contains(a.EntityType)));
+            }
+
             // Module can either be stored or inferred cleanly for historical logs
             var list = await q
                 .OrderByDescending(a => a.Timestamp)
                 .ThenByDescending(a => a.AuditLogId)
                 .Take(Math.Clamp(take, 1, 2000))
                 .ToListAsync();
+            if (!includeSystemNoise)
+                list = list.Where(a => !IsExcludedSystemNoise(a)).ToList();
 
             var branches = await db.Branches.AsNoTracking()
                 .ToDictionaryAsync(b => b.BranchId, b => b.BranchName);
 
-            var projected = list.Select(a =>
+            return list.Select(a =>
             {
                 string mod = string.IsNullOrWhiteSpace(a.Module) ? ResolveModule(a.EntityType) : a.Module;
                 string? bName = a.BranchId.HasValue && branches.TryGetValue(a.BranchId.Value, out var bn) ? bn : null;
@@ -200,16 +248,36 @@ namespace Polarity.infrastructure.services
                     BranchName = bName,
                     Details = a.Details
                 };
-            });
-
-            if (!string.IsNullOrWhiteSpace(module))
-            {
-                var modFilter = module.Trim();
-                projected = projected.Where(x => x.Module.Contains(modFilter, StringComparison.OrdinalIgnoreCase));
-            }
-
-            return projected.ToList();
+            }).ToList();
         }
+
+        private static string[] ResolveModuleAliases(string filter) => filter.ToLowerInvariant() switch
+        {
+            "sales & pos" or "sales" or "pos" => new[] { "Sales & POS", "Sales", "POS" },
+            "finance & tax" or "finance" => new[] { "Finance & Tax", "Finance", "Tax" },
+            "hr & attendance" or "hr" or "leave & attendance" => new[] { "HR & Attendance", "HR", "Leave & Attendance", "Attendance" },
+            "branch management" or "branches" => new[] { "Branch Management", "Branches" },
+            "user management" or "users" or "security" => new[] { "User Management", "Users", "Security" },
+            "approval workflow" or "approvals" => new[] { "Approval Workflow", "Approvals" },
+            _ => new[] { filter }
+        };
+
+        private static string[] ResolveEntityTypesForModule(string filter) => filter.ToLowerInvariant() switch
+        {
+            "sales & pos" or "sales" or "pos" => new[] { "Sale", "SaleReturn" },
+            "inventory" => new[] { "Product", "ProductCategory", "Inventory", "StockMovement" },
+            "customers" => new[] { "Customer" },
+            "suppliers" => new[] { "Supplier" },
+            "procurement" => new[] { "PurchaseOrder", "PurchaseRequest", "GoodsReceipt" },
+            "deliveries" => new[] { "DeliveryOrder" },
+            "finance & tax" or "finance" => new[] { "FinancialTransaction", "AccountPayable", "AccountReceivable", "PaymentRecord", "TaxConfiguration", "TaxAdjustment", "TaxPayment", "ExpenseCategory" },
+            "payroll" => new[] { "PayrollPeriod", "PayrollRecord", "EmployeeLoan", "PayrollContributionSetting" },
+            "hr & attendance" or "hr" or "leave & attendance" => new[] { "Employee", "Department", "LeaveRequest", "AttendanceRecord", "EmploymentHistory", "CompensationSetting" },
+            "branch management" or "branches" => new[] { "Branch", "BranchInventory" },
+            "user management" or "users" or "security" => new[] { "ApplicationUser", "TenantSubscription" },
+            "approval workflow" or "approvals" => new[] { "ApprovalRequest", "PurchaseOrder", "PurchaseRequest", "LeaveRequest", "PayrollPeriod" },
+            _ => Array.Empty<string>()
+        };
 
         public async Task<TransactionTimelineDto> GetTimelineAsync(
             TenantErpDbContext db, string entityType, string entityId, string? transactionReference = null)

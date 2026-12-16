@@ -85,7 +85,7 @@ namespace Polarity.api.Controllers
                 .OrderByDescending(x => x.Net).ToList();
 
             return new(
-                "Sales by Employee / Cashier Report",
+                "Sales by Employee & Cashier Report",
                 new()
                 {
                     new("Active Cashiers", grouped.Count.ToString("#,##0")),
@@ -686,9 +686,11 @@ namespace Polarity.api.Controllers
         public static async Task<ReportResultDto> BuildUserActivityReportAsync(
             TenantErpDbContext db, DateTime fromUtc, DateTime toUtc, string term)
         {
-            var logs = await db.AuditLogs.AsNoTracking()
+            var logs = (await db.AuditLogs.AsNoTracking()
                 .Where(a => a.Timestamp >= fromUtc && a.Timestamp < toUtc)
-                .ToListAsync();
+                .ToListAsync())
+                .Where(a => !AuditTrailService.IsExcludedSystemNoise(a))
+                .ToList();
             var grouped = logs.GroupBy(a => string.IsNullOrWhiteSpace(a.UserName) ? "System" : a.UserName)
                 .Select(g => new
                 {
@@ -772,6 +774,545 @@ namespace Polarity.api.Controllers
                 new() { new("Voided/Returned Sales", voidSales.Count), new("Cancelled/Rejected POs", cancelPos.Count) },
                 new() { new("date", "Date"), new("mod", "Module"), new("doc", "Reference #"), new("amt", "Amount (₱)"), new("reason", "Reason / Remarks"), new("by", "Action By"), new("status", "Status") },
                 rows);
+        }
+
+        public static async Task<ReportResultDto> BuildExecutiveModuleSummaryReportAsync(
+            TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, bool isAdminOrAbove,
+            DateTime fromUtc, DateTime toUtc, int? branchId, string term)
+        {
+            var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var rows = new List<Dictionary<string, string>>();
+            var chart = new List<ReportChartBarDto>();
+            int totalPending = 0;
+            int totalApproved = 0;
+            decimal netSalesVal = 0m;
+
+            // 1. Sales & POS (Core)
+            var salesQ = db.Sales.AsNoTracking().Include(s => s.Items)
+                .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc);
+            if (branchId.HasValue) salesQ = salesQ.Where(s => s.BranchId == branchId.Value);
+            var sales = await salesQ.ToListAsync();
+            var completedSales = sales.Where(s => s.Status == SaleStatus.Completed).ToList();
+            netSalesVal = sales.Where(s => s.Status != SaleStatus.Voided).Sum(s => s.Total - s.RefundedAmount);
+            decimal unitsSold = sales.Where(s => s.Status != SaleStatus.Voided)
+                .SelectMany(s => s.Items).Sum(i => Math.Max(0m, i.Quantity - i.ReturnedQuantity));
+            totalApproved += completedSales.Count;
+            rows.Add(MakeSummaryRow("Sales & POS", sales.Count, 0, completedSales.Count, netSalesVal,
+                $"{unitsSold:#,##0.##} units sold • Voided/Returned: {sales.Count - completedSales.Count}"));
+            chart.Add(new("Sales & POS", sales.Count));
+
+            // 2. Inventory (Core)
+            var invRows = await GetScopedInventorySnapshotAsync(db, branchId);
+            int lowStockCount = invRows.Count(x => x.ReorderLevel > 0 ? x.QuantityOnHand <= x.ReorderLevel : x.QuantityOnHand <= 0);
+            int inStockCount = invRows.Count - lowStockCount;
+            decimal invVal = invRows.Sum(x => x.QuantityOnHand * (x.UnitCost > 0 ? x.UnitCost : x.UnitPrice));
+            totalPending += lowStockCount;
+            totalApproved += inStockCount;
+            rows.Add(MakeSummaryRow("Inventory", invRows.Count, lowStockCount, inStockCount, invVal,
+                $"Active SKUs: {invRows.Count} • Low/Out: {lowStockCount} • Units: {invRows.Sum(x => x.QuantityOnHand):#,##0.##}"));
+            chart.Add(new("Inventory", invRows.Count));
+
+            // 3. Procurement (Manager+ & Enabled)
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
+            {
+                var prs = await db.PurchaseRequests.AsNoTracking()
+                    .Where(p => p.RequestDate >= fromUtc && p.RequestDate < toUtc && (!branchId.HasValue || p.BranchId == branchId.Value))
+                    .ToListAsync();
+                var pos = await db.PurchaseOrders.AsNoTracking()
+                    .Where(p => p.OrderDate >= fromUtc && p.OrderDate < toUtc && (!branchId.HasValue || p.BranchId == branchId.Value))
+                    .ToListAsync();
+
+                int prPend = prs.Count(p => p.Status is PurchaseRequestStatus.Pending or PurchaseRequestStatus.Returned);
+                int prAppr = prs.Count(p => p.Status is PurchaseRequestStatus.Approved or PurchaseRequestStatus.Converted);
+                int poPend = pos.Count(p => p.Status is PurchaseOrderStatus.PendingApproval or PurchaseOrderStatus.Returned);
+                int poAppr = pos.Count(p => p.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.PartiallyReceived or PurchaseOrderStatus.Received);
+                int totProc = prs.Count + pos.Count;
+                int pendProc = prPend + poPend;
+                int apprProc = prAppr + poAppr;
+                decimal poVal = pos.Where(p => p.Status != PurchaseOrderStatus.Cancelled && p.Status != PurchaseOrderStatus.Rejected).Sum(p => p.TotalAmount);
+
+                totalPending += pendProc;
+                totalApproved += apprProc;
+                rows.Add(MakeSummaryRow("Procurement", totProc, pendProc, apprProc, poVal,
+                    $"PRs: {prs.Count} ({prPend} pend, {prAppr} appr) • POs: {pos.Count} ({poPend} pend, {poAppr} appr)"));
+                chart.Add(new("Procurement", totProc));
+            }
+
+            // 4. Deliveries (Enabled)
+            if (enabledSet.Contains(ErpModules.Deliveries))
+            {
+                var dels = await db.DeliveryOrders.AsNoTracking()
+                    .Where(d => d.CreatedAt >= fromUtc && d.CreatedAt < toUtc && (!branchId.HasValue || d.BranchId == branchId.Value || d.TargetBranchId == branchId.Value))
+                    .ToListAsync();
+                int delPend = dels.Count(d => d.Status is DeliveryStatus.Pending or DeliveryStatus.InTransit);
+                int delDone = dels.Count(d => d.Status == DeliveryStatus.Delivered);
+                decimal delVal = dels.Where(d => d.Status != DeliveryStatus.Cancelled).Sum(d => d.ExpectedTotalAmount ?? 0m);
+
+                totalPending += delPend;
+                totalApproved += delDone;
+                rows.Add(MakeSummaryRow("Deliveries", dels.Count, delPend, delDone, delVal,
+                    $"Pending/Transit: {delPend} • Delivered: {delDone} • Cancelled: {dels.Count(d => d.Status == DeliveryStatus.Cancelled)}"));
+                chart.Add(new("Deliveries", dels.Count));
+            }
+
+            // 5. Finance & Tax (Manager+ & Enabled)
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
+            {
+                var aps = await db.AccountsPayable.AsNoTracking()
+                    .Where(x => x.IssueDate >= fromUtc && x.IssueDate < toUtc && (!branchId.HasValue || x.BranchId == branchId.Value))
+                    .ToListAsync();
+                var ars = await db.AccountsReceivable.AsNoTracking()
+                    .Where(x => x.IssueDate >= fromUtc && x.IssueDate < toUtc && (!branchId.HasValue || x.BranchId == branchId.Value))
+                    .ToListAsync();
+                var taxPays = await db.TaxPayments.AsNoTracking()
+                    .Where(x => x.PaymentDate >= fromUtc && x.PaymentDate < toUtc)
+                    .ToListAsync();
+
+                int openBal = aps.Count(x => x.Status != BalanceStatus.Paid) + ars.Count(x => x.Status != BalanceStatus.Paid);
+                int settledBal = aps.Count(x => x.Status == BalanceStatus.Paid) + ars.Count(x => x.Status == BalanceStatus.Paid) + taxPays.Count;
+                var finSum = await new FinanceService(db).GetSummaryAsync(fromUtc, toUtc, 480, branchId);
+
+                totalPending += openBal;
+                totalApproved += settledBal;
+                rows.Add(MakeSummaryRow("Finance & Tax", aps.Count + ars.Count + taxPays.Count, openBal, settledBal, finSum.NetProfit,
+                    $"Net Profit: ₱{finSum.NetProfit:#,##0.00} • Open AP/AR: {openBal} • Tax Filings: {taxPays.Count}"));
+                chart.Add(new("Finance & Tax", aps.Count + ars.Count + taxPays.Count));
+            }
+
+            // 6. Payroll (Manager+ & Enabled)
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
+            {
+                var periods = await db.PayrollPeriods.AsNoTracking()
+                    .Where(p => p.CreatedAt >= fromUtc && p.CreatedAt < toUtc && (!branchId.HasValue || p.BranchId == branchId.Value || p.BranchId == null))
+                    .ToListAsync();
+                int payPend = periods.Count(p => p.Status is PayrollStatus.Draft or PayrollStatus.Computed or PayrollStatus.PendingAdminApproval or PayrollStatus.PendingFinanceRelease or PayrollStatus.Returned);
+                int payDone = periods.Count(p => p.Status is PayrollStatus.Approved or PayrollStatus.Released or PayrollStatus.Finalized);
+                decimal netPay = periods.Sum(p => p.TotalNet);
+
+                totalPending += payPend;
+                totalApproved += payDone;
+                rows.Add(MakeSummaryRow("Payroll", periods.Count, payPend, payDone, netPay,
+                    $"Periods: {periods.Count} • Awaiting Action: {payPend} • Released/Approved: {payDone}"));
+                chart.Add(new("Payroll", periods.Count));
+            }
+
+            // 7. Leave & Attendance (Manager+ & Enabled)
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
+            {
+                var leaves = await db.LeaveRequests.AsNoTracking()
+                    .Where(l => l.CreatedAt >= fromUtc && l.CreatedAt < toUtc && (!branchId.HasValue || l.BranchId == branchId.Value))
+                    .ToListAsync();
+                int lvPend = leaves.Count(l => l.Status is LeaveStatus.Pending or LeaveStatus.Returned);
+                int lvAppr = leaves.Count(l => l.Status == LeaveStatus.Approved);
+                var attStart = fromUtc.ToLocalTime().Date;
+                var attEnd = toUtc.ToLocalTime().Date.AddDays(1);
+                int attCount = await db.AttendanceRecords.AsNoTracking()
+                    .CountAsync(a => a.WorkDate >= attStart && a.WorkDate < attEnd);
+
+                totalPending += lvPend;
+                totalApproved += lvAppr;
+                rows.Add(MakeSummaryRow("Leave & Attendance", leaves.Count, lvPend, lvAppr, 0m,
+                    $"Leaves Pending: {lvPend} • Approved: {lvAppr} • Attendance Logs: {attCount}"));
+                chart.Add(new("HR & Leave", leaves.Count));
+            }
+
+            // 8. Branch Management (Admin+ & Enabled)
+            if (isAdminOrAbove && enabledSet.Contains(ErpModules.Branches))
+            {
+                int totalBranches = await db.Branches.AsNoTracking().CountAsync();
+                int activeBranches = await db.Branches.AsNoTracking().CountAsync(b => b.IsActive);
+                rows.Add(MakeSummaryRow("Branches", totalBranches, 0, activeBranches, 0m,
+                    $"Active: {activeBranches} / {totalBranches} branches"));
+                chart.Add(new("Branches", totalBranches));
+            }
+
+            if (!string.IsNullOrEmpty(term))
+                rows = rows.Where(r => r.Values.Any(v => v.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
+
+            var cards = new List<ReportSummaryCardDto>
+            {
+                new("Modules Summarized", rows.Count.ToString("#,##0")),
+                new("Pending Across Modules", totalPending.ToString("#,##0")),
+                new("Approved / Completed", totalApproved.ToString("#,##0")),
+                new("Net Sales (Period)", "₱" + netSalesVal.ToString("#,##0.00"))
+            };
+            var cols = new List<ReportColumn>
+            {
+                new("mod", "Module"),
+                new("total", "Total Records"),
+                new("pend", "Pending"),
+                new("appr", "Approved / Done"),
+                new("val", "Value / Amount (₱)"),
+                new("details", "Module Summary Highlights")
+            };
+            return new("All Modules Executive Summary", cards, chart, cols, rows);
+        }
+
+        public static async Task<ReportResultDto> BuildAllPendingModulesReportAsync(
+            TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, bool isAdminOrAbove,
+            DateTime fromUtc, DateTime toUtc, int? branchId, string term)
+        {
+            var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var entries = new List<(DateTime DateUtc, string Module, string DocType, string Ref, string Owner, string Details, decimal Value, string Status)>();
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
+            {
+                var prs = await db.PurchaseRequests.AsNoTracking().Include(x => x.Items)
+                    .Where(p => p.RequestDate >= fromUtc && p.RequestDate < toUtc &&
+                                (p.Status == PurchaseRequestStatus.Pending || p.Status == PurchaseRequestStatus.Returned) &&
+                                (!branchId.HasValue || p.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var pr in prs)
+                {
+                    decimal est = pr.Items.Sum(i => i.Quantity * i.EstimatedUnitCost);
+                    entries.Add((pr.SubmittedAt ?? pr.RequestDate, "Procurement", "Purchase Request", pr.RequestNumber,
+                        pr.RequestedBy, $"{pr.Items.Count} item(s) • Needed {(pr.NeededByDate?.ToLocalTime().ToString("yyyy-MM-dd") ?? "ASAP")}", est, pr.Status));
+                }
+
+                var pos = await db.PurchaseOrders.AsNoTracking().Include(x => x.Items)
+                    .Where(p => p.OrderDate >= fromUtc && p.OrderDate < toUtc &&
+                                (p.Status == PurchaseOrderStatus.PendingApproval || p.Status == PurchaseOrderStatus.Returned) &&
+                                (!branchId.HasValue || p.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var po in pos)
+                {
+                    entries.Add((po.SubmittedAt ?? po.OrderDate, "Procurement", "Purchase Order", po.PoNumber,
+                        po.CreatedBy, $"Supplier: {po.SupplierName} ({po.Items.Count} item(s))", po.TotalAmount, po.Status));
+                }
+            }
+
+            if (enabledSet.Contains(ErpModules.Deliveries))
+            {
+                var dels = await db.DeliveryOrders.AsNoTracking()
+                    .Where(d => d.CreatedAt >= fromUtc && d.CreatedAt < toUtc &&
+                                (d.Status == DeliveryStatus.Pending || d.Status == DeliveryStatus.InTransit) &&
+                                (!branchId.HasValue || d.BranchId == branchId.Value || d.TargetBranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var d in dels)
+                {
+                    entries.Add((d.CreatedAt, "Deliveries", d.DeliveryType, d.DeliveryNumber,
+                        string.IsNullOrWhiteSpace(d.AssignedPersonnel) ? "Unassigned" : d.AssignedPersonnel!,
+                        $"{d.CustomerName} • Scheduled {d.ScheduledDate.ToLocalTime():yyyy-MM-dd}", d.ExpectedTotalAmount ?? 0m, d.Status));
+                }
+            }
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
+            {
+                var periods = await db.PayrollPeriods.AsNoTracking()
+                    .Where(p => p.CreatedAt >= fromUtc && p.CreatedAt < toUtc &&
+                                (p.Status == PayrollStatus.Draft || p.Status == PayrollStatus.Computed ||
+                                 p.Status == PayrollStatus.PendingAdminApproval || p.Status == PayrollStatus.PendingFinanceRelease ||
+                                 p.Status == PayrollStatus.Returned) &&
+                                (!branchId.HasValue || p.BranchId == branchId.Value || p.BranchId == null))
+                    .ToListAsync();
+                foreach (var pp in periods)
+                {
+                    entries.Add((pp.SubmittedAt ?? pp.CreatedAt, "Payroll", "Payroll Period", pp.PeriodCode,
+                        pp.ComputedBy ?? pp.SubmittedBy ?? "Payroll",
+                        $"{pp.PayFrequency} ({pp.StartDate:yyyy-MM-dd} to {pp.EndDate:yyyy-MM-dd})", pp.TotalNet, pp.Status));
+                }
+            }
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
+            {
+                var leaves = await db.LeaveRequests.AsNoTracking()
+                    .Where(l => l.CreatedAt >= fromUtc && l.CreatedAt < toUtc &&
+                                (l.Status == LeaveStatus.Pending || l.Status == LeaveStatus.Returned) &&
+                                (!branchId.HasValue || l.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var l in leaves)
+                {
+                    entries.Add((l.SubmittedAt ?? l.CreatedAt, "Leave & Attendance", l.LeaveType, $"LR-{l.LeaveRequestId:D4}",
+                        l.EmployeeName, $"{l.StartDate:yyyy-MM-dd} to {l.EndDate:yyyy-MM-dd} ({l.DaysCount:0.##}d)", 0m, l.Status));
+                }
+            }
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
+            {
+                var aps = await db.AccountsPayable.AsNoTracking()
+                    .Where(x => x.IssueDate >= fromUtc && x.IssueDate < toUtc && x.Status != BalanceStatus.Paid &&
+                                (!branchId.HasValue || x.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var ap in aps)
+                {
+                    decimal bal = Math.Max(0m, ap.TotalAmount - ap.PaidAmount);
+                    entries.Add((ap.IssueDate, "Finance & Tax", "Accounts Payable", ap.ReferenceNumber,
+                        ap.SupplierName, $"Due {ap.DueDate:yyyy-MM-dd} • Paid ₱{ap.PaidAmount:#,##0.00}", bal, ap.Status));
+                }
+
+                var ars = await db.AccountsReceivable.AsNoTracking()
+                    .Where(x => x.IssueDate >= fromUtc && x.IssueDate < toUtc && x.Status != BalanceStatus.Paid &&
+                                (!branchId.HasValue || x.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var ar in ars)
+                {
+                    decimal bal = Math.Max(0m, ar.TotalAmount - ar.PaidAmount);
+                    entries.Add((ar.IssueDate, "Finance & Tax", "Accounts Receivable", ar.ReferenceNumber,
+                        ar.CustomerName, $"Due {ar.DueDate:yyyy-MM-dd} • Paid ₱{ar.PaidAmount:#,##0.00}", bal, ar.Status));
+                }
+            }
+
+            if (enabledSet.Contains(ErpModules.Inventory))
+            {
+                var invRows = await GetScopedInventorySnapshotAsync(db, branchId);
+                foreach (var item in invRows.Where(x => x.ReorderLevel > 0 ? x.QuantityOnHand <= x.ReorderLevel : x.QuantityOnHand <= 0))
+                {
+                    string st = item.QuantityOnHand <= 0m ? "Out of Stock" : "Low Stock";
+                    entries.Add((item.LastUpdatedAt, "Inventory", "Reorder Needed", item.ProductCode,
+                        "Warehouse / Branch", $"{item.ProductName} • Stock: {item.QuantityOnHand:0.##} (Min: {item.ReorderLevel:0.##})",
+                        0m, st));
+                }
+            }
+
+            if (!string.IsNullOrEmpty(term))
+            {
+                entries = entries.Where(e =>
+                    e.Module.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.DocType.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Ref.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Owner.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Details.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Status.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+
+            entries = entries.OrderByDescending(e => e.DateUtc).ToList();
+            var byModule = entries.GroupBy(e => e.Module).OrderByDescending(g => g.Count()).ToList();
+
+            var cards = new List<ReportSummaryCardDto>
+            {
+                new("Total Pending Items", entries.Count.ToString("#,##0")),
+                new("Modules With Pending", byModule.Count.ToString("#,##0")),
+                new("Workflow Approvals", entries.Count(e => e.Module is "Procurement" or "Payroll" or "Leave & Attendance").ToString("#,##0")),
+                new("Pending Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
+            };
+            var chart = byModule.Select(g => new ReportChartBarDto(g.Key, g.Count())).ToList();
+            var cols = new List<ReportColumn>
+            {
+                new("date", "Date"), new("mod", "Module"), new("docType", "Doc Type"),
+                new("ref", "Reference #"), new("by", "Requested / Owner"),
+                new("details", "Details"), new("amt", "Value (₱)"), new("status", "Status")
+            };
+            var rows = entries.Select(e => new Dictionary<string, string>
+            {
+                ["date"] = e.DateUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                ["mod"] = e.Module,
+                ["docType"] = e.DocType,
+                ["ref"] = e.Ref,
+                ["by"] = e.Owner,
+                ["details"] = e.Details,
+                ["amt"] = e.Value > 0m ? e.Value.ToString("#,##0.00") : "—",
+                ["status"] = e.Status
+            }).ToList();
+
+            return new("All Pending Reports (Each Module)", cards, chart, cols, rows);
+        }
+
+        public static async Task<ReportResultDto> BuildAllApprovedModulesReportAsync(
+            TenantErpDbContext db, string[] enabledModules, bool isManagerOrAbove, bool isAdminOrAbove,
+            DateTime fromUtc, DateTime toUtc, int? branchId, string term)
+        {
+            var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var entries = new List<(DateTime DateUtc, string Module, string DocType, string Ref, string ReqBy, string ApprBy, string Details, decimal Value, string Status)>();
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Procurement))
+            {
+                var prs = await db.PurchaseRequests.AsNoTracking().Include(x => x.Items)
+                    .Where(p => (p.ApprovedAt ?? p.RequestDate) >= fromUtc && (p.ApprovedAt ?? p.RequestDate) < toUtc &&
+                                (p.Status == PurchaseRequestStatus.Approved || p.Status == PurchaseRequestStatus.Converted) &&
+                                (!branchId.HasValue || p.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var pr in prs)
+                {
+                    decimal est = pr.Items.Sum(i => i.Quantity * i.EstimatedUnitCost);
+                    entries.Add((pr.ApprovedAt ?? pr.RequestDate, "Procurement", "Purchase Request", pr.RequestNumber,
+                        pr.RequestedBy, pr.ApprovedBy ?? "Manager", $"{pr.Items.Count} item(s)", est, pr.Status));
+                }
+
+                var pos = await db.PurchaseOrders.AsNoTracking().Include(x => x.Items)
+                    .Where(p => (p.ApprovedAt ?? p.OrderDate) >= fromUtc && (p.ApprovedAt ?? p.OrderDate) < toUtc &&
+                                (p.Status == PurchaseOrderStatus.Approved || p.Status == PurchaseOrderStatus.PartiallyReceived || p.Status == PurchaseOrderStatus.Received) &&
+                                (!branchId.HasValue || p.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var po in pos)
+                {
+                    entries.Add((po.ApprovedAt ?? po.OrderDate, "Procurement", "Purchase Order", po.PoNumber,
+                        po.CreatedBy, po.ApprovedBy ?? "Manager",
+                        $"Supplier: {po.SupplierName} ({po.Items.Count} item(s))", po.TotalAmount, po.Status));
+                }
+            }
+
+            if (enabledSet.Contains(ErpModules.Deliveries))
+            {
+                var dels = await db.DeliveryOrders.AsNoTracking()
+                    .Where(d => (d.DeliveredDate ?? d.CreatedAt) >= fromUtc && (d.DeliveredDate ?? d.CreatedAt) < toUtc &&
+                                d.Status == DeliveryStatus.Delivered &&
+                                (!branchId.HasValue || d.BranchId == branchId.Value || d.TargetBranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var d in dels)
+                {
+                    entries.Add((d.DeliveredDate ?? d.CreatedAt, "Deliveries", d.DeliveryType, d.DeliveryNumber,
+                        d.CustomerName, d.ReceivedBy ?? d.AssignedPersonnel ?? "Logistics",
+                        d.OrderDetails ?? $"{d.DeliveryType} delivered", d.ExpectedTotalAmount ?? 0m, d.Status));
+                }
+            }
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Payroll))
+            {
+                var periods = await db.PayrollPeriods.AsNoTracking()
+                    .Where(p => (p.ReleasedAt ?? p.FinalizedAt ?? p.ApprovedAt ?? p.CreatedAt) >= fromUtc &&
+                                (p.ReleasedAt ?? p.FinalizedAt ?? p.ApprovedAt ?? p.CreatedAt) < toUtc &&
+                                (p.Status == PayrollStatus.PendingFinanceRelease || p.Status == PayrollStatus.Released ||
+                                 p.Status == PayrollStatus.Approved || p.Status == PayrollStatus.Finalized) &&
+                                (!branchId.HasValue || p.BranchId == branchId.Value || p.BranchId == null))
+                    .ToListAsync();
+                foreach (var pp in periods)
+                {
+                    DateTime dt = pp.ReleasedAt ?? pp.FinalizedAt ?? pp.ApprovedAt ?? pp.CreatedAt;
+                    entries.Add((dt, "Payroll", "Payroll Period", pp.PeriodCode,
+                        pp.ComputedBy ?? "Payroll", pp.ReleasedBy ?? pp.FinalizedBy ?? pp.ApprovedBy ?? "Admin",
+                        $"{pp.PayFrequency} ({pp.StartDate:yyyy-MM-dd} to {pp.EndDate:yyyy-MM-dd})", pp.TotalNet, pp.Status));
+                }
+            }
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.LeaveAttendance))
+            {
+                var leaves = await db.LeaveRequests.AsNoTracking()
+                    .Where(l => (l.ReviewedAt ?? l.CreatedAt) >= fromUtc && (l.ReviewedAt ?? l.CreatedAt) < toUtc &&
+                                l.Status == LeaveStatus.Approved &&
+                                (!branchId.HasValue || l.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var l in leaves)
+                {
+                    entries.Add((l.ReviewedAt ?? l.CreatedAt, "Leave & Attendance", l.LeaveType, $"LR-{l.LeaveRequestId:D4}",
+                        l.EmployeeName, l.ApprovedBy ?? "Manager",
+                        $"{l.StartDate:yyyy-MM-dd} to {l.EndDate:yyyy-MM-dd} ({l.DaysCount:0.##}d)", 0m, l.Status));
+                }
+            }
+
+            if (enabledSet.Contains(ErpModules.Sales) || enabledSet.Contains(ErpModules.Pos))
+            {
+                var sales = await db.Sales.AsNoTracking().Include(s => s.Items)
+                    .Where(s => s.SaleDate >= fromUtc && s.SaleDate < toUtc && s.Status == SaleStatus.Completed &&
+                                (!branchId.HasValue || s.BranchId == branchId.Value))
+                    .ToListAsync();
+                foreach (var s in sales)
+                {
+                    entries.Add((s.SaleDate, "Sales & POS", "Completed Sale", s.SaleNumber,
+                        s.CustomerName ?? "Walk-in", string.IsNullOrWhiteSpace(s.CashierName) ? "Cashier" : s.CashierName,
+                        $"{s.Items.Count} item(s) • {s.PaymentMethod}", s.Total, s.Status));
+                }
+            }
+
+            if (isManagerOrAbove && enabledSet.Contains(ErpModules.Finance))
+            {
+                var taxPays = await db.TaxPayments.AsNoTracking()
+                    .Where(x => x.PaymentDate >= fromUtc && x.PaymentDate < toUtc)
+                    .ToListAsync();
+                foreach (var tp in taxPays)
+                {
+                    entries.Add((tp.PaymentDate, "Finance & Tax", $"Tax Filing ({tp.TaxType})", tp.PaymentNumber,
+                        tp.RecordedBy, tp.RecordedBy, $"Period {tp.TaxPeriod} • {tp.PaymentMethod}", tp.AmountPaid, "Paid"));
+                }
+            }
+
+            if (!string.IsNullOrEmpty(term))
+            {
+                entries = entries.Where(e =>
+                    e.Module.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.DocType.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Ref.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.ReqBy.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.ApprBy.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Details.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    e.Status.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+
+            entries = entries.OrderByDescending(e => e.DateUtc).ToList();
+            var byModule = entries.GroupBy(e => e.Module).OrderByDescending(g => g.Count()).ToList();
+
+            var cards = new List<ReportSummaryCardDto>
+            {
+                new("Total Approved Items", entries.Count.ToString("#,##0")),
+                new("Modules With Approved", byModule.Count.ToString("#,##0")),
+                new("Workflow Approvals", entries.Count(e => e.Module is "Procurement" or "Payroll" or "Leave & Attendance").ToString("#,##0")),
+                new("Approved Value", "₱" + entries.Sum(e => e.Value).ToString("#,##0.00"))
+            };
+            var chart = byModule.Select(g => new ReportChartBarDto(g.Key, g.Count())).ToList();
+            var cols = new List<ReportColumn>
+            {
+                new("date", "Date"), new("mod", "Module"), new("docType", "Doc Type"),
+                new("ref", "Reference #"), new("by", "Requested / Customer"),
+                new("apprBy", "Approved / Processed By"), new("details", "Details"),
+                new("amt", "Value (₱)"), new("status", "Status")
+            };
+            var rows = entries.Select(e => new Dictionary<string, string>
+            {
+                ["date"] = e.DateUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                ["mod"] = e.Module,
+                ["docType"] = e.DocType,
+                ["ref"] = e.Ref,
+                ["by"] = e.ReqBy,
+                ["apprBy"] = e.ApprBy,
+                ["details"] = e.Details,
+                ["amt"] = e.Value > 0m ? e.Value.ToString("#,##0.00") : "—",
+                ["status"] = e.Status
+            }).ToList();
+
+            return new("All Approved Reports (Each Module)", cards, chart, cols, rows);
+        }
+
+        private static Dictionary<string, string> MakeSummaryRow(
+            string module, int total, int pending, int approved, decimal value, string details) => new()
+        {
+            ["mod"] = module,
+            ["total"] = total.ToString("#,##0"),
+            ["pend"] = pending.ToString("#,##0"),
+            ["appr"] = approved.ToString("#,##0"),
+            ["val"] = value != 0m ? value.ToString("#,##0.00") : "—",
+            ["details"] = details
+        };
+
+        private static async Task<List<(string ProductCode, string ProductName, decimal QuantityOnHand, decimal ReorderLevel, decimal UnitCost, decimal UnitPrice, DateTime LastUpdatedAt)>> GetScopedInventorySnapshotAsync(
+            TenantErpDbContext db, int? branchId)
+        {
+            if (branchId.HasValue)
+            {
+                var rows = await (
+                    from p in db.Products.AsNoTracking()
+                    join bi in db.BranchInventories.AsNoTracking().Where(x => x.BranchId == branchId.Value) on p.ProductId equals bi.ProductId into binvs
+                    from bi in binvs.DefaultIfEmpty()
+                    join i in db.Inventories.AsNoTracking() on p.ProductId equals i.ProductId into invs
+                    from i in invs.DefaultIfEmpty()
+                    where p.IsActive
+                    select new
+                    {
+                        p.ProductCode,
+                        p.ProductName,
+                        Qty = bi != null ? bi.QuantityOnHand : 0m,
+                        Reorder = (bi != null && bi.ReorderLevel > 0) ? bi.ReorderLevel : (i != null ? i.ReorderLevel : 0m),
+                        UnitCost = (bi != null && bi.AverageCost > 0) ? bi.AverageCost : p.CostPrice,
+                        p.UnitPrice,
+                        Updated = bi != null ? bi.LastUpdatedAt : (i != null ? i.LastUpdatedAt : p.CreatedAt)
+                    }).ToListAsync();
+                return rows.Select(r => (r.ProductCode, r.ProductName, r.Qty, r.Reorder, r.UnitCost, r.UnitPrice, r.Updated)).ToList();
+            }
+
+            var globalRows = await (
+                from p in db.Products.AsNoTracking()
+                join i in db.Inventories.AsNoTracking() on p.ProductId equals i.ProductId into invs
+                from i in invs.DefaultIfEmpty()
+                where p.IsActive
+                select new
+                {
+                    p.ProductCode,
+                    p.ProductName,
+                    Qty = i != null ? i.QuantityOnHand : 0m,
+                    Reorder = i != null ? i.ReorderLevel : 0m,
+                    UnitCost = p.CostPrice,
+                    p.UnitPrice,
+                    Updated = i != null ? i.LastUpdatedAt : p.CreatedAt
+                }).ToListAsync();
+            return globalRows.Select(r => (r.ProductCode, r.ProductName, r.Qty, r.Reorder, r.UnitCost, r.UnitPrice, r.Updated)).ToList();
         }
     }
 }

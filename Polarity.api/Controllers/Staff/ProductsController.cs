@@ -72,6 +72,7 @@ namespace Polarity.api.Controllers
             var product = await db.Products.FirstOrDefaultAsync(x => x.ProductId == productId);
             if (product == null) return NotFound("Product not found.");
 
+            var oldSnap = AuditTrailService.Snapshot(new { product.ProductName, product.UnitPrice, product.CostPrice, product.CategoryId, product.Barcode, product.IsActive });
             product.ProductName = updatedProduct.ProductName.Trim();
             product.UnitPrice = updatedProduct.UnitPrice;
             product.IsActive = updatedProduct.IsActive;
@@ -79,8 +80,11 @@ namespace Polarity.api.Controllers
             product.Barcode = string.IsNullOrWhiteSpace(updatedProduct.Barcode) ? null : updatedProduct.Barcode.Trim();
             product.CostPrice = updatedProduct.CostPrice;
 
-            StockLedger.Audit(db, User.ToActor(), "Product Updated", "Product",
-                productId.ToString(), $"{product.ProductCode} • {product.ProductName}");
+            AuditTrailService.Record(db, User.ToActor(), "Product Updated", "Product",
+                productId.ToString(), $"{product.ProductCode} • {product.ProductName}",
+                module: "Inventory", transactionReference: product.ProductCode,
+                oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { product.ProductName, product.UnitPrice, product.CostPrice, product.CategoryId, product.Barcode, product.IsActive }));
             await db.SaveChangesAsync();
 
             return Ok(product);

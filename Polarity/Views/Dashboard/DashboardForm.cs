@@ -44,19 +44,28 @@ namespace Polarity
                 ? $"Company #{Session.CompanyId} • {DateTime.Now:dddd, MMM dd, yyyy}"
                 : DateTime.Now.ToString("dddd, MMM dd, yyyy");
 
+            UiKit.AttachButtonAutoFit(btnTerms, 88);
+            UiKit.AttachButtonAutoFit(btnSignOut, 100);
             _cboBranch.Width = 290;
             _cboBranch.DropDownWidth = 340;
-            void PositionTopBranchCombo()
+            void PositionTopbarControls()
             {
+                if (pnlTopbar.ClientSize.Width > 0)
+                {
+                    btnSignOut.Left = pnlTopbar.ClientSize.Width - btnSignOut.Width - 28;
+                    btnTerms.Left = btnSignOut.Left - btnTerms.Width - 10;
+                }
                 int rightAnchor = btnTerms.Left - 14;
                 int minLeft = lblContext.Right + 16;
                 int targetWidth = Math.Max(180, Math.Min(290, rightAnchor - minLeft));
                 _cboBranch.Width = targetWidth;
                 _cboBranch.Left = Math.Max(minLeft, rightAnchor - _cboBranch.Width);
             }
-            PositionTopBranchCombo();
-            pnlTopbar.Resize += (_, _) => PositionTopBranchCombo();
-            lblContext.SizeChanged += (_, _) => PositionTopBranchCombo();
+            PositionTopbarControls();
+            pnlTopbar.Resize += (_, _) => PositionTopbarControls();
+            lblContext.SizeChanged += (_, _) => PositionTopbarControls();
+            btnTerms.SizeChanged += (_, _) => PositionTopbarControls();
+            btnSignOut.SizeChanged += (_, _) => PositionTopbarControls();
             _cboBranch.SelectedIndexChanged += OnTopBranchChanged;
             if (_cboBranch.Items.Count > 0)
                 _cboBranch.SelectedIndex = 0;

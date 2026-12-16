@@ -70,10 +70,34 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Departments.FindAsync(deptId)
                 ?? throw BusinessRuleException.NotFound("Department not found.");
+            var oldSnap = AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.IsActive });
             entity.DepartmentName = update.DepartmentName.Trim();
             entity.Description = update.Description?.Trim();
             entity.IsActive = update.IsActive;
-            StockLedger.Audit(db, User.ToActor(), "Department Updated", "Department", deptId.ToString(), entity.DepartmentName);
+            AuditTrailService.Record(db, User.ToActor(), "Department Updated", "Department", deptId.ToString(), entity.DepartmentName,
+                module: "HR", oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.IsActive }));
+            await db.SaveChangesAsync();
+            return Ok(entity);
+        }
+
+        [HttpPut("departments/{deptId:int}/toggle-active")]
+        public async Task<IActionResult> ToggleDepartmentActive(int companyId, int deptId)
+        {
+            await using var db = await _factory.CreateAsync(companyId);
+            var entity = await db.Departments.FindAsync(deptId)
+                ?? throw BusinessRuleException.NotFound("Department not found.");
+            if (entity.IsActive && await db.Employees.AnyAsync(e => e.IsActive && e.DepartmentId == deptId))
+                throw new BusinessRuleException("Cannot archive a department that still has active employees assigned. Reassign active employees first.");
+
+            var oldSnap = AuditTrailService.Snapshot(new { entity.IsActive });
+            entity.IsActive = !entity.IsActive;
+            AuditTrailService.Record(db, User.ToActor(),
+                entity.IsActive ? "Department Restored" : "Department Archived",
+                "Department", deptId.ToString(), entity.DepartmentName,
+                module: "HR", transactionReference: entity.DepartmentCode,
+                oldValues: oldSnap,
+                newValues: AuditTrailService.Snapshot(new { entity.IsActive }));
             await db.SaveChangesAsync();
             return Ok(entity);
         }
@@ -140,7 +164,8 @@ namespace Polarity.api.Controllers
         [HttpPost("employees")]
         public async Task<IActionResult> CreateEmployee(int companyId, [FromBody] Employee emp)
         {
-            if (string.IsNullOrWhiteSpace(emp.FullName) || string.IsNullOrWhiteSpace(emp.Position))
+            string fullNameClean = PersonNameValidator.NormalizeOrThrow(emp.FullName, "Full name");
+            if (string.IsNullOrWhiteSpace(emp.Position))
                 throw new BusinessRuleException("Full name and position are required.");
             if (emp.BasicSalary <= 0 || emp.DefaultAllowance < 0 || emp.DefaultDeduction < 0)
                 throw new BusinessRuleException("Basic salary must be greater than zero, and allowances/deductions cannot be negative.");
@@ -186,7 +211,7 @@ namespace Polarity.api.Controllers
             var entity = new Employee
             {
                 EmployeeCode = empCode,
-                FullName = emp.FullName.Trim(),
+                FullName = fullNameClean,
                 ContactNumber = ContactValidator.NormalizeOrThrow(emp.ContactNumber),
                 EmailAddress = emailTrimmed,
                 Address = emp.Address?.Trim(),
@@ -237,7 +262,8 @@ namespace Polarity.api.Controllers
         [HttpPut("employees/{empId:int}")]
         public async Task<IActionResult> UpdateEmployee(int companyId, int empId, [FromBody] Employee update)
         {
-            if (string.IsNullOrWhiteSpace(update.EmployeeCode) || string.IsNullOrWhiteSpace(update.FullName) || string.IsNullOrWhiteSpace(update.Position))
+            string fullNameClean = PersonNameValidator.NormalizeOrThrow(update.FullName, "Full name");
+            if (string.IsNullOrWhiteSpace(update.EmployeeCode) || string.IsNullOrWhiteSpace(update.Position))
                 throw new BusinessRuleException("Employee ID, full name, and position are required.");
             if (update.BasicSalary < 0 || update.DefaultAllowance < 0 || update.DefaultDeduction < 0)
                 throw new BusinessRuleException("Salary values cannot be negative.");
@@ -248,6 +274,8 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Employees.FindAsync(empId)
                 ?? throw BusinessRuleException.NotFound("Employee not found.");
+            if (entity.EmploymentStatus == EmploymentStatus.Terminated)
+                throw BusinessRuleException.Conflict("Terminated employees cannot be reactivated via status toggle.");
 
             string? deptName = update.DepartmentName;
             if (update.DepartmentId.HasValue)
@@ -278,7 +306,7 @@ namespace Polarity.api.Controllers
 
             string oldSnap = AuditTrailService.Snapshot(new { entity.Position, entity.DepartmentName, entity.BranchName, entity.BasicSalary, entity.EmploymentType, entity.EmploymentStatus });
 
-            entity.FullName = update.FullName.Trim();
+            entity.FullName = fullNameClean;
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
             entity.EmailAddress = emailTrimmed;
             entity.Address = update.Address?.Trim();
@@ -289,7 +317,10 @@ namespace Polarity.api.Controllers
             entity.Position = newPos;
             if (!string.IsNullOrWhiteSpace(update.EmploymentType))
                 entity.EmploymentType = update.EmploymentType.Trim();
-            entity.EmploymentStatus = update.EmploymentStatus;
+            entity.EmploymentStatus = entity.EmploymentStatus == EmploymentStatus.Terminated
+                ? EmploymentStatus.Terminated
+                : update.EmploymentStatus;
+            entity.IsActive = entity.EmploymentStatus != EmploymentStatus.Terminated && entity.EmploymentStatus != EmploymentStatus.Inactive;
             entity.DateHired = update.DateHired.ToUniversalTime();
             entity.SssNumber = update.SssNumber?.Trim();
             entity.PhilHealthNumber = update.PhilHealthNumber?.Trim();
@@ -351,6 +382,8 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Employees.FindAsync(empId)
                 ?? throw BusinessRuleException.NotFound("Employee not found.");
+            if (entity.EmploymentStatus == EmploymentStatus.Terminated)
+                throw BusinessRuleException.Conflict("Terminated employees cannot be reactivated via status toggle.");
 
             if (entity.EmploymentStatus == EmploymentStatus.Terminated && !entity.IsActive)
                 throw BusinessRuleException.Conflict($"Employee '{entity.FullName}' is already separated/terminated.");
@@ -401,7 +434,16 @@ namespace Polarity.api.Controllers
                 .ToListAsync();
             if (linkedUsers.Count > 0)
             {
-                foreach (var lu in linkedUsers) lu.IsActive = false;
+                foreach (var lu in linkedUsers)
+                {
+                    lu.IsActive = false;
+                    AuditTrailService.RecordMaster(
+                        _masterDb, actor, "User Access Revoked (Employee Separated)", "Security",
+                        "ApplicationUser", lu.Id, lu.Email,
+                        oldValues: AuditTrailService.Snapshot(new { IsActive = true }),
+                        newValues: AuditTrailService.Snapshot(new { IsActive = false, EmployeeCode = entity.EmployeeCode }),
+                        reason: req.TerminationReason.Trim());
+                }
                 await _masterDb.SaveChangesAsync();
             }
 
@@ -455,6 +497,8 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Employees.FindAsync(empId)
                 ?? throw BusinessRuleException.NotFound("Employee not found.");
+            if (entity.EmploymentStatus == EmploymentStatus.Terminated)
+                throw BusinessRuleException.Conflict("Terminated employees cannot be reactivated via status toggle.");
 
             entity.IsActive = !entity.IsActive;
             entity.EmploymentStatus = entity.IsActive ? EmploymentStatus.Active : EmploymentStatus.Inactive;
@@ -564,6 +608,8 @@ namespace Polarity.api.Controllers
                 : (decimal)(req.EndDate.Date - req.StartDate.Date).TotalDays + 1m;
 
             var actor = User.ToActor();
+            if (string.IsNullOrWhiteSpace(req.Reason))
+                throw new BusinessRuleException("Please provide a reason for the leave request.");
             var entity = new LeaveRequest
             {
                 EmployeeId = emp.EmployeeId,
@@ -574,7 +620,7 @@ namespace Polarity.api.Controllers
                 StartDate = req.StartDate.Date,
                 EndDate = req.EndDate.Date,
                 DaysCount = days,
-                Reason = req.Reason?.Trim() ?? string.Empty,
+                Reason = req.Reason.Trim(),
                 Status = LeaveStatus.Pending,
                 BranchId = actor.BranchId,
                 SubmittedAt = DateTime.UtcNow,
@@ -590,8 +636,11 @@ namespace Polarity.api.Controllers
                 $"LR-{entity.LeaveRequestId:D4}", $"{emp.FullName} • {entity.LeaveType} ({entity.DaysCount:0.##}d)",
                 actor, totalStages: 1, responsibleRole: "Manager", dueAt: entity.DueAt, branchId: entity.BranchId, remarks: entity.Reason);
 
+            string leaveDateStr = entity.StartDate.Date == entity.EndDate.Date
+                ? $"{entity.StartDate:yyyy-MM-dd}"
+                : $"{entity.StartDate:yyyy-MM-dd} to {entity.EndDate:yyyy-MM-dd}";
             AuditTrailService.Record(db, actor, "Leave Requested", "LeaveRequest", entity.LeaveRequestId.ToString(),
-                $"{emp.FullName} • {entity.LeaveType} ({entity.StartDate:yyyy-MM-dd} to {entity.EndDate:yyyy-MM-dd}, {entity.DaysCount}d)",
+                $"{emp.FullName} • {entity.LeaveType} ({leaveDateStr}, {entity.DaysCount:0.##}d)",
                 module: "Leave & Attendance", transactionReference: $"LR-{entity.LeaveRequestId:D4}");
             await db.SaveChangesAsync();
             await tx.CommitAsync();

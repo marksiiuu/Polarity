@@ -10,11 +10,11 @@ namespace Polarity.Ui
         private readonly SalesApiService _api = new();
         private readonly Customer? _editing;
         private readonly TextBox _code = UiKit.TextBox("Auto-generated (CUS-0001)", 400);
-        private readonly TextBox _name = UiKit.TextBox("Customer or company name", 400);
+        private readonly TextBox _name = UiKit.TextBox("Full name (letters only)", 400);
         private readonly TextBox _phone = UiKit.ContactBox("09XXXXXXXXX (11 digits)", 400);
         private readonly TextBox _email = UiKit.TextBox("Email address", 400);
         private readonly TextBox _address = UiKit.TextBox("Address", 400);
-        private readonly NumericUpDown _numCreditLimit = UiKit.Number(0, 100000000m, 2, 190, 1000m);
+        private readonly NumericUpDown _numCreditLimit = UiKit.Number(0, 100000000m, 2, 190, 50000m);
         private readonly NumericUpDown _numTermsDays = UiKit.Number(0, 365, 0, 190);
         private readonly CheckBox _chkCreditHold = new() { Text = "Credit Hold (block credit POS/AR orders)", Checked = false, ForeColor = Theme.Warning, AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         private readonly Button _save;
@@ -25,17 +25,17 @@ namespace Polarity.Ui
             _code.ReadOnly = true;
             _code.TabStop = false;
             _code.Text = editing?.CustomerCode ?? "Auto-generated (CUS-XXXX)";
-            _numCreditLimit.Value = 0m;
+            _numCreditLimit.Value = 50000m;
             _numTermsDays.Value = 30;
 
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(UiKit.Field("Customer Code (Auto)", _code, 400));
-            stack.Controls.Add(UiKit.Field("Customer Name *", _name, 400));
+            stack.Controls.Add(UiKit.Field("Customer Full Name *", _name, 400));
             stack.Controls.Add(UiKit.Field("Contact Number", _phone, 400));
             stack.Controls.Add(UiKit.Field("Email Address", _email, 400));
             stack.Controls.Add(UiKit.Field("Address", _address, 400));
 
-            var finRow = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var finRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
             finRow.Controls.Add(UiKit.Field("Credit Limit (₱, 0 = none)", _numCreditLimit, 190));
             finRow.Controls.Add(UiKit.Field("Payment Terms (Days)", _numTermsDays, 190));
             stack.Controls.Add(finRow);
@@ -61,7 +61,12 @@ namespace Polarity.Ui
         {
             if (string.IsNullOrWhiteSpace(_name.Text))
             {
-                Dialogs.Warn(this, "Customer name is required.");
+                Dialogs.Warn(this, "Customer full name is required.");
+                return;
+            }
+            if (!UiKit.IsValidPersonName(_name.Text))
+            {
+                Dialogs.Warn(this, "Customer full name must contain letters only (numbers are not allowed).");
                 return;
             }
             if (!UiKit.IsValidContact(_phone.Text))

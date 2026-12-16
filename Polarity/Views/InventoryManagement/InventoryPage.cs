@@ -84,7 +84,7 @@ namespace Polarity.Ui
             _grid.Columns.Add("ProductName", "Product Name");
             _grid.Columns.Add("Category", "Category");
             _grid.Columns.Add("Quantity", "On Hand");
-            _grid.Columns.Add("ReorderLevel", "Reorder");
+            _grid.Columns.Add("ReorderLevel", "Low Stock Threshold");
             _grid.Columns.Add("UnitPrice", "Selling Price");
             _grid.Columns.Add("Valuation", "Stock Value");
             _grid.Columns.Add("Status", "Status");
@@ -251,7 +251,7 @@ namespace Polarity.Ui
                     };
 
                 rows.Add(row);
-                tags.Add((p, qty));
+                tags.Add((p, qty, reorder));
             }
 
             _pager.SetRows(rows, tags);
@@ -265,8 +265,8 @@ namespace Polarity.Ui
         {
             if (e.RowIndex < 0) return;
             var col = _grid.Columns[e.ColumnIndex].Name;
-            if (_grid.Rows[e.RowIndex].Tag is not ValueTuple<Product, decimal> item) return;
-            var (product, qty) = item;
+            if (_grid.Rows[e.RowIndex].Tag is not ValueTuple<Product, decimal, decimal> item) return;
+            var (product, qty, reorder) = item;
 
             if (col == "Edit")
             {
@@ -274,7 +274,7 @@ namespace Polarity.Ui
             }
             else if (col == "Adjust")
             {
-                using var dlg = new StockAdjustDialog(product, qty);
+                using var dlg = new StockAdjustDialog(product, qty, reorder);
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                     await LoadAsync();
             }

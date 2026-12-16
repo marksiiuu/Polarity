@@ -34,7 +34,9 @@ namespace Polarity.api.Controllers
         string Status,
         DateTime RenewalDate,
         int MaxUsers,
-        string? Notes);
+        string? Notes,
+        bool? CompanyIsActive = null,
+        string[]? EnabledModuleKeys = null);
 
     [ApiController]
     [Route("admin")]
@@ -164,11 +166,14 @@ namespace Polarity.api.Controllers
             {
                 if (!req.AdminEmail.Trim().EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
                     throw new BusinessRuleException("Admin email must use the @polarity.com domain.");
+                string adminFullName = string.IsNullOrWhiteSpace(req.AdminFullName)
+                    ? $"{company.CompanyName} Admin"
+                    : PersonNameValidator.NormalizeOrThrow(req.AdminFullName, "Admin full name");
                 var admin = new ApplicationUser
                 {
                     UserName = req.AdminEmail.Trim(),
                     Email = req.AdminEmail.Trim(),
-                    FullName = string.IsNullOrWhiteSpace(req.AdminFullName) ? $"{company.CompanyName} Admin" : req.AdminFullName.Trim(),
+                    FullName = adminFullName,
                     CompanyId = company.CompanyId,
                     IsActive = true,
                     EmailConfirmed = true
@@ -200,16 +205,38 @@ namespace Polarity.api.Controllers
 
             var oldSnap = AuditTrailService.Snapshot(new { company.CompanyName, company.EnterpriseTier, company.IsActive });
             company.CompanyName = req.CompanyName.Trim();
+            bool planChanged = false;
             if (!string.IsNullOrWhiteSpace(req.EnterpriseTier) && SubscriptionPlans.All.Contains(req.EnterpriseTier.Trim()))
-                company.EnterpriseTier = req.EnterpriseTier.Trim();
+            {
+                string targetTier = req.EnterpriseTier.Trim();
+                planChanged = !string.Equals(company.EnterpriseTier, targetTier, StringComparison.OrdinalIgnoreCase);
+                company.EnterpriseTier = targetTier;
+            }
             company.IsActive = req.IsActive;
+
+            var sub = await _masterDb.TenantSubscriptions.FirstOrDefaultAsync(s => s.CompanyId == companyId);
+            if (sub != null)
+            {
+                if (planChanged)
+                {
+                    sub.PlanName = company.EnterpriseTier;
+                    sub.MonthlyPrice = SubscriptionPlans.GetMonthlyPrice(sub.PlanName);
+                    sub.MaxUsers = Math.Max(sub.MaxUsers, SubscriptionPlans.GetDefaultMaxUsers(sub.PlanName));
+                }
+                if (!req.IsActive && sub.Status is "Active" or "Trial" or "Past Due")
+                    sub.Status = "Suspended";
+                else if (req.IsActive && sub.Status == "Suspended")
+                    sub.Status = "Active";
+            }
 
             AuditTrailService.RecordMaster(
                 _masterDb, User.ToActor(), "Tenant Updated", "Master Admin", "Company",
                 companyId.ToString(), company.CompanyCode,
                 oldValues: oldSnap,
-                newValues: AuditTrailService.Snapshot(new { company.CompanyName, company.EnterpriseTier, company.IsActive }));
+                newValues: AuditTrailService.Snapshot(new { company.CompanyName, company.EnterpriseTier, company.IsActive, SubscriptionStatus = sub?.Status }));
             await _masterDb.SaveChangesAsync();
+            if (planChanged)
+                await _moduleService.ApplyPlanModulesAsync(companyId, company.EnterpriseTier);
             TenantDatabaseResolver.InvalidateCache(companyId);
             return Ok(company);
         }
@@ -221,16 +248,23 @@ namespace Polarity.api.Controllers
             await _moduleService.EnsureSeededAsync();
             var companies = await _masterDb.Companies.AsNoTracking().ToDictionaryAsync(c => c.CompanyId);
             var subs = await _masterDb.TenantSubscriptions.AsNoTracking().OrderBy(s => s.CompanyId).ToListAsync();
+            var modRows = await _masterDb.TenantModules.AsNoTracking()
+                .Where(m => m.IsEnabled)
+                .ToListAsync();
+            var modMap = modRows.GroupBy(m => m.CompanyId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.ModuleKey).ToArray());
 
             return Ok(subs.Select(s =>
             {
                 companies.TryGetValue(s.CompanyId, out var c);
+                var enabled = modMap.TryGetValue(s.CompanyId, out var m) ? m : Array.Empty<string>();
                 return new
                 {
                     s.TenantSubscriptionId,
                     s.CompanyId,
                     CompanyCode = c?.CompanyCode ?? "",
                     CompanyName = c?.CompanyName ?? $"Company #{s.CompanyId}",
+                    CompanyIsActive = c?.IsActive ?? false,
                     s.PlanName,
                     s.BillingCycle,
                     s.MonthlyPrice,
@@ -238,7 +272,9 @@ namespace Polarity.api.Controllers
                     s.StartDate,
                     s.RenewalDate,
                     s.MaxUsers,
-                    s.Notes
+                    s.Notes,
+                    EnabledModules = enabled,
+                    EnabledModuleCount = enabled.Length
                 };
             }));
         }
@@ -246,8 +282,14 @@ namespace Polarity.api.Controllers
         [HttpPut("subscriptions/{companyId:int}")]
         public async Task<IActionResult> UpdateSubscription(int companyId, [FromBody] UpdateSubscriptionRequest req)
         {
+            var company = await _masterDb.Companies.FindAsync(companyId)
+                ?? throw BusinessRuleException.NotFound("Tenant company not found.");
+
             var sub = await _masterDb.TenantSubscriptions.FirstOrDefaultAsync(s => s.CompanyId == companyId);
-            var oldSnap = sub != null ? AuditTrailService.Snapshot(new { sub.PlanName, sub.BillingCycle, sub.MonthlyPrice, sub.Status, sub.MaxUsers }) : null;
+            var oldModules = await _moduleService.GetEnabledModulesAsync(companyId);
+            var oldSnap = sub != null
+                ? AuditTrailService.Snapshot(new { sub.PlanName, sub.BillingCycle, sub.MonthlyPrice, sub.Status, sub.MaxUsers, CompanyIsActive = company.IsActive, ModuleCount = oldModules.Length })
+                : null;
             if (sub == null)
             {
                 sub = new TenantSubscription { CompanyId = companyId };
@@ -275,25 +317,38 @@ namespace Polarity.api.Controllers
             sub.MaxUsers = req.MaxUsers > 0 ? req.MaxUsers : SubscriptionPlans.GetDefaultMaxUsers(plan);
             sub.Notes = req.Notes?.Trim();
 
-            var company = await _masterDb.Companies.FindAsync(companyId);
-            if (company != null)
+            company.EnterpriseTier = sub.PlanName;
+            bool desiredCompanyActive = req.CompanyIsActive ?? company.IsActive;
+            if (sub.Status is "Suspended" or "Cancelled")
             {
-                company.EnterpriseTier = sub.PlanName;
-                if (sub.Status is "Suspended" or "Cancelled")
-                    company.IsActive = false;
-                else if (sub.Status is "Active" or "Trial")
-                    company.IsActive = true;
+                company.IsActive = false;
             }
+            else if (!desiredCompanyActive)
+            {
+                company.IsActive = false;
+                if (sub.Status is "Active" or "Trial")
+                    sub.Status = "Suspended";
+            }
+            else if (req.CompanyIsActive == true)
+            {
+                company.IsActive = true;
+            }
+
+            if (req.EnabledModuleKeys != null)
+                await _moduleService.SetEnabledModulesAsync(companyId, req.EnabledModuleKeys);
+            else
+                await _moduleService.ApplyPlanModulesAsync(companyId, sub.PlanName);
+
+            var newModules = await _moduleService.GetEnabledModulesAsync(companyId);
 
             AuditTrailService.RecordMaster(
                 _masterDb, User.ToActor(), "Subscription Updated", "Subscriptions", "TenantSubscription",
-                companyId.ToString(), company?.CompanyCode,
+                companyId.ToString(), company.CompanyCode,
                 oldValues: oldSnap,
-                newValues: AuditTrailService.Snapshot(new { sub.PlanName, sub.BillingCycle, sub.MonthlyPrice, sub.Status, sub.MaxUsers }),
+                newValues: AuditTrailService.Snapshot(new { sub.PlanName, sub.BillingCycle, sub.MonthlyPrice, sub.Status, sub.MaxUsers, CompanyIsActive = company.IsActive, ModuleCount = newModules.Length }),
                 reason: sub.Notes);
 
             await _masterDb.SaveChangesAsync();
-            await _moduleService.ApplyPlanModulesAsync(companyId, sub.PlanName);
             TenantDatabaseResolver.InvalidateCache(companyId);
             return Ok(sub);
         }
@@ -340,7 +395,7 @@ namespace Polarity.api.Controllers
                 };
             }).ToList();
 
-            var billable = metrics.Where(m => m.Status is "Active" or "Past Due").ToList();
+            var billable = metrics.Where(m => m.IsActive && m.Status is "Active" or "Past Due").ToList();
             decimal mrr = billable.Sum(m => m.MonthlyPrice);
             int totalUsers = metrics.Sum(m => m.UserCount);
             int totalCapacity = metrics.Sum(m => m.MaxUsers);
@@ -350,7 +405,7 @@ namespace Polarity.api.Controllers
                 {
                     PlanName = g.Key,
                     TenantCount = g.Count(),
-                    Mrr = g.Where(x => x.Status is "Active" or "Past Due").Sum(x => x.MonthlyPrice),
+                    Mrr = g.Where(x => x.IsActive && x.Status is "Active" or "Past Due").Sum(x => x.MonthlyPrice),
                     ActiveUsers = g.Sum(x => x.UserCount)
                 })
                 .OrderByDescending(p => p.Mrr)
@@ -359,9 +414,9 @@ namespace Polarity.api.Controllers
             return Ok(new MasterBiDto
             {
                 TotalTenants = metrics.Count,
-                ActiveTenants = metrics.Count(m => m.Status == "Active"),
-                TrialTenants = metrics.Count(m => m.Status == "Trial"),
-                PastDueTenants = metrics.Count(m => m.Status == "Past Due"),
+                ActiveTenants = metrics.Count(m => m.IsActive && m.Status == "Active"),
+                TrialTenants = metrics.Count(m => m.IsActive && m.Status == "Trial"),
+                PastDueTenants = metrics.Count(m => m.IsActive && m.Status == "Past Due"),
                 SuspendedOrCancelledTenants = metrics.Count(m => m.Status is "Suspended" or "Cancelled" || !m.IsActive),
                 MonthlyRecurringRevenue = mrr,
                 AnnualRunRate = mrr * 12m,

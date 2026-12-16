@@ -22,6 +22,7 @@ namespace Polarity.Ui
         {
             AddActions(
                 UiKit.Button("+ Add Employee", ButtonKind.Primary, 145, OnAdd),
+                UiKit.Button("Export PDF", ButtonKind.Secondary, 115, OnExportPdf),
                 UiKit.Button("Compensation Defaults", ButtonKind.Secondary, 185, (_, _) =>
                 {
                     using var dlg = new CompensationDefaultsDialog();
@@ -33,7 +34,7 @@ namespace Polarity.Ui
             SetCards(
                 UiKit.SummaryCard("Total Employees", out _lblTotal, out _, Theme.Info),
                 UiKit.SummaryCard("Active Staff", out _lblActive, out _, Theme.Success),
-                UiKit.SummaryCard("Inactive / On Leave", out _lblInactive, out _, Theme.Warning),
+                UiKit.SummaryCard("Separated / On Leave", out _lblInactive, out _, Theme.Warning),
                 UiKit.SummaryCard("Monthly Base Payroll", out _lblPayrollBase, out _, Theme.Gold)
             );
 
@@ -62,14 +63,13 @@ namespace Polarity.Ui
             _grid.Columns["Pos"]!.FillWeight = 102;
             _grid.Columns["Phone"]!.FillWeight = 78;
             _grid.Columns["Salary"]!.FillWeight = 74;
-            _grid.Columns["Status"]!.FillWeight = 68;
+            _grid.Columns["Status"]!.FillWeight = 78;
 
             UiKit.ColorStatusColumn(_grid, "Status");
 
             _grid.Columns.Add(UiKit.GridButton("View", "Profile", 86));
             _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 72));
-            _grid.Columns.Add(UiKit.GridButton("Separate", "Separate", 108));
-            _grid.Columns.Add(UiKit.GridButton("Toggle", "", 120));
+            _grid.Columns.Add(UiKit.GridButton("Separate", "", 112));
             _grid.CellContentClick += OnGridClick;
 
             SetContent(_grid);
@@ -123,12 +123,32 @@ namespace Polarity.Ui
             {
                 e.EmployeeCode, e.FullName, e.BranchName ?? "Head Office", e.DepartmentName ?? "—", e.Position,
                 e.ContactNumber ?? "—", Theme.Money(e.BasicSalary), e.EmploymentStatus,
-                "Profile", "Edit", e.EmploymentStatus == EmploymentStatus.Terminated ? "Separated" : "Separate",
-                e.IsActive ? "Deactivate" : "Reactivate"
+                "Profile", "Edit", e.EmploymentStatus == EmploymentStatus.Terminated ? "Separated" : "Separate"
             }).ToList(), filtered.Select(e => (object?)e).ToList());
 
             if (_employees.Count == 0) ShowEmpty("No employees yet. Click '+ Add Employee' to add one.");
             else HideState();
+        }
+
+        private void OnExportPdf(object? sender, EventArgs e)
+        {
+            try
+            {
+                ReportExport.ExportGridPdf(
+                    this,
+                    _grid,
+                    "Employee Directory Report",
+                    $"As of {DateTime.Now:yyyy-MM-dd}",
+                    null,
+                    ("Total Employees", _lblTotal.Text),
+                    ("Active Staff", _lblActive.Text),
+                    ("Separated / On Leave", _lblInactive.Text),
+                    ("Monthly Base Payroll", _lblPayrollBase.Text));
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to export employee PDF report.", ex);
+            }
         }
 
         private async void OnGridClick(object? sender, DataGridViewCellEventArgs e)
@@ -150,19 +170,11 @@ namespace Polarity.Ui
             {
                 if (emp.EmploymentStatus == EmploymentStatus.Terminated)
                 {
-                    Dialogs.Info(this, $"{emp.FullName} is already marked Terminated (archived).");
+                    Dialogs.Info(this, $"{emp.FullName} is already marked Terminated (separated).");
                     return;
                 }
                 using var dlg = new TerminateEmployeeDialog(emp);
                 if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAsync();
-            }
-            else if (col == "Toggle")
-            {
-                string verb = emp.IsActive ? "deactivate" : "reactivate";
-                if (!Dialogs.Confirm(this, $"Are you sure you want to {verb} '{emp.FullName}'?", "Confirm Status", emp.IsActive))
-                    return;
-                await _api.ToggleEmployeeActiveAsync(emp.EmployeeId);
-                await LoadAsync();
             }
         }
 

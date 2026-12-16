@@ -25,6 +25,36 @@ namespace Polarity.api.Controllers
         {
             await using var db = await _factory.CreateAsync(companyId);
             var customers = await db.Customers.AsNoTracking().OrderBy(x => x.CustomerId).ToListAsync();
+            var now = DateTime.UtcNow;
+            var openArs = await db.AccountsReceivable.AsNoTracking()
+                .Where(a => a.CustomerId != null && a.Status != BalanceStatus.Paid && a.TotalAmount > a.PaidAmount)
+                .Select(a => new
+                {
+                    CustomerId = a.CustomerId!.Value,
+                    Balance = a.TotalAmount - a.PaidAmount,
+                    IsOverdue = a.Status == BalanceStatus.Overdue || a.DueDate < now
+                })
+                .ToListAsync();
+
+            var arLookup = openArs
+                .GroupBy(x => x.CustomerId)
+                .ToDictionary(g => g.Key, g => new
+                {
+                    OpenBalance = g.Sum(x => x.Balance),
+                    OverdueBalance = g.Where(x => x.IsOverdue).Sum(x => x.Balance),
+                    OverdueCount = g.Count(x => x.IsOverdue)
+                });
+
+            foreach (var c in customers)
+            {
+                if (arLookup.TryGetValue(c.CustomerId, out var ar))
+                {
+                    c.OpenArBalance = ar.OpenBalance;
+                    c.OverdueArBalance = ar.OverdueBalance;
+                    c.OverdueArCount = ar.OverdueCount;
+                }
+            }
+
             return Ok(customers);
         }
 
@@ -32,15 +62,17 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.AnyRole)]
         public async Task<IActionResult> CreateCustomer(int companyId, [FromBody] Customer customer)
         {
-            if (string.IsNullOrWhiteSpace(customer.CustomerName))
-                throw new BusinessRuleException("Customer name is required.");
+            customer.CustomerName = PersonNameValidator.NormalizeOrThrow(customer.CustomerName, "Customer full name");
+            if (customer.CreditLimit < 0 || customer.PaymentTermsDays < 0)
+                throw new BusinessRuleException("Credit limit and payment terms cannot be negative.");
             customer.ContactNumber = ContactValidator.NormalizeOrThrow(customer.ContactNumber);
+            customer.CreditLimit = Math.Round(customer.CreditLimit, 2);
+            customer.PaymentTermsDays = customer.PaymentTermsDays > 0 ? customer.PaymentTermsDays : 30;
 
             await using var db = await _factory.CreateAsync(companyId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             customer.CustomerId = 0;
             customer.CustomerCode = await CodeGeneratorService.NextCodeAsync(db, "Customer", "CUS");
-            customer.CustomerName = customer.CustomerName.Trim();
             customer.EmailAddress = customer.EmailAddress?.Trim();
             customer.Address = customer.Address?.Trim();
             customer.IsActive = true;
@@ -57,8 +89,7 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.ManagerOrAbove)]
         public async Task<IActionResult> UpdateCustomer(int companyId, int customerId, [FromBody] Customer update)
         {
-            if (string.IsNullOrWhiteSpace(update.CustomerName))
-                throw new BusinessRuleException("Customer name is required.");
+            string cleanName = PersonNameValidator.NormalizeOrThrow(update.CustomerName, "Customer full name");
             if (update.CreditLimit < 0 || update.PaymentTermsDays < 0)
                 throw new BusinessRuleException("Credit limit and payment terms cannot be negative.");
 
@@ -67,7 +98,7 @@ namespace Polarity.api.Controllers
                 ?? throw BusinessRuleException.NotFound("Customer not found.");
 
             var oldSnap = AuditTrailService.Snapshot(new { entity.CustomerName, entity.ContactNumber, entity.EmailAddress, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive });
-            entity.CustomerName = update.CustomerName.Trim();
+            entity.CustomerName = cleanName;
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
             entity.EmailAddress = update.EmailAddress?.Trim();
             entity.Address = update.Address?.Trim();

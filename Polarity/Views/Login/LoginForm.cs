@@ -497,6 +497,10 @@ namespace Polarity
                     Dialogs.Info(this, "Password updated successfully.");
                     DialogResult = DialogResult.OK;
                 }
+                catch (Exception ex)
+                {
+                    Dialogs.Error(this, "Unable to update password.", ex);
+                }
                 finally { _save.Enabled = true; }
             }
         }

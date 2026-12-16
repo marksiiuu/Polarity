@@ -11,40 +11,63 @@ namespace Polarity.Ui
         private readonly CatalogApiService _catalog = new();
         private readonly Product _product;
         private readonly decimal _currentQty;
+        private readonly decimal _currentReorder;
         private readonly RadioButton _rbAdd;
         private readonly RadioButton _rbRemove;
+        private readonly RadioButton _rbThresholdOnly;
         private readonly NumericUpDown _numQty;
+        private readonly NumericUpDown _numReorder;
         private readonly TextBox _txtReason;
         private readonly Button _btnSave;
 
-        public StockAdjustDialog(Product product, decimal currentQty)
-            : base($"Adjust Stock — {product.ProductName}", 480, 350)
+        public StockAdjustDialog(Product product, decimal currentQty, decimal currentReorder = 0m)
+            : base($"Adjust Stock & Threshold — {product.ProductName}", 500, 420)
         {
             _product = product;
             _currentQty = currentQty;
+            _currentReorder = currentReorder;
 
-            var lblCurrent = UiKit.Label($"Current stock: {currentQty:0.##}   (SKU: {product.ProductCode})", 10, Theme.Muted);
+            var lblCurrent = UiKit.Label($"On Hand: {currentQty:0.##}   •   Current Threshold: {currentReorder:0.##}   •   SKU: {product.ProductCode}", 9.5f, Theme.Muted);
             lblCurrent.Location = new Point(22, 6);
 
-            _rbAdd = new RadioButton { Text = "Stock In (+)", Checked = true, ForeColor = Theme.Success, Font = Theme.BodyBold, AutoSize = true, Location = new Point(22, 40) };
-            _rbRemove = new RadioButton { Text = "Stock Out (-)", ForeColor = Theme.Danger, Font = Theme.BodyBold, AutoSize = true, Location = new Point(160, 40) };
+            _rbAdd = new RadioButton { Text = "Stock In (+)", Checked = true, ForeColor = Theme.Success, Font = Theme.BodyBold, AutoSize = true, Location = new Point(22, 38) };
+            _rbRemove = new RadioButton { Text = "Stock Out (-)", ForeColor = Theme.Danger, Font = Theme.BodyBold, AutoSize = true, Location = new Point(145, 38) };
+            _rbThresholdOnly = new RadioButton { Text = "Threshold Only", ForeColor = Theme.Gold, Font = Theme.BodyBold, AutoSize = true, Location = new Point(275, 38) };
 
-            _numQty = UiKit.Number(0.01m, 1_000_000m, 2, 420);
+            _numQty = UiKit.Number(0m, 1_000_000m, 2, 200);
             _numQty.Value = 1;
-            var fQty = UiKit.Field("Quantity", _numQty, 420);
-            fQty.Location = new Point(22, 76);
+            var fQty = UiKit.Field("Quantity Change", _numQty, 200);
+            fQty.Location = new Point(22, 72);
 
-            _txtReason = UiKit.TextBox("e.g. Physical count correction, damaged item", 420);
-            var fReason = UiKit.Field("Reason (required)", _txtReason, 420);
+            _numReorder = UiKit.Number(0m, 1_000_000m, 2, 200);
+            _numReorder.Value = Math.Clamp(currentReorder, 0m, 1_000_000m);
+            var fReorder = UiKit.Field("Low Stock Threshold (Reorder Level)", _numReorder, 220);
+            fReorder.Location = new Point(236, 72);
+
+            void SyncQtyMode()
+            {
+                bool threshOnly = _rbThresholdOnly.Checked;
+                _numQty.Enabled = !threshOnly;
+                if (threshOnly) _numQty.Value = 0m;
+                else if (_numQty.Value == 0m) _numQty.Value = 1m;
+            }
+            _rbAdd.CheckedChanged += (_, _) => SyncQtyMode();
+            _rbRemove.CheckedChanged += (_, _) => SyncQtyMode();
+            _rbThresholdOnly.CheckedChanged += (_, _) => SyncQtyMode();
+
+            _txtReason = UiKit.TextBox("e.g. Physical count correction, low stock threshold update", 435);
+            var fReason = UiKit.Field("Reason (required)", _txtReason, 435);
             fReason.Location = new Point(22, 148);
 
             Body.Controls.Add(lblCurrent);
             Body.Controls.Add(_rbAdd);
             Body.Controls.Add(_rbRemove);
+            Body.Controls.Add(_rbThresholdOnly);
             Body.Controls.Add(fQty);
+            Body.Controls.Add(fReorder);
             Body.Controls.Add(fReason);
 
-            _btnSave = AddFooterButton("Apply Adjustment", ButtonKind.Primary, OnSave, 150);
+            _btnSave = AddFooterButton("Apply Adjustment", ButtonKind.Primary, OnSave, 160);
             AddFooterButton("Cancel", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
         }
 
@@ -52,35 +75,51 @@ namespace Polarity.Ui
         {
             if (string.IsNullOrWhiteSpace(_txtReason.Text))
             {
-                Dialogs.Warn(this, "Please enter a reason for this stock adjustment.");
+                Dialogs.Warn(this, "Please enter a reason for this stock / threshold adjustment.");
                 return;
             }
 
-            if (!UiKit.TryCommitNumber(_numQty, "Quantity", out decimal qty, this))
+            if (!UiKit.TryCommitNumber(_numReorder, "Low Stock Threshold", out decimal reorder, this))
                 return;
 
-            if (_rbRemove.Checked && _currentQty <= 0m)
+            decimal delta = 0m;
+            if (!_rbThresholdOnly.Checked)
             {
-                Dialogs.Warn(this, $"Cannot remove stock for '{_product.ProductName}' because current stock on hand is 0.");
-                return;
+                if (!UiKit.TryCommitNumber(_numQty, "Quantity", out decimal qty, this))
+                    return;
+                if (qty <= 0m)
+                {
+                    Dialogs.Warn(this, "Quantity must be greater than 0, or choose 'Threshold Only'.");
+                    return;
+                }
+                if (_rbRemove.Checked && _currentQty <= 0m)
+                {
+                    Dialogs.Warn(this, $"Cannot remove stock for '{_product.ProductName}' because current stock on hand is 0.");
+                    return;
+                }
+                delta = _rbAdd.Checked ? qty : -qty;
+                if (_currentQty + delta < 0m)
+                {
+                    Dialogs.Warn(this, $"Cannot remove {qty:0.##} unit(s) of '{_product.ProductName}'; only {_currentQty:0.##} on hand.");
+                    return;
+                }
             }
-
-            decimal delta = _rbAdd.Checked ? qty : -qty;
-            if (_currentQty + delta < 0m)
+            else if (reorder == _currentReorder)
             {
-                Dialogs.Warn(this, $"Cannot remove {qty:0.##} unit(s) of '{_product.ProductName}'; only {_currentQty:0.##} on hand.");
+                Dialogs.Warn(this, "Change the Low Stock Threshold value or choose Stock In / Stock Out.");
                 return;
             }
 
             _btnSave.Enabled = false;
             try
             {
-                await _catalog.AdjustStockAsync(_product.ProductId, delta, _txtReason.Text.Trim(), Session.ActiveBranchId);
+                decimal? updatedReorder = reorder != _currentReorder || _rbThresholdOnly.Checked ? reorder : null;
+                await _catalog.AdjustStockAsync(_product.ProductId, delta, _txtReason.Text.Trim(), Session.ActiveBranchId, updatedReorder);
                 DialogResult = DialogResult.OK;
             }
             catch (Exception ex)
             {
-                Dialogs.Error(this, "Unable to adjust stock.", ex);
+                Dialogs.Error(this, "Unable to adjust stock or threshold.", ex);
             }
             finally
             {

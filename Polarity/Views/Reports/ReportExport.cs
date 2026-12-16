@@ -9,129 +9,9 @@ namespace Polarity.Ui
 {
     public static class ReportExport
     {
-        public static void ExportCsv(string path, ReportDataDto report)
+        public static ReportDataDto FromGrid(
+            DataGridView grid, string reportTitle, params (string Label, string Value)[] summaryCards)
         {
-            var sb = new StringBuilder();
-            if (report.ExecutiveSummary is { } ex)
-            {
-                sb.AppendLine($"Report,{CsvEscape(report.Title)}");
-                sb.AppendLine($"Income,{ex.Income:0.00}");
-                if (ex.IncludeFinancials)
-                {
-                    sb.AppendLine($"Expenses,{ex.Expenses:0.00}");
-                    sb.AppendLine($"Summary,{CsvEscape(ex.QuickSummaryText)}");
-                    sb.AppendLine($"Profit,{ex.Profit:0.00}");
-                }
-                else
-                {
-                    sb.AppendLine($"Summary,{CsvEscape(ex.QuickSummaryText)}");
-                }
-                sb.AppendLine();
-            }
-            sb.AppendLine(string.Join(",", report.Columns.Select(c => CsvEscape(c.Header))));
-            foreach (var row in report.Rows)
-            {
-                sb.AppendLine(string.Join(",", report.Columns.Select(c =>
-                    CsvEscape(row.TryGetValue(c.Key, out var v) ? v : ""))));
-            }
-            // UTF-8 with BOM so Excel opens currency symbols (₱) cleanly
-            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
-        }
-
-        private static string CsvEscape(string val)
-        {
-            val = val.Replace("\"", "\"\"");
-            return val.Contains(',') || val.Contains('"') || val.Contains('\n') ? $"\"{val}\"" : val;
-        }
-
-        /// <summary>
-        /// Writes a Landscape Letter PDF report containing Company Name, Branch, Title, Period, Generated Date/By,
-        /// Financial Summary KPIs, Tabular Data, Totals, and optional Approval info.
-        /// </summary>
-        public static void ExportPdf(
-            string path, ReportDataDto report, string dateRangeLabel, string? approvalInfo = null)
-        {
-            string companyName = Session.IsSignedIn
-                ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName) ? Session.Current.CompanyName! : $"Company #{Session.Current.CompanyId}")
-                : "Polarity ERP";
-            string branchLabel = Session.IsSignedIn
-                ? (Session.ActiveBranchName ?? Session.Current.Branch ?? "All Branches (Consolidated)")
-                : "Main";
-            string generatedBy = Session.IsSignedIn
-                ? $"{Session.Current.FullName} ({Session.PrimaryRole})"
-                : "System";
-
-            const int maxLineChars = 132;
-            var lines = new List<string>
-            {
-                $"POLARITY ERP   |   {companyName.ToUpperInvariant()}   |   Branch: {branchLabel}",
-                $"REPORT: {report.Title}",
-                $"Period: {dateRangeLabel}   |   Generated: {DateTime.Now:yyyy-MM-dd HH:mm}   |   By: {generatedBy}",
-                new string('=', maxLineChars)
-            };
-
-            if (report.ExecutiveSummary is { } ex)
-            {
-                lines.Add("EXECUTIVE SUMMARY (INCOME  ->  EXPENSES  ->  SUMMARY  ->  PROFIT)");
-                lines.Add($"  INCOME        : PHP {ex.Income:#,##0.00}");
-                if (ex.IncludeFinancials)
-                    lines.Add($"  EXPENSES      : PHP {ex.Expenses:#,##0.00}");
-                string sumClean = ex.QuickSummaryText.Replace("₱", "PHP ");
-                if (sumClean.Length <= 112)
-                    lines.Add($"  DATA SUMMARY  : {sumClean}");
-                else
-                {
-                    lines.Add($"  DATA SUMMARY  : {sumClean[..112]}");
-                    lines.Add($"                  {sumClean[112..]}");
-                }
-                if (ex.IncludeFinancials)
-                    lines.Add($"  PROFIT        : PHP {ex.Profit:#,##0.00}");
-                lines.Add(new string('-', maxLineChars));
-            }
-
-            if (report.Cards.Count > 0)
-            {
-                lines.Add("REPORT METRICS: " + string.Join("   |   ", report.Cards.Select(c => $"{c.Label}: {c.Value.Replace("₱", "PHP ")}")));
-                lines.Add(new string('-', maxLineChars));
-            }
-
-            if (!string.IsNullOrWhiteSpace(approvalInfo))
-            {
-                lines.Add($"APPROVAL / WORKFLOW: {approvalInfo.Replace("₱", "PHP ")}");
-                lines.Add(new string('-', maxLineChars));
-            }
-
-            int colCount = Math.Max(1, report.Columns.Count);
-            int colW = Math.Max(11, maxLineChars / colCount);
-            string Fit(string s, int w)
-            {
-                s = (s ?? "").Replace("₱", "PHP ").Replace("\r", " ").Replace("\n", " ");
-                return s.Length > w - 1 ? s[..(w - 2)] + ".." : s.PadRight(w);
-            }
-
-            lines.Add(string.Concat(report.Columns.Select(c => Fit(c.Header, colW))));
-            lines.Add(new string('-', maxLineChars));
-            foreach (var r in report.Rows)
-            {
-                lines.Add(string.Concat(report.Columns.Select(c =>
-                    Fit(r.TryGetValue(c.Key, out var v) ? v : "", colW))));
-            }
-            lines.Add(new string('=', maxLineChars));
-            lines.Add($"Total Records Exported: {report.Rows.Count:#,##0}   |   Polarity ERP Verified Export");
-
-            WriteSimplePdf(path, lines, landscape: true);
-        }
-
-        public static void ExportGridPdf(
-            IWin32Window owner, DataGridView grid, string reportTitle, string periodLabel,
-            string? approvalInfo = null, params (string Label, string Value)[] summaryCards)
-        {
-            if (grid.Columns.Count == 0)
-            {
-                Dialogs.Warn(owner, "No data table loaded to export.");
-                return;
-            }
-
             var report = new ReportDataDto { Title = reportTitle };
             foreach (var (lbl, val) in summaryCards)
                 report.Cards.Add(new ReportSummaryCardDto { Label = lbl, Value = val });
@@ -151,6 +31,136 @@ namespace Polarity.Ui
                     dict[c.Name] = row.Cells[c.Index].Value?.ToString() ?? "";
                 report.Rows.Add(dict);
             }
+            return report;
+        }
+
+        private static string NormalizePdfText(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            var sb = new StringBuilder(value.Length);
+            string s = value
+                .Replace("₱", "PHP ")
+                .Replace("\r", " ")
+                .Replace("\n", " ")
+                .Replace('—', '-')
+                .Replace('–', '-')
+                .Replace('•', '*')
+                .Replace('→', '>')
+                .Replace('’', '\'')
+                .Replace('‘', '\'')
+                .Replace('“', '"')
+                .Replace('”', '"');
+            foreach (char ch in s)
+                sb.Append(ch >= 32 && ch <= 126 ? ch : '?');
+            return sb.ToString();
+        }
+
+        private static IEnumerable<string> WrapLine(string text, int maxWidth, string indent = "")
+        {
+            text = NormalizePdfText(text);
+            if (text.Length <= maxWidth)
+            {
+                yield return text;
+                yield break;
+            }
+            int pos = 0;
+            bool first = true;
+            while (pos < text.Length)
+            {
+                int limit = first ? maxWidth : Math.Max(20, maxWidth - indent.Length);
+                int len = Math.Min(limit, text.Length - pos);
+                yield return (first ? "" : indent) + text.Substring(pos, len);
+                pos += len;
+                first = false;
+            }
+        }
+
+        /// <summary>
+        /// Writes a Landscape Letter PDF report containing Company Name, Branch, Title, Period, Prepared By,
+        /// Financial Summary KPIs, Tabular Data, Totals, and optional Approval info.
+        /// </summary>
+        public static void ExportPdf(
+            string path, ReportDataDto report, string dateRangeLabel, string? approvalInfo = null)
+        {
+            string companyName = Session.IsSignedIn
+                ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName) ? Session.Current.CompanyName! : $"Company #{Session.Current.CompanyId}")
+                : "Polarity ERP";
+            string branchLabel = Session.IsSignedIn
+                ? (Session.ActiveBranchName ?? Session.Current.Branch ?? "All Branches (Consolidated)")
+                : "Main";
+            string preparedBy = Session.IsSignedIn
+                ? $"{Session.Current.FullName} ({Session.PrimaryRole})"
+                : "System";
+
+            int colCount = Math.Max(1, report.Columns.Count);
+            int maxLineChars = colCount >= 10 ? 156 : 132;
+            var lines = new List<string>
+            {
+                NormalizePdfText($"POLARITY ERP   |   {companyName.ToUpperInvariant()}   |   Branch: {branchLabel}"),
+                NormalizePdfText($"REPORT: {report.Title}"),
+                NormalizePdfText($"Period: {dateRangeLabel}   |   Generated: {DateTime.Now:yyyy-MM-dd HH:mm}   |   Prepared By: {preparedBy}"),
+                new string('=', maxLineChars)
+            };
+
+            if (report.ExecutiveSummary is { } ex)
+            {
+                lines.Add("EXECUTIVE SUMMARY (INCOME -> EXPENSES -> SUMMARY -> PROFIT)");
+                lines.Add($"  INCOME        : PHP {ex.Income:#,##0.00}");
+                if (ex.IncludeFinancials)
+                    lines.Add($"  EXPENSES      : PHP {ex.Expenses:#,##0.00}");
+                foreach (var w in WrapLine($"  DATA SUMMARY  : {ex.QuickSummaryText}", maxLineChars, "                  "))
+                    lines.Add(w);
+                if (ex.IncludeFinancials)
+                    lines.Add($"  PROFIT        : PHP {ex.Profit:#,##0.00}");
+                lines.Add(new string('-', maxLineChars));
+            }
+
+            if (report.Cards.Count > 0)
+            {
+                string metrics = "REPORT METRICS: " + string.Join("   |   ", report.Cards.Select(c => $"{c.Label}: {c.Value}"));
+                foreach (var w in WrapLine(metrics, maxLineChars, "                "))
+                    lines.Add(w);
+                lines.Add(new string('-', maxLineChars));
+            }
+
+            if (!string.IsNullOrWhiteSpace(approvalInfo))
+            {
+                foreach (var w in WrapLine($"APPROVAL / WORKFLOW: {approvalInfo}", maxLineChars, "                     "))
+                    lines.Add(w);
+                lines.Add(new string('-', maxLineChars));
+            }
+
+            int colW = Math.Max(10, maxLineChars / colCount);
+            string Fit(string s, int w)
+            {
+                s = NormalizePdfText(s);
+                return s.Length > w - 1 ? s[..(w - 2)] + ".." : s.PadRight(w);
+            }
+
+            lines.Add(string.Concat(report.Columns.Select(c => Fit(c.Header, colW))));
+            lines.Add(new string('-', maxLineChars));
+            foreach (var r in report.Rows)
+            {
+                lines.Add(string.Concat(report.Columns.Select(c =>
+                    Fit(r.TryGetValue(c.Key, out var v) ? v : "", colW))));
+            }
+            lines.Add(new string('=', maxLineChars));
+            lines.Add($"Total Records Exported: {report.Rows.Count:#,##0}   |   Prepared By: {NormalizePdfText(preparedBy)}   |   Polarity ERP");
+
+            WriteSimplePdf(path, lines, landscape: true, fontSize: colCount >= 10 ? 6.4f : 7.5f);
+        }
+
+        public static void ExportGridPdf(
+            IWin32Window owner, DataGridView grid, string reportTitle, string periodLabel,
+            string? approvalInfo = null, params (string Label, string Value)[] summaryCards)
+        {
+            if (grid.Columns.Count == 0)
+            {
+                Dialogs.Warn(owner, "No data table loaded to export.");
+                return;
+            }
+
+            var report = FromGrid(grid, reportTitle, summaryCards);
 
             using var sfd = new SaveFileDialog
             {
@@ -163,15 +173,18 @@ namespace Polarity.Ui
             Dialogs.Info(owner, $"PDF exported cleanly to:\n{sfd.FileName}");
         }
 
-        private static string SanitizeFileName(string name)
+        internal static string SanitizeFileName(string name)
         {
-            foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
-            return name.Replace(" ", "_");
+            var safe = string.IsNullOrWhiteSpace(name) ? "Report" : name;
+            foreach (char ch in Path.GetInvalidFileNameChars()) safe = safe.Replace(ch, '_');
+            safe = safe.Replace(" ", "_").Replace("/", "_").Replace("\\", "_");
+            while (safe.Contains("__")) safe = safe.Replace("__", "_");
+            return safe.Trim('_');
         }
 
-        private static void WriteSimplePdf(string path, List<string> allLines, bool landscape = true)
+        private static void WriteSimplePdf(string path, List<string> allLines, bool landscape = true, float fontSize = 7.5f)
         {
-            int linesPerPage = landscape ? 44 : 54;
+            int linesPerPage = landscape ? (fontSize < 7f ? 48 : 44) : 54;
             var pages = new List<List<string>>();
             for (int i = 0; i < allLines.Count; i += linesPerPage)
                 pages.Add(allLines.Skip(i).Take(linesPerPage).ToList());
@@ -199,9 +212,9 @@ namespace Polarity.Ui
 
                 var stream = new StringBuilder();
                 stream.AppendLine("BT");
-                stream.AppendLine("/F1 7.5 Tf");
+                stream.AppendLine($"/F1 {fontSize:0.#} Tf");
                 stream.AppendLine($"30 {topY} Td");
-                stream.AppendLine("12 TL");
+                stream.AppendLine($"{(fontSize < 7f ? 10 : 12)} TL");
                 foreach (var line in pages[i])
                     stream.AppendLine($"({PdfEsc(line)}) Tj T*");
                 stream.AppendLine("ET");
@@ -242,8 +255,15 @@ namespace Polarity.Ui
                 using var brush = new SolidBrush(Color.Black);
                 using var pen = new Pen(Color.Gray, 1);
 
-                g.DrawString($"POLARITY ERP — {report.Title}", fTitle, brush, x, y); y += 26;
-                g.DrawString($"Period: {dateRangeLabel}   |   Printed: {DateTime.Now:yyyy-MM-dd HH:mm}", fReg, brush, x, y); y += 20;
+                string companyName = Session.IsSignedIn
+                    ? (!string.IsNullOrWhiteSpace(Session.Current.CompanyName) ? Session.Current.CompanyName! : $"Company #{Session.Current.CompanyId}")
+                    : "Polarity ERP";
+                string preparedBy = Session.IsSignedIn
+                    ? $"{Session.Current.FullName} ({Session.PrimaryRole})"
+                    : "System";
+
+                g.DrawString($"POLARITY ERP — {companyName} — {report.Title}", fTitle, brush, x, y); y += 26;
+                g.DrawString($"Period: {dateRangeLabel}   |   Printed: {DateTime.Now:yyyy-MM-dd HH:mm}   |   Prepared By: {preparedBy}", fReg, brush, x, y); y += 20;
 
                 if (rowIdx == 0 && report.ExecutiveSummary is { } ex)
                 {

@@ -169,7 +169,8 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.AdminOrAbove)]
         public async Task<IActionResult> CreateUser([FromBody] CreateUserRequest req)
         {
-            if (string.IsNullOrWhiteSpace(req.FullName) || string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
+            string fullNameClean = PersonNameValidator.NormalizeOrThrow(req.FullName, "Full name");
+            if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
                 throw new BusinessRuleException("Full name, email, and password are required.");
             if (!req.Email.Trim().EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
                 throw new BusinessRuleException("User email must use the @polarity.com domain.");
@@ -230,7 +231,7 @@ namespace Polarity.api.Controllers
             {
                 UserName = req.Email.Trim(),
                 Email = req.Email.Trim(),
-                FullName = req.FullName.Trim(),
+                FullName = fullNameClean,
                 CompanyId = companyId,
                 EmployeeId = req.EmployeeId,
                 MustChangePassword = true,
@@ -281,8 +282,7 @@ namespace Polarity.api.Controllers
         [Authorize(Policy = Policies.AdminOrAbove)]
         public async Task<IActionResult> UpdateUser(string userId, [FromBody] UpdateUserRequest req)
         {
-            if (string.IsNullOrWhiteSpace(req.FullName))
-                throw new BusinessRuleException("Full name is required.");
+            string fullNameClean = PersonNameValidator.NormalizeOrThrow(req.FullName, "Full name");
 
             var user = await _userManager.FindByIdAsync(userId)
                 ?? throw BusinessRuleException.NotFound("User not found.");
@@ -309,7 +309,7 @@ namespace Polarity.api.Controllers
                 throw new BusinessRuleException("You cannot deactivate your own active account.");
 
             var oldSnap = AuditTrailService.Snapshot(new { user.FullName, user.IsActive, Roles = currentRoles });
-            user.FullName = req.FullName.Trim();
+            user.FullName = fullNameClean;
             user.IsActive = req.IsActive;
             if (isSuperAdmin) user.CompanyId = req.CompanyId;
 

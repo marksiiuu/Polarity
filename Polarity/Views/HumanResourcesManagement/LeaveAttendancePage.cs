@@ -21,11 +21,18 @@ namespace Polarity.Ui
         private List<AttendanceRecord> _attendance = new();
         private List<Employee> _employees = new();
 
+        internal static string FormatLeaveDates(DateTime start, DateTime end) =>
+            start.Date == end.Date
+                ? $"{start:MMM dd, yyyy}"
+                : start.Year == end.Year && start.Month == end.Month
+                    ? $"{start:MMM dd} – {end:dd, yyyy}"
+                    : $"{start:MMM dd} – {end:MMM dd, yyyy}";
+
         public LeaveAttendancePage()
             : base("Leave & Attendance", "Manage employee leave requests, approvals, and daily attendance logs.")
         {
             AddActions(
-                UiKit.Button("+ Request Leave", ButtonKind.Primary, 145, OnRequestLeave),
+                UiKit.Button("+ Leave", ButtonKind.Primary, 120, OnRequestLeave),
                 UiKit.Button("+ Log Attendance", ButtonKind.Secondary, 145, OnLogAttendance),
                 UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
             );
@@ -42,8 +49,8 @@ namespace Polarity.Ui
             _cboView.SelectedIndex = 0;
             _cboView.SelectedIndexChanged += (_, _) => SwitchView();
 
-            _cboStatus = UiKit.Combo(140);
-            _cboStatus.Items.AddRange(new object[] { "All Statuses", LeaveStatus.Pending, LeaveStatus.Approved, LeaveStatus.Rejected });
+            _cboStatus = UiKit.Combo(165);
+            _cboStatus.Items.AddRange(new object[] { "All Statuses", LeaveStatus.Pending, LeaveStatus.Approved, LeaveStatus.Rejected, LeaveStatus.Returned });
             _cboStatus.SelectedIndex = 0;
             _cboStatus.SelectedIndexChanged += (_, _) => ApplyFilter();
 
@@ -67,7 +74,10 @@ namespace Polarity.Ui
             _dtFrom.ValueChanged += async (_, _) => { if (_cboView.SelectedIndex == 1) await LoadAsync(); };
             _dtTo.ValueChanged += async (_, _) => { if (_cboView.SelectedIndex == 1) await LoadAsync(); };
 
-            AddFilters(_cboView, _cboStatus, _txtSearch, _dtFrom, _dtTo);
+            AddFilters(
+                _cboView, _cboStatus, _txtSearch,
+                UiKit.FilterLabel("From:", _dtFrom), _dtFrom,
+                UiKit.FilterLabel("To:", _dtTo), _dtTo);
 
             _leaveGrid = UiKit.Grid();
             _leaveGrid.Columns.Add("Employee", "Employee");
@@ -77,10 +87,10 @@ namespace Polarity.Ui
             _leaveGrid.Columns.Add("Days", "Days");
             _leaveGrid.Columns.Add("Reason", "Reason");
             _leaveGrid.Columns.Add("Status", "Status");
-            var btnApprove = UiKit.GridButton("Approve", "Approve", 88);
+            var btnApprove = UiKit.GridButton("Approve", "", 88);
             btnApprove.DefaultCellStyle.ForeColor = Theme.Success;
             btnApprove.DefaultCellStyle.SelectionForeColor = Theme.Success;
-            var btnReject = UiKit.GridButton("Reject", "Reject", 80);
+            var btnReject = UiKit.GridButton("Reject", "", 80);
             btnReject.DefaultCellStyle.ForeColor = Theme.Danger;
             btnReject.DefaultCellStyle.SelectionForeColor = Theme.Danger;
             _leaveGrid.Columns.Add(btnApprove);
@@ -177,12 +187,12 @@ namespace Polarity.Ui
                 l.EmployeeName,
                 l.DepartmentName ?? "—",
                 l.LeaveType,
-                $"{l.StartDate:MMM dd} – {l.EndDate:MMM dd, yyyy}",
+                FormatLeaveDates(l.StartDate, l.EndDate),
                 l.DaysCount.ToString("0.#"),
                 l.Reason,
                 l.Status,
-                l.Status == LeaveStatus.Pending ? "Approve" : "—",
-                l.Status == LeaveStatus.Pending ? "Reject" : "—"
+                (l.Status == LeaveStatus.Pending || l.Status == LeaveStatus.Returned) ? "Approve" : "—",
+                (l.Status == LeaveStatus.Pending || l.Status == LeaveStatus.Returned) ? "Reject" : "—"
             }).ToList();
             _leavePager.SetRows(leaveRows, filteredLeaves.Select(l => (object?)l).ToList());
 
@@ -209,7 +219,7 @@ namespace Polarity.Ui
         private async void OnLeaveGridClick(object? sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0 || _leaveGrid.Rows[e.RowIndex].Tag is not LeaveRequest leave) return;
-            if (leave.Status != LeaveStatus.Pending) return;
+            if (leave.Status != LeaveStatus.Pending && leave.Status != LeaveStatus.Returned) return;
 
             string col = _leaveGrid.Columns[e.ColumnIndex].Name;
             try
@@ -345,7 +355,12 @@ namespace Polarity.Ui
             if (_cboEmp.SelectedItem is not EmpItem emp) return;
             if (_dtEnd.Value.Date < _dtStart.Value.Date)
             {
-                Dialogs.Error(this, "End date cannot be earlier than start date.");
+                Dialogs.Warn(this, "End date cannot be earlier than start date.");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_txtReason.Text))
+            {
+                Dialogs.Warn(this, "Please provide a reason for this leave request.");
                 return;
             }
             _btnSave.Enabled = false;
@@ -453,8 +468,16 @@ namespace Polarity.Ui
         private async void OnSave(object? sender, EventArgs e)
         {
             if (_cboEmp.SelectedItem is not EmpItem emp) return;
-            if (!decimal.TryParse(_txtHours.Text, out var hrs)) hrs = 8m;
-            if (!decimal.TryParse(_txtOt.Text, out var ot)) ot = 0m;
+            if (!decimal.TryParse(_txtHours.Text, out var hrs) || hrs < 0m || hrs > 24m)
+            {
+                Dialogs.Warn(this, "Enter valid hours worked (0 to 24).");
+                return;
+            }
+            if (!decimal.TryParse(_txtOt.Text, out var ot) || ot < 0m || ot > 24m)
+            {
+                Dialogs.Warn(this, "Enter valid overtime hours (0 to 24).");
+                return;
+            }
 
             _btnSave.Enabled = false;
             try

@@ -31,7 +31,7 @@ namespace Polarity.Ui
                 AddActions(
                     UiKit.Button("+ New Purchase Order", ButtonKind.Primary, 175, OnNewPo),
                     UiKit.Button("+ Purchase Request", ButtonKind.Secondary, 155, OnNewPr),
-                    UiKit.Button("✓ Approvals", ButtonKind.Secondary, 125, (_, _) =>
+                    UiKit.Button("Approvals", ButtonKind.Secondary, 115, (_, _) =>
                     {
                         using var dlg = new ApprovalInboxDialog("Procurement");
                         if (dlg.ShowDialog(this) == DialogResult.OK) _ = LoadAsync();
@@ -49,7 +49,7 @@ namespace Polarity.Ui
 
             SetCards(
                 UiKit.SummaryCard("Total Purchase Orders", out _lblTotalPos, out _, Theme.Info),
-                UiKit.SummaryCard("Pending Approval", out _lblPendingApproval, out _, Theme.Warning),
+                UiKit.SummaryCard("Pending Orders", out _lblPendingApproval, out _, Theme.Warning),
                 UiKit.SummaryCard("Awaiting Delivery", out _lblAwaitingDelivery, out _, Theme.Gold),
                 UiKit.SummaryCard("Total Received Value", out _lblTotalSpend, out _, Theme.Success)
             );
@@ -217,7 +217,7 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Supplier", "Supplier");
                 _grid.Columns.Add("Delivery", "Delivery #");
                 _grid.Columns.Add("Expected", "Expected Arrival");
-                _grid.Columns.Add("PriceChg", "Price Change");
+                _grid.Columns.Add("PriceChg", "Cost Variance");
                 _grid.Columns.Add("Delay", "Delay / Discount");
                 _grid.Columns.Add("Total", "Total Amount");
                 _grid.Columns.Add("Status", "Status");

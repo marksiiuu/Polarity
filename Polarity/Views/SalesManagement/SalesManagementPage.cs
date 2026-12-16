@@ -36,6 +36,7 @@ namespace Polarity.Ui
 
             AddActions(
                 UiKit.Button("+ New POS Sale", ButtonKind.Primary, 145, (_, _) => _onOpenPos()),
+                UiKit.Button("Export PDF", ButtonKind.Secondary, 115, OnExportPdf),
                 UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
             );
 
@@ -62,7 +63,11 @@ namespace Polarity.Ui
 
             var btnApply = UiKit.Button("Apply", ButtonKind.Secondary, 85, async (_, _) => await LoadAsync());
 
-            AddFilters(_dtFrom, _dtTo, _cboStatus, _txtSearch, btnApply);
+            AddFilters(
+                _cboStatus,
+                UiKit.FilterLabel("From:", _dtFrom), _dtFrom,
+                UiKit.FilterLabel("To:", _dtTo), _dtTo,
+                _txtSearch, btnApply);
 
             _grid = UiKit.Grid();
             _grid.Columns.Add("SaleId", "ID");
@@ -153,6 +158,28 @@ namespace Polarity.Ui
             catch (Exception ex)
             {
                 ShowError("Unable to load sales: " + ex.Message, LoadAsync);
+            }
+        }
+
+        private void OnExportPdf(object? sender, EventArgs e)
+        {
+            try
+            {
+                string period = $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd}";
+                ReportExport.ExportGridPdf(
+                    this,
+                    _grid,
+                    "Sales Transactions Report",
+                    period,
+                    null,
+                    ("Transactions", _lblCount.Text),
+                    ("Net Sales", _lblNetSales.Text),
+                    ("Total Refunded", _lblRefunds.Text),
+                    ("Voided Sales", _lblVoided.Text));
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to export sales PDF report.", ex);
             }
         }
 

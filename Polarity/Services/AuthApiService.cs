@@ -68,8 +68,19 @@ namespace Polarity.Services
             req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
             var res = await _httpClient.SendAsync(req);
             if (res.IsSuccessStatusCode) return (true, null);
-            var msg = await res.Content.ReadAsStringAsync();
-            return (false, string.IsNullOrWhiteSpace(msg) ? "Unable to change password." : msg);
+            var raw = await res.Content.ReadAsStringAsync();
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("detail", out var det) && !string.IsNullOrWhiteSpace(det.GetString()))
+                    return (false, det.GetString());
+                if (doc.RootElement.TryGetProperty("message", out var msgProp) && !string.IsNullOrWhiteSpace(msgProp.GetString()))
+                    return (false, msgProp.GetString());
+                if (doc.RootElement.TryGetProperty("title", out var ttl) && !string.IsNullOrWhiteSpace(ttl.GetString()))
+                    return (false, ttl.GetString());
+            }
+            catch { }
+            return (false, string.IsNullOrWhiteSpace(raw) ? "Unable to change password." : raw.Trim('"'));
         }
     }
 

@@ -24,7 +24,7 @@ namespace Polarity.Ui
         {
             _btnTimeIn = UiKit.Button("Time In", ButtonKind.Primary, 120, OnTimeIn);
             _btnTimeOut = UiKit.Button("Time Out", ButtonKind.Secondary, 125, OnTimeOut);
-            _btnRequestLeave = UiKit.Button("+ Request Leave", ButtonKind.Secondary, 150, OnRequestLeave);
+            _btnRequestLeave = UiKit.Button("+ Leave", ButtonKind.Secondary, 120, OnRequestLeave);
             AddActions(
                 _btnTimeIn,
                 _btnTimeOut,
@@ -119,7 +119,7 @@ namespace Polarity.Ui
                 _leavePager.SetRows(_myLeaves.Select(l => new object[]
                 {
                     l.LeaveType,
-                    $"{l.StartDate:MMM dd} – {l.EndDate:MMM dd, yyyy}",
+                    LeaveAttendancePage.FormatLeaveDates(l.StartDate, l.EndDate),
                     l.DaysCount.ToString("0.#"),
                     l.Reason,
                     l.Status,
@@ -250,7 +250,12 @@ namespace Polarity.Ui
         {
             if (_dtEnd.Value.Date < _dtStart.Value.Date)
             {
-                Dialogs.Error(this, "End date cannot be earlier than start date.");
+                Dialogs.Warn(this, "End date cannot be earlier than start date.");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(_txtReason.Text))
+            {
+                Dialogs.Warn(this, "Please provide a reason for your leave request.");
                 return;
             }
             _btnSave.Enabled = false;

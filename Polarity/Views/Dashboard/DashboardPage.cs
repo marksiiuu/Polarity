@@ -60,7 +60,7 @@ namespace Polarity.Ui
             {
                 AddActions(
                     UiKit.Button("+ New POS Sale", ButtonKind.Primary, 145, (_, _) => _navigate("pos")),
-                    UiKit.Button("✓ Approvals", ButtonKind.Secondary, 120, (_, _) =>
+                    UiKit.Button("Approvals", ButtonKind.Secondary, 115, (_, _) =>
                     {
                         using var dlg = new ApprovalInboxDialog();
                         if (dlg.ShowDialog(this) == DialogResult.OK) _ = LoadAsync();

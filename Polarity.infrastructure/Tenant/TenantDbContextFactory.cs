@@ -54,8 +54,9 @@ namespace Polarity.infrastructure.services
 
                 if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(password))
                 {
-                    throw new InvalidOperationException(
-                        $"Credentials not found for key '{databaseInfo.CredentialKey}'.");
+                    throw new BusinessRuleException(
+                        "Database credentials for this tenant environment are not configured on the server.",
+                        503);
                 }
 
                 connectionString =

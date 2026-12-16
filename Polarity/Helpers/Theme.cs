@@ -42,9 +42,10 @@ namespace Polarity.Ui
 
         public static Color StatusColor(string? status) => status switch
         {
-            "Completed" or "Active" or "Approved" or "Delivered" or "Paid" => Success,
-            "Voided" or "Inactive" or "Cancelled" or "Rejected" => Danger,
-            "Partially Returned" or "Returned" or "Pending" or "Low Stock" => Warning,
+            "Completed" or "Active" or "Approved" or "Delivered" or "Paid" or "Clear" => Success,
+            "Voided" or "Inactive" or "Cancelled" or "Rejected" or "Terminated" or "Credit Hold" or "Maxed" or "Overdue" or "Suspended" or "Out of Stock" => Danger,
+            "Partially Returned" or "Returned" or "Returned for Correction" or "Pending" or "Low Stock" or "On Leave" or "Past Due" or "Reset Pending" => Warning,
+            "Archived" or "Archived / Draft" or "Trial" => Info,
             _ => Muted
         };
     }

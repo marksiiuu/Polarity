@@ -43,6 +43,15 @@ namespace Polarity.Ui
             _dgvAudit.Columns.Add("Old", "Old Values");
             _dgvAudit.Columns.Add("New", "New Values");
             _dgvAudit.Columns.Add("Reason", "Reason / Details");
+            UiKit.ConfigureAuditGrid(_dgvAudit,
+                ("Time", 95f, 120, false),
+                ("User", 95f, 100, true),
+                ("Mod", 75f, 80, false),
+                ("Action", 105f, 100, true),
+                ("Old", 190f, 165, true),
+                ("New", 190f, 165, true),
+                ("Reason", 130f, 120, true));
+            UiKit.EnableRowDetailPreview(_dgvAudit, "Audit Trail Entry");
             tabAudit.Controls.Add(_dgvAudit);
 
             _dgvApproval.Columns.Add("Time", "Timestamp");
@@ -70,6 +79,17 @@ namespace Polarity.Ui
             wrap.Controls.Add(_lblHeader);
             Body.Controls.Add(wrap);
 
+            AddFooterButton("Export PDF", ButtonKind.Primary, (_, _) =>
+            {
+                try
+                {
+                    var activeGrid = tabs.SelectedTab == tabApproval ? _dgvApproval
+                        : tabs.SelectedTab == tabStock ? _dgvStock
+                        : _dgvAudit;
+                    ReportExport.ExportGridPdf(this, activeGrid, $"Transaction History - {_txRef ?? _entityType}", $"Recorded up to {DateTime.Now:yyyy-MM-dd}");
+                }
+                catch (Exception ex) { Dialogs.Error(this, "Unable to export timeline PDF.", ex); }
+            }, 130);
             AddFooterButton("Close", ButtonKind.Secondary, (_, _) => Close());
             Load += async (_, _) => await LoadTimelineAsync();
         }
@@ -91,8 +111,8 @@ namespace Polarity.Ui
                         a.UserName ?? "—",
                         a.Module,
                         a.Action,
-                        a.OldValues ?? "—",
-                        a.NewValues ?? "—",
+                        UiKit.FormatAuditValues(a.OldValues),
+                        UiKit.FormatAuditValues(a.NewValues),
                         !string.IsNullOrWhiteSpace(a.Reason) ? $"{a.Reason} | {a.Details}" : (a.Details ?? "—"));
                 }
 
@@ -160,16 +180,19 @@ namespace Polarity.Ui
             var topBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 70,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Theme.Navy,
-                Padding = new Padding(0, 0, 0, 6)
+                Padding = new Padding(0, 0, 0, 8),
+                Margin = new Padding(0, 0, 0, 6)
             };
             topBar.Controls.Add(_cboModule);
             topBar.Controls.Add(_cboStatus);
             topBar.Controls.Add(_chkOverdue);
             topBar.Controls.Add(UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadInboxAsync()));
+            _lblStats.UseMnemonic = false;
             _lblStats.Margin = new Padding(4, 10, 0, 0);
-            _lblStats.Width = 980;
+            _lblStats.MaximumSize = new Size(960, 0);
             topBar.Controls.Add(_lblStats);
 
             _grid.Columns.Add("Ref", "Reference #");
@@ -180,15 +203,18 @@ namespace Polarity.Ui
             _grid.Columns.Add("Age", "Pending (h)");
             _grid.Columns.Add("Status", "Status");
             UiKit.ColorStatusColumn(_grid, "Status");
-            _grid.Columns.Add(UiKit.GridButton("Approve", "Approve", 82));
-            _grid.Columns.Add(UiKit.GridButton("Return", "Return", 76));
-            _grid.Columns.Add(UiKit.GridButton("Reject", "Reject", 76));
+            _grid.Columns.Add(UiKit.GridButton("Approve", "", 82));
+            _grid.Columns.Add(UiKit.GridButton("Return", "", 76));
+            _grid.Columns.Add(UiKit.GridButton("Reject", "", 76));
             _grid.Columns.Add(UiKit.GridButton("History", "History", 76));
             _grid.CellContentClick += OnGridClick;
 
-            var wrap = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Navy };
-            wrap.Controls.Add(_grid);
-            wrap.Controls.Add(topBar);
+            var wrap = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Navy };
+            wrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            wrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            wrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            wrap.Controls.Add(topBar, 0, 0);
+            wrap.Controls.Add(_grid, 0, 1);
             Body.Controls.Add(wrap);
 
             AddFooterButton("Close", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.OK);

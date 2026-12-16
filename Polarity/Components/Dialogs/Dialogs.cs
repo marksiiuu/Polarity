@@ -7,6 +7,7 @@ namespace Polarity.Ui
     [System.ComponentModel.DesignerCategory("Code")]
     public class DialogBase : Form
     {
+        protected Panel Header { get; }
         protected Panel Body { get; }
         protected FlowLayoutPanel Footer { get; }
 
@@ -24,14 +25,20 @@ namespace Polarity.Ui
             Font = Theme.Body;
 
             var heading = UiKit.Label(title, 15, Theme.Gold, true);
-            var head = new Panel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(22, 16, 22, 0) };
+            heading.UseMnemonic = false;
+            heading.MaximumSize = new Size(Math.Max(220, width - 44), 0);
+            int headHeight = Math.Max(56, heading.GetPreferredSize(heading.MaximumSize).Height + 24);
+            Header = new Panel { Dock = DockStyle.Top, Height = headHeight, Padding = new Padding(22, 16, 22, 0) };
             heading.Location = new Point(22, 16);
-            head.Controls.Add(heading);
+            Header.Controls.Add(heading);
 
             Footer = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
-                Height = 64,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(0, 62),
+                WrapContents = true,
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(16, 12, 16, 12),
                 BackColor = Theme.Sidebar
@@ -41,7 +48,7 @@ namespace Polarity.Ui
 
             Controls.Add(Body);
             Controls.Add(Footer);
-            Controls.Add(head);
+            Controls.Add(Header);
         }
 
         protected Button AddFooterButton(string text, ButtonKind kind, EventHandler onClick, int width = 120)
@@ -99,15 +106,18 @@ namespace Polarity.Ui
             private readonly TextBox _text;
             public string Value => _text.Text.Trim();
 
-            public PromptDialog(string title, string label, bool required) : base(title, 460, 230)
+            public PromptDialog(string title, string label, bool required) : base(title, 540, 260)
             {
-                _text = UiKit.TextBox("", 410);
+                _text = UiKit.TextBox("", 496);
                 _text.Multiline = true;
-                _text.Height = 60;
-                var field = UiKit.Field(label, _text, 410);
-                field.Height = 90;
-                field.Location = new Point(22, 4);
+                _text.Height = 68;
+                var field = UiKit.Field(label, _text, 496);
+                field.Location = new Point(22, 8);
                 Body.Controls.Add(field);
+
+                int neededHeight = Header.Height + field.Bottom + Footer.Height + 22;
+                if (ClientSize.Height < neededHeight)
+                    ClientSize = new Size(ClientSize.Width, neededHeight);
 
                 AddFooterButton("OK", ButtonKind.Primary, (_, _) =>
                 {

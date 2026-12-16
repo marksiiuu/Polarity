@@ -120,6 +120,12 @@ namespace Polarity.Services
         public Task<Branch> UpdateBranchAsync(int id, Branch b) =>
             SendAsync<Branch>(HttpMethod.Put, Tenant($"branches/{id}"), b);
 
+        public Task<Branch> ToggleBranchActiveAsync(int id) =>
+            SendAsync<Branch>(HttpMethod.Put, Tenant($"branches/{id}/toggle-active"), new { });
+
+        public Task DeleteBranchAsync(int id) =>
+            SendAsync(HttpMethod.Delete, Tenant($"branches/{id}"));
+
         public Task<List<BranchStockRowDto>> GetBranchStockAsync(int? branchId = null) =>
             GetAsync<List<BranchStockRowDto>>(Tenant("branches/stock") + Query(("branchId", branchId)));
 

@@ -26,6 +26,7 @@ namespace Polarity.Services
         public int CompanyId { get; set; }
         public string CompanyCode { get; set; } = "";
         public string CompanyName { get; set; } = "";
+        public bool CompanyIsActive { get; set; }
         public string PlanName { get; set; } = "";
         public string BillingCycle { get; set; } = "";
         public decimal MonthlyPrice { get; set; }
@@ -34,6 +35,8 @@ namespace Polarity.Services
         public DateTime RenewalDate { get; set; }
         public int MaxUsers { get; set; }
         public string? Notes { get; set; }
+        public string[] EnabledModules { get; set; } = Array.Empty<string>();
+        public int EnabledModuleCount { get; set; }
     }
 
     public class TermsDto
@@ -42,6 +45,17 @@ namespace Polarity.Services
         public string Content { get; set; } = "";
         public DateTime UpdatedAt { get; set; }
         public string? UpdatedBy { get; set; }
+    }
+
+    public class TermsVersionDto
+    {
+        public int PlatformSettingId { get; set; }
+        public string VersionLabel { get; set; } = "v1";
+        public string Title { get; set; } = "Terms & Conditions";
+        public string Content { get; set; } = "";
+        public DateTime UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+        public bool IsActive { get; set; }
     }
 
     public class MasterAdminApiService : ApiClientBase
@@ -60,7 +74,8 @@ namespace Polarity.Services
             GetAsync<List<TenantSubscriptionDto>>("admin/subscriptions");
 
         public Task UpdateSubscriptionAsync(int companyId, string plan, string cycle, decimal price,
-            string status, DateTime renewalDate, int maxUsers, string? notes) =>
+            string status, DateTime renewalDate, int maxUsers, string? notes,
+            bool? companyIsActive = null, string[]? enabledModuleKeys = null) =>
             SendAsync<object>(HttpMethod.Put, $"admin/subscriptions/{companyId}",
                 new
                 {
@@ -70,14 +85,27 @@ namespace Polarity.Services
                     Status = status,
                     RenewalDate = renewalDate,
                     MaxUsers = maxUsers,
-                    Notes = notes
+                    Notes = notes,
+                    CompanyIsActive = companyIsActive,
+                    EnabledModuleKeys = enabledModuleKeys
                 });
 
         public Task<TermsDto> GetTermsAsync() =>
             GetAsync<TermsDto>("admin/terms");
 
-        public Task<TermsDto> SaveTermsAsync(string title, string content) =>
-            SendAsync<TermsDto>(HttpMethod.Put, "admin/terms", new { Title = title, Content = content });
+        public Task<List<TermsVersionDto>> GetTermsVersionsAsync() =>
+            GetAsync<List<TermsVersionDto>>("admin/terms/versions");
+
+        public Task<TermsVersionDto> CreateTermsVersionAsync(string title, string content, bool setAsActive) =>
+            SendAsync<TermsVersionDto>(HttpMethod.Post, "admin/terms",
+                new { Title = title, Content = content, SetAsActive = setAsActive });
+
+        public Task<TermsVersionDto> ActivateTermsVersionAsync(int settingId) =>
+            SendAsync<TermsVersionDto>(HttpMethod.Put, $"admin/terms/{settingId}/activate", new { });
+
+        public Task<TermsVersionDto> SaveTermsAsync(string title, string content, int? platformSettingId = null) =>
+            SendAsync<TermsVersionDto>(HttpMethod.Put, "admin/terms",
+                new { PlatformSettingId = platformSettingId, Title = title, Content = content });
 
         public Task<CloudBackupStatusDto> GetMasterCloudBackupStatusAsync(bool checkConnection = false) =>
             GetAsync<CloudBackupStatusDto>($"admin/backup/cloud-status?checkConnection={checkConnection}");

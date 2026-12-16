@@ -23,17 +23,20 @@ namespace Polarity.api.Controllers
         private readonly IConfiguration _configuration;
         private readonly TenantModuleService _moduleService;
         private readonly MasterErpDbContext _masterDb;
+        private readonly ITenantDbContextFactory _tenantFactory;
 
         public AuthController(
             UserManager<ApplicationUser> userManager,
             IConfiguration configuration,
             TenantModuleService moduleService,
-            MasterErpDbContext masterDb)
+            MasterErpDbContext masterDb,
+            ITenantDbContextFactory tenantFactory)
         {
             _userManager = userManager;
             _configuration = configuration;
             _moduleService = moduleService;
             _masterDb = masterDb;
+            _tenantFactory = tenantFactory;
         }
 
         [HttpPost("login")]
@@ -109,6 +112,26 @@ namespace Polarity.api.Controllers
             int? branchIdVal = int.TryParse(userClaims.FirstOrDefault(c => c.Type == "BranchId")?.Value, out int bId) ? bId : null;
             bool canReleaseFinance = userClaims.Any(c => c.Type == "CanReleaseFinance" && c.Value.Equals("true", StringComparison.OrdinalIgnoreCase));
 
+            var loginActor = new Actor(user.Id, user.FullName, roles.FirstOrDefault() ?? "User", branchIdVal);
+            AuditTrailService.RecordMaster(
+                _masterDb, loginActor, "User Signed In", "Security", "ApplicationUser", user.Id, user.Email,
+                newValues: AuditTrailService.Snapshot(new { user.CompanyId, Roles = roles, Branch = branchClaim }));
+            await _masterDb.SaveChangesAsync();
+
+            if (user.CompanyId.HasValue)
+            {
+                try
+                {
+                    await using var tenantDb = await _tenantFactory.CreateAsync(user.CompanyId.Value);
+                    AuditTrailService.Record(
+                        tenantDb, loginActor, "User Signed In", "ApplicationUser", user.Id,
+                        $"{user.FullName} ({user.Email}) signed in",
+                        module: "Security", transactionReference: user.Email, branchId: branchIdVal);
+                    await tenantDb.SaveChangesAsync();
+                }
+                catch { }
+            }
+
             return Ok(new
             {
                 token = tokenString,
@@ -146,6 +169,25 @@ namespace Polarity.api.Controllers
 
             user.MustChangePassword = false;
             await _userManager.UpdateAsync(user);
+
+            var pwdRoles = await _userManager.GetRolesAsync(user);
+            var pwdActor = new Actor(user.Id, user.FullName, pwdRoles.FirstOrDefault() ?? "User", null);
+            AuditTrailService.RecordMaster(
+                _masterDb, pwdActor, "Password Changed", "Security", "ApplicationUser", user.Id, user.Email);
+            await _masterDb.SaveChangesAsync();
+            if (user.CompanyId.HasValue)
+            {
+                try
+                {
+                    await using var tenantDb = await _tenantFactory.CreateAsync(user.CompanyId.Value);
+                    AuditTrailService.Record(
+                        tenantDb, pwdActor, "Password Changed", "ApplicationUser", user.Id,
+                        $"{user.FullName} updated their account password",
+                        module: "Security", transactionReference: user.Email);
+                    await tenantDb.SaveChangesAsync();
+                }
+                catch { }
+            }
             return NoContent();
         }
     }

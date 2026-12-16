@@ -1,4 +1,7 @@
 ﻿using System.Drawing;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace Polarity.Ui
@@ -22,24 +25,94 @@ namespace Polarity.Ui
             };
         }
 
+        /// <summary>
+        /// Ensures a button expands horizontally to keep its full caption on a single line across DPI/font/text changes.
+        /// </summary>
+        public static void AttachButtonAutoFit(Button button, int minWidth = 0)
+        {
+            if (button == null) return;
+            button.UseMnemonic = false;
+
+            bool fitting = false;
+            int lastAutoWidth = button.Width;
+            void Fit(bool allowShrink = false)
+            {
+                if (fitting || button.IsDisposed || string.IsNullOrEmpty(button.Text)) return;
+                if (button.Dock is DockStyle.Fill or DockStyle.Top or DockStyle.Bottom) return;
+                fitting = true;
+                try
+                {
+                    int scaledMin = minWidth > 0 && button.IsHandleCreated
+                        ? (int)Math.Ceiling(minWidth * (button.DeviceDpi / 96f))
+                        : minWidth;
+
+                    int textWidth;
+                    if (button.IsHandleCreated)
+                    {
+                        using var g = button.CreateGraphics();
+                        textWidth = TextRenderer.MeasureText(
+                            g,
+                            button.Text,
+                            button.Font,
+                            new Size(int.MaxValue, Math.Max(24, button.Height)),
+                            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                    }
+                    else
+                    {
+                        textWidth = TextRenderer.MeasureText(
+                            button.Text,
+                            button.Font,
+                            new Size(int.MaxValue, Math.Max(24, button.Height)),
+                            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                    }
+
+                    // Deterministic single-line width (no GetPreferredSize feedback loop on AutoSize=false buttons):
+                    // FlatStyle.Flat internal borders/focus inset takes ~12px beyond Padding.Horizontal; +24 guarantees 1-line headroom.
+                    int requiredWidth = Math.Max(scaledMin, textWidth + button.Padding.Horizontal + 24);
+
+                    int minH = Math.Min(24, Math.Max(16, button.Height));
+                    button.MinimumSize = new Size(requiredWidth, minH);
+
+                    if (button.Width < requiredWidth || (allowShrink && button.Width == lastAutoWidth))
+                    {
+                        button.Width = requiredWidth;
+                    }
+                    lastAutoWidth = requiredWidth;
+                }
+                finally
+                {
+                    fitting = false;
+                }
+            }
+
+            button.HandleCreated += (_, _) => Fit();
+            button.DpiChangedAfterParent += (_, _) => Fit();
+            button.FontChanged += (_, _) => Fit(allowShrink: true);
+            button.TextChanged += (_, _) => Fit(allowShrink: true);
+            Fit(allowShrink: true);
+        }
+
         public static Button Button(string text, ButtonKind kind = ButtonKind.Primary,
             int width = 0, EventHandler? onClick = null)
         {
+            var font = kind == ButtonKind.Primary ? Theme.BodyBold : Theme.Body;
+            int minWidth = width > 0 ? width : 110;
             var b = new Button
             {
                 Text = text,
+                UseMnemonic = false,
                 FlatStyle = FlatStyle.Flat,
-                Font = kind == ButtonKind.Primary ? Theme.BodyBold : Theme.Body,
+                Font = font,
                 Cursor = Cursors.Hand,
                 Height = 38,
-                AutoSize = width == 0,
-                AutoSizeMode = AutoSizeMode.GrowOnly,
-                MinimumSize = new Size(width > 0 ? width : 110, 38),
+                Width = minWidth,
+                AutoSize = false,
+                MinimumSize = new Size(minWidth, 24),
                 Padding = new Padding(10, 0, 10, 0),
                 Margin = new Padding(8, 0, 0, 0),
                 UseVisualStyleBackColor = false
             };
-            if (width > 0) b.Width = width;
+            AttachButtonAutoFit(b, minWidth);
 
             switch (kind)
             {
@@ -117,6 +190,46 @@ namespace Polarity.Ui
             if (string.IsNullOrWhiteSpace(value)) return true;
             string t = value.Trim();
             return t.Length == 11 && t.All(char.IsDigit);
+        }
+
+        public static TextBox NameBox(string placeholder = "Full name *", int width = 260)
+        {
+            var tb = TextBox(placeholder, width);
+            tb.KeyPress += (_, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !IsAllowedNameChar(e.KeyChar))
+                    e.Handled = true;
+            };
+            tb.TextChanged += (_, _) =>
+            {
+                string filtered = new(tb.Text.Where(IsAllowedNameChar).ToArray());
+                if (tb.Text != filtered)
+                {
+                    int pos = Math.Min(tb.SelectionStart, filtered.Length);
+                    tb.Text = filtered;
+                    tb.SelectionStart = pos;
+                }
+            };
+            return tb;
+        }
+
+        private static bool IsAllowedNameChar(char c) =>
+            char.IsLetter(c) || c is ' ' or '.' or '-' or '\'';
+
+        public static bool IsValidPersonName(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            string t = value.Trim();
+            return t.Any(char.IsLetter) && t.All(IsAllowedNameChar);
+        }
+
+        public static Label FilterLabel(string caption, Control target)
+        {
+            var lbl = Label(caption, 9f, Theme.Muted, true);
+            lbl.Margin = new Padding(4, 7, 4, 0);
+            lbl.Visible = target.Visible;
+            target.VisibleChanged += (_, _) => lbl.Visible = target.Visible;
+            return lbl;
         }
 
         public static ComboBox Combo(int width = 180)
@@ -256,7 +369,61 @@ namespace Polarity.Ui
             g.DefaultCellStyle.SelectionForeColor = Theme.Gold;
             g.DefaultCellStyle.Padding = new Padding(8, 0, 0, 0);
             g.AlternatingRowsDefaultCellStyle.BackColor = Theme.CardAlt;
+
+            g.Paint += (_, e) => PaintGroupedActionHeaders(g, e.Graphics);
             return g;
+        }
+
+        private static void PaintGroupedActionHeaders(DataGridView g, Graphics gfx)
+        {
+            if (!g.ColumnHeadersVisible || g.Columns.Count == 0) return;
+
+            var orderedCols = g.Columns.Cast<DataGridViewColumn>()
+                .Where(c => c.Visible)
+                .OrderBy(c => c.DisplayIndex)
+                .ToList();
+
+            int i = 0;
+            using var bg = new SolidBrush(Theme.Hover);
+            using var fg = new SolidBrush(Theme.Muted);
+            using var border = new Pen(Theme.Border, 1);
+            using var headerFont = Theme.Font(9, FontStyle.Bold);
+            using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+
+            while (i < orderedCols.Count)
+            {
+                if (orderedCols[i] is not DataGridViewButtonColumn)
+                {
+                    i++;
+                    continue;
+                }
+
+                int j = i;
+                while (j + 1 < orderedCols.Count && orderedCols[j + 1] is DataGridViewButtonColumn)
+                    j++;
+
+                int minLeft = int.MaxValue;
+                int maxRight = int.MinValue;
+                for (int k = i; k <= j; k++)
+                {
+                    var rect = g.GetCellDisplayRectangle(orderedCols[k].Index, -1, true);
+                    if (rect.Width > 0)
+                    {
+                        minLeft = Math.Min(minLeft, rect.Left);
+                        maxRight = Math.Max(maxRight, rect.Right);
+                    }
+                }
+
+                if (minLeft < maxRight)
+                {
+                    var span = new Rectangle(minLeft, 0, maxRight - minLeft, g.ColumnHeadersHeight);
+                    gfx.FillRectangle(bg, span);
+                    gfx.DrawLine(border, span.Left, span.Bottom - 1, span.Right, span.Bottom - 1);
+                    gfx.DrawString("Actions", headerFont, fg, span, fmt);
+                }
+
+                i = j + 1;
+            }
         }
 
         public static DataGridViewButtonColumn GridButton(string name, string text, int width = 90)
@@ -264,7 +431,7 @@ namespace Polarity.Ui
             var col = new DataGridViewButtonColumn
             {
                 Name = name,
-                HeaderText = "",
+                HeaderText = "Actions",
                 Text = text,
                 UseColumnTextForButtonValue = !string.IsNullOrEmpty(text),
                 FlatStyle = FlatStyle.Flat,
@@ -309,11 +476,27 @@ namespace Polarity.Ui
 
             var bar = new Panel { Dock = DockStyle.Left, Width = 3, BackColor = accent ?? Theme.Gold };
             var t = Label(title, 9, Theme.Muted);
+            t.UseMnemonic = false;
+            t.AutoEllipsis = true;
             t.Location = new Point(18, 12);
             value = Label("—", 18, Theme.Text, true);
+            value.UseMnemonic = false;
+            value.AutoEllipsis = true;
             value.Location = new Point(16, 34);
             caption = Label("", 8.5f, Theme.Muted);
+            caption.UseMnemonic = false;
+            caption.AutoEllipsis = true;
             caption.Location = new Point(18, 72);
+
+            var vLbl = value;
+            var cLbl = caption;
+            card.SizeChanged += (_, _) =>
+            {
+                int maxW = Math.Max(60, card.ClientSize.Width - 24);
+                t.MaximumSize = new Size(maxW, 20);
+                vLbl.MaximumSize = new Size(maxW, 34);
+                cLbl.MaximumSize = new Size(maxW, 22);
+            };
 
             card.Controls.Add(t);
             card.Controls.Add(value);
@@ -337,11 +520,13 @@ namespace Polarity.Ui
 
             var header = new Panel { Dock = DockStyle.Top, Height = subtitle == null ? 32 : 50, BackColor = Theme.Card };
             var t = Label(title, 12, Theme.Text, true);
+            t.UseMnemonic = false;
             t.Location = new Point(0, 0);
             header.Controls.Add(t);
             if (subtitle != null)
             {
                 var st = Label(subtitle, 9, Theme.Muted);
+                st.UseMnemonic = false;
                 st.Location = new Point(1, 26);
                 header.Controls.Add(st);
             }
@@ -354,15 +539,187 @@ namespace Polarity.Ui
         /// <summary>Labelled field (label above input) for forms.</summary>
         public static Panel Field(string label, Control input, int width = 300)
         {
-            var p = new Panel { Width = width, Height = 62, Margin = new Padding(0, 0, 18, 8), BackColor = Color.Transparent };
             var l = Label(label, 9, Theme.Muted);
+            l.UseMnemonic = false;
+            l.MaximumSize = new Size(width, 0);
             l.Location = new Point(0, 0);
-            input.Location = new Point(0, 22);
+
+            // Measure wrapped/multi-line label height so it never overlaps the input below at any DPI
+            int labelHeight = Math.Max(18, l.GetPreferredSize(new Size(width, 0)).Height);
+            int inputTop = labelHeight + 6;
+            input.Location = new Point(0, inputTop);
             input.Width = width;
             input.Margin = Padding.Empty;
+
+            int panelHeight = Math.Max(64, inputTop + input.Height + 6);
+            var p = new Panel { Width = width, Height = panelHeight, Margin = new Padding(0, 0, 18, 8), BackColor = Color.Transparent };
             p.Controls.Add(l);
             p.Controls.Add(input);
             return p;
+        }
+
+        private static readonly Dictionary<string, string> AuditKeyLabels = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ModuleKey"] = "Module",
+            ["IsEnabled"] = "Enabled",
+            ["IsActive"] = "Active",
+            ["CompanyIsActive"] = "Company Active",
+            ["CompanyId"] = "Company ID",
+            ["BranchId"] = "Branch ID",
+            ["PoNumber"] = "PO Number",
+            ["PrNumber"] = "PR Number",
+            ["TinNumber"] = "TIN",
+            ["MaxUsers"] = "Max Users",
+            ["ModuleCount"] = "Modules Enabled",
+            ["tablesSynced"] = "Tables Synced",
+            ["rowsCopied"] = "Rows Copied"
+        };
+
+        /// <summary>
+        /// Converts a stored JSON audit snapshot into clean, human-readable Key: Value text.
+        /// Gracefully handles null/empty markers, plain text, nested values, and truncated JSON.
+        /// </summary>
+        public static string FormatAuditValues(string? raw, bool multiLine = true)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "—";
+            string trimmed = raw.Trim();
+            if (trimmed is "—" or "{}" or "[]" or "null") return "—";
+
+            string sep = multiLine ? Environment.NewLine : " • ";
+
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    var lines = new List<string>();
+                    foreach (var prop in root.EnumerateObject())
+                        lines.Add($"{FormatAuditKey(prop.Name)}: {FormatJsonElement(prop.Value)}");
+                    return lines.Count == 0 ? "—" : string.Join(sep, lines);
+                }
+                if (root.ValueKind == JsonValueKind.Array)
+                {
+                    var items = root.EnumerateArray().Select(FormatJsonElement).ToList();
+                    return items.Count == 0 ? "—" : string.Join(multiLine ? Environment.NewLine : ", ", items);
+                }
+                return FormatJsonElement(root);
+            }
+            catch (JsonException)
+            {
+                if (trimmed.StartsWith('{'))
+                {
+                    var matches = Regex.Matches(
+                        trimmed,
+                        "\"(?<k>[^\"\\\\]+)\"\\s*:\\s*(?<v>\"(?:[^\"\\\\]|\\\\.)*\"|true|false|null|-?\\d+(?:\\.\\d+)?)");
+                    if (matches.Count > 0)
+                    {
+                        var lines = new List<string>(matches.Count);
+                        foreach (Match m in matches)
+                        {
+                            string k = FormatAuditKey(m.Groups["k"].Value);
+                            string v = FormatRawJsonToken(m.Groups["v"].Value);
+                            lines.Add($"{k}: {v}");
+                        }
+                        return string.Join(sep, lines) + " (truncated)";
+                    }
+                }
+                return trimmed;
+            }
+        }
+
+        /// <summary>
+        /// Configures column widths, multi-line wrapping, tooltips, and dynamic row heights
+        /// for grids that display formatted audit values.
+        /// </summary>
+        public static void ConfigureAuditGrid(
+            DataGridView grid,
+            params (string ColumnName, float FillWeight, int MinWidth, bool Wrap)[] layout)
+        {
+            grid.ShowCellToolTips = true;
+            grid.AllowUserToResizeColumns = true;
+            grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.DisplayedCells;
+            grid.DefaultCellStyle.Padding = new Padding(8, 6, 8, 6);
+            grid.DefaultCellStyle.Alignment = DataGridViewContentAlignment.TopLeft;
+
+            foreach (var (colName, weight, minWidth, wrap) in layout)
+            {
+                var col = grid.Columns[colName];
+                if (col == null) continue;
+                col.FillWeight = weight;
+                col.MinimumWidth = minWidth;
+                col.DefaultCellStyle.WrapMode = wrap ? DataGridViewTriState.True : DataGridViewTriState.False;
+            }
+        }
+
+        /// <summary>Opens a clean detail dialog showing full unwrapped cell values when a row is double-clicked.</summary>
+        public static void EnableRowDetailPreview(DataGridView grid, string dialogTitle = "Record Details")
+        {
+            grid.CellDoubleClick += (_, e) =>
+            {
+                if (e.RowIndex < 0 || e.RowIndex >= grid.Rows.Count) return;
+                var row = grid.Rows[e.RowIndex];
+                var lines = new List<string>();
+                foreach (DataGridViewColumn col in grid.Columns)
+                {
+                    if (!col.Visible || col is DataGridViewButtonColumn) continue;
+                    string val = Convert.ToString(row.Cells[col.Index].Value)?.Trim() ?? "—";
+                    lines.Add(val.Contains('\n')
+                        ? $"{col.HeaderText}:\n{val}"
+                        : $"{col.HeaderText}: {(string.IsNullOrEmpty(val) ? "—" : val)}");
+                }
+                Dialogs.Info(grid.FindForm(), string.Join("\n\n", lines), dialogTitle);
+            };
+        }
+
+        private static string FormatJsonElement(JsonElement el) => el.ValueKind switch
+        {
+            JsonValueKind.True => "Yes",
+            JsonValueKind.False => "No",
+            JsonValueKind.Null or JsonValueKind.Undefined => "None",
+            JsonValueKind.String => string.IsNullOrEmpty(el.GetString()) ? "—" : el.GetString()!,
+            JsonValueKind.Number => el.GetRawText(),
+            JsonValueKind.Array => el.GetArrayLength() == 0
+                ? "None"
+                : string.Join(", ", el.EnumerateArray().Select(FormatJsonElement)),
+            JsonValueKind.Object => el.EnumerateObject().Any()
+                ? string.Join("; ", el.EnumerateObject().Select(p => $"{FormatAuditKey(p.Name)}: {FormatJsonElement(p.Value)}"))
+                : "None",
+            _ => el.GetRawText()
+        };
+
+        private static string FormatRawJsonToken(string token) => token switch
+        {
+            "true" => "Yes",
+            "false" => "No",
+            "null" => "None",
+            _ when token.StartsWith('"') && token.EndsWith('"') && token.Length >= 2 =>
+                Regex.Unescape(token[1..^1]) is var s && string.IsNullOrEmpty(s) ? "—" : s,
+            _ => token
+        };
+
+        private static string FormatAuditKey(string rawKey)
+        {
+            if (string.IsNullOrWhiteSpace(rawKey)) return "Value";
+            if (AuditKeyLabels.TryGetValue(rawKey, out string? mapped)) return mapped;
+
+            var sb = new StringBuilder(rawKey.Length + 8);
+            bool nextUpper = true;
+            for (int i = 0; i < rawKey.Length; i++)
+            {
+                char c = rawKey[i];
+                if (c is '_' or '-' or '.')
+                {
+                    if (sb.Length > 0 && sb[^1] != ' ') sb.Append(' ');
+                    nextUpper = true;
+                    continue;
+                }
+                if (i > 0 && char.IsUpper(c) && (char.IsLower(rawKey[i - 1]) || char.IsDigit(rawKey[i - 1])))
+                    sb.Append(' ');
+                sb.Append(nextUpper ? char.ToUpperInvariant(c) : c);
+                nextUpper = false;
+            }
+            return sb.ToString();
         }
     }
 }

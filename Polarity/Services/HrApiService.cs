@@ -13,6 +13,9 @@ namespace Polarity.Services
         public Task<Department> UpdateDepartmentAsync(int id, Department dept) =>
             SendAsync<Department>(HttpMethod.Put, Tenant($"departments/{id}"), dept);
 
+        public Task<Department> ToggleDepartmentActiveAsync(int id) =>
+            SendAsync<Department>(HttpMethod.Put, Tenant($"departments/{id}/toggle-active"));
+
         public Task<List<Employee>> GetEmployeesAsync(string? search = null, int? departmentId = null, bool activeOnly = false) =>
             GetAsync<List<Employee>>(Tenant("employees") + Query(
                 ("search", search), ("departmentId", departmentId), ("activeOnly", activeOnly ? "true" : null)));

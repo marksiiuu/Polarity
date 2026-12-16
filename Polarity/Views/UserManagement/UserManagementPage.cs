@@ -30,6 +30,7 @@ namespace Polarity.Ui
         {
             AddActions(
                 UiKit.Button("+ Create User", ButtonKind.Primary, 140, OnCreateUser),
+                UiKit.Button("Export PDF", ButtonKind.Secondary, 115, OnExportPdf),
                 UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync())
             );
 
@@ -59,9 +60,13 @@ namespace Polarity.Ui
             _dtTo.Value = DateTime.Today;
             _btnApplyLogs = UiKit.Button("Apply", ButtonKind.Secondary, 82, async (_, _) => await LoadAsync());
 
-            _txtSearch = UiKit.SearchBox("Search user, ref #, action, details…", 250);
+            _txtSearch = UiKit.SearchBox("Search user, ref #, action, details…", 230);
             _txtSearch.TextChanged += (_, _) => ApplyFilter();
-            AddFilters(_cboView, _txtSearch, _cboLogModule, _dtFrom, _dtTo, _btnApplyLogs);
+            AddFilters(
+                _cboView, _txtSearch, _cboLogModule,
+                UiKit.FilterLabel("From:", _dtFrom), _dtFrom,
+                UiKit.FilterLabel("To:", _dtTo), _dtTo,
+                _btnApplyLogs);
             UpdateFilterBarVisibility();
 
             _grid = UiKit.Grid();
@@ -118,7 +123,7 @@ namespace Polarity.Ui
                     _grid.Columns.Add("Status", "Account Status");
                     UiKit.ColorStatusColumn(_grid, "Status");
                     _grid.Columns.Add(UiKit.GridButton("Primary", "", 160));
-                    _grid.Columns.Add(UiKit.GridButton("ResetPw", "Reset PW", 115));
+                    _grid.Columns.Add(UiKit.GridButton("ResetPw", "", 115));
 
                     var empTask = _api.GetEmployeeAccountsStatusAsync();
                     var usrTask = _api.GetUsersAsync();
@@ -164,9 +169,10 @@ namespace Polarity.Ui
 
                 _pager.SetRows(filtered.Select(l =>
                 {
+                    string newValSummary = UiKit.FormatAuditValues(l.NewValues, multiLine: false);
                     string det = !string.IsNullOrWhiteSpace(l.Reason)
-                        ? $"{l.Reason} • {l.Details}"
-                        : (l.Details ?? (l.NewValues ?? "—"));
+                        ? $"{l.Reason} • {(!string.IsNullOrWhiteSpace(l.Details) ? l.Details : newValSummary)}"
+                        : (!string.IsNullOrWhiteSpace(l.Details) ? l.Details : newValSummary);
                     return new object[]
                     {
                         l.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
@@ -221,6 +227,27 @@ namespace Polarity.Ui
                 }).ToList(), filtered.Select(u => (object?)u).ToList());
 
                 if (_users.Count == 0) ShowEmpty("No user accounts found."); else HideState();
+            }
+        }
+
+        private void OnExportPdf(object? sender, EventArgs e)
+        {
+            try
+            {
+                string title = _mode switch
+                {
+                    ViewMode.ActivityLogs => "User Activity & Audit Logs",
+                    ViewMode.EmployeeAccounts => "Employee User Accounts Directory",
+                    _ => "System User Accounts Directory"
+                };
+                string period = _mode == ViewMode.ActivityLogs
+                    ? $"{_dtFrom.Value:yyyy-MM-dd} to {_dtTo.Value:yyyy-MM-dd}"
+                    : $"As of {DateTime.Now:yyyy-MM-dd}";
+                ReportExport.ExportGridPdf(this, _grid, title, period);
+            }
+            catch (Exception ex)
+            {
+                Dialogs.Error(this, "Unable to export PDF report.", ex);
             }
         }
 

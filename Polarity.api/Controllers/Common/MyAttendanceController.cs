@@ -34,7 +34,12 @@ namespace Polarity.api.Controllers
             if (user?.EmployeeId != null)
             {
                 var byId = await db.Employees.FirstOrDefaultAsync(e => e.EmployeeId == user.EmployeeId.Value);
-                if (byId != null) return byId;
+                if (byId != null)
+                {
+                    if (!byId.IsActive)
+                        throw new BusinessRuleException("Your employee profile is inactive or separated.", 403);
+                    return byId;
+                }
             }
 
             var email = User.FindFirst(ClaimTypes.Email)?.Value ?? user?.Email;
@@ -244,9 +249,12 @@ namespace Polarity.api.Controllers
         {
             if (req.EndDate.Date < req.StartDate.Date)
                 throw new BusinessRuleException("End date cannot be earlier than start date.");
+            if (string.IsNullOrWhiteSpace(req.Reason))
+                throw new BusinessRuleException("Please provide a reason for your leave request.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var emp = await ResolveEmployeeAsync(db, companyId);
+            var actor = User.ToActor();
             var days = req.DaysCount > 0
                 ? req.DaysCount
                 : (decimal)(req.EndDate.Date - req.StartDate.Date).TotalDays + 1m;
@@ -261,14 +269,30 @@ namespace Polarity.api.Controllers
                 StartDate = req.StartDate.Date,
                 EndDate = req.EndDate.Date,
                 DaysCount = days,
-                Reason = req.Reason?.Trim() ?? string.Empty,
+                Reason = req.Reason.Trim(),
                 Status = LeaveStatus.Pending,
+                BranchId = emp.BranchId ?? actor.BranchId,
+                SubmittedAt = DateTime.UtcNow,
+                DueAt = DateTime.UtcNow.AddHours(48),
                 CreatedAt = DateTime.UtcNow
             };
+            await using var tx = await db.Database.BeginTransactionAsync();
             db.LeaveRequests.Add(entity);
-            StockLedger.Audit(db, User.ToActor(), "Leave Requested", "LeaveRequest", emp.EmployeeId.ToString(),
-                $"{emp.FullName} • {entity.LeaveType} ({entity.StartDate:yyyy-MM-dd} to {entity.EndDate:yyyy-MM-dd}, {entity.DaysCount}d)");
             await db.SaveChangesAsync();
+
+            await new ApprovalService().EnsureSubmittedAsync(
+                db, "Leave & Attendance", "LeaveRequest", entity.LeaveRequestId.ToString(),
+                $"LR-{entity.LeaveRequestId:D4}", $"{emp.FullName} • {entity.LeaveType} ({entity.DaysCount:0.##}d)",
+                actor, totalStages: 1, responsibleRole: "Manager", dueAt: entity.DueAt, branchId: entity.BranchId, remarks: entity.Reason);
+
+            string leaveDateStr = entity.StartDate.Date == entity.EndDate.Date
+                ? $"{entity.StartDate:yyyy-MM-dd}"
+                : $"{entity.StartDate:yyyy-MM-dd} to {entity.EndDate:yyyy-MM-dd}";
+            AuditTrailService.Record(db, actor, "Leave Requested", "LeaveRequest", entity.LeaveRequestId.ToString(),
+                $"{emp.FullName} • {entity.LeaveType} ({leaveDateStr}, {entity.DaysCount:0.##}d)",
+                module: "Leave & Attendance", transactionReference: $"LR-{entity.LeaveRequestId:D4}", branchId: entity.BranchId);
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Created($"/tenant/{companyId}/my-leaves/{entity.LeaveRequestId}", entity);
         }
     }

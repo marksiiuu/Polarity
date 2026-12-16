@@ -495,18 +495,19 @@ namespace Polarity.Ui
 
         public bool Changed { get; private set; }
 
-        public PoDetailDialog(int poId) : base("Purchase Order Details", 860, 590)
+        public PoDetailDialog(int poId) : base("Purchase Order Details", 1020, 640)
         {
             _poId = poId;
             _lblMeta = UiKit.Label("Loading…", 9.5f, Theme.Muted);
-            _lblMeta.Dock = DockStyle.Top;
-            _lblMeta.Height = 82;
+            _lblMeta.UseMnemonic = false;
+            _lblMeta.Margin = new Padding(0, 0, 0, 12);
 
             _lblDeliveryBanner = UiKit.Label("", 9.5f, Theme.Gold, true);
-            _lblDeliveryBanner.Dock = DockStyle.Bottom;
-            _lblDeliveryBanner.Height = 32;
+            _lblDeliveryBanner.UseMnemonic = false;
+            _lblDeliveryBanner.Margin = new Padding(0, 12, 0, 2);
 
             _dgvItems = UiKit.Grid();
+            _dgvItems.Margin = Padding.Empty;
             _dgvItems.Columns.Add("Code", "SKU");
             _dgvItems.Columns.Add("Name", "Product");
             _dgvItems.Columns.Add("Ordered", "Ordered");
@@ -516,14 +517,44 @@ namespace Polarity.Ui
             _dgvItems.Columns.Add("Cost", "PO Unit Cost");
             _dgvItems.Columns.Add("Variance", "Price Change");
             _dgvItems.Columns.Add("Total", "Line Total");
+            UiKit.ConfigureAuditGrid(_dgvItems,
+                ("Code", 85f, 82, false),
+                ("Name", 175f, 145, true),
+                ("Ordered", 68f, 62, false),
+                ("Received", 72f, 66, false),
+                ("Remaining", 82f, 74, false),
+                ("Baseline", 112f, 95, false),
+                ("Cost", 108f, 92, false),
+                ("Variance", 108f, 92, true),
+                ("Total", 118f, 100, false));
 
-            Body.Controls.Add(_dgvItems);
-            Body.Controls.Add(_lblDeliveryBanner);
-            Body.Controls.Add(_lblMeta);
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                BackColor = Theme.Navy,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.Controls.Add(_lblMeta, 0, 0);
+            layout.Controls.Add(_dgvItems, 0, 1);
+            layout.Controls.Add(_lblDeliveryBanner, 0, 2);
+            layout.SizeChanged += (_, _) =>
+            {
+                int wrapW = Math.Max(400, layout.ClientSize.Width - 6);
+                _lblMeta.MaximumSize = new Size(wrapW, 0);
+                _lblDeliveryBanner.MaximumSize = new Size(wrapW, 0);
+            };
+            Body.Controls.Add(layout);
 
-            _btnApprove = AddFooterButton("Review & Approve PO", ButtonKind.Primary, OnApprove, 185);
-            _btnDispatch = AddFooterButton("Dispatch to Delivery", ButtonKind.Primary, OnDispatch, 185);
-            _btnCancelPo = AddFooterButton("Cancel PO", ButtonKind.Danger, OnCancelPo, 115);
+            _btnApprove = AddFooterButton("Review & Approve PO", ButtonKind.Primary, OnApprove, 190);
+            _btnDispatch = AddFooterButton("Dispatch to Delivery", ButtonKind.Primary, OnDispatch, 190);
+            _btnCancelPo = AddFooterButton("Cancel PO", ButtonKind.Danger, OnCancelPo, 130);
             AddFooterButton("Close", ButtonKind.Secondary, (_, _) => Close());
 
             _btnApprove.Visible = _btnDispatch.Visible = _btnCancelPo.Visible = false;
@@ -547,9 +578,9 @@ namespace Polarity.Ui
                 string expDate = po.ExpectedDeliveryDate?.ToLocalTime().ToString("yyyy-MM-dd") ?? "TBD";
 
                 _lblMeta.Text =
-                    $"PO #: {po.PoNumber}   |   Supplier: {po.SupplierName}   |   Status: {po.Status}   |   Expected Arrival: {expDate}\n" +
-                    $"Tax: {po.TaxClassification} ({po.VatRate:0.##}% {(po.IsTaxInclusive ? "Incl." : "Excl.")})   |   Input VAT: {Theme.Money(po.InputVatAmount)}   |   Total: {Theme.Money(po.TotalAmount)}\n" +
-                    $"Price Change: {varStr}   |   Schedule: {delayStr}   |   Approved By: {po.ApprovedBy ?? "—"}   |   Receipts: {_detail.Receipts.Count}";
+                    $"PO #: {po.PoNumber}  |  Supplier: {po.SupplierName}  |  Status: {po.Status}  |  Expected Arrival: {expDate}\n" +
+                    $"Tax: {po.TaxClassification} ({po.VatRate:0.##}% {(po.IsTaxInclusive ? "Incl." : "Excl.")})  |  Input VAT: {Theme.Money(po.InputVatAmount)}  |  Total: {Theme.Money(po.TotalAmount)}\n" +
+                    $"Price Change: {varStr}  |  Schedule: {delayStr}  |  Approved By: {po.ApprovedBy ?? "—"}  |  Receipts: {_detail.Receipts.Count}";
 
                 if (_detail.Delivery != null)
                 {
@@ -647,7 +678,7 @@ namespace Polarity.Ui
         private readonly Button _btnConfirm;
 
         public ApprovePoDialog(PurchaseOrder po, bool dispatchOnly = false)
-            : base(dispatchOnly ? $"Dispatch {po.PoNumber} to Delivery" : $"Approve {po.PoNumber} & Dispatch to Delivery", 565, 515)
+            : base(dispatchOnly ? $"Dispatch {po.PoNumber} to Delivery" : $"Approve {po.PoNumber} & Dispatch to Delivery", 580, 545)
         {
             _po = po;
             _dispatchOnly = dispatchOnly;
@@ -664,18 +695,20 @@ namespace Polarity.Ui
             _lblPriceCheck = UiKit.Label(
                 $"PO Total (Before Delay Discount): {Theme.Money(po.TotalAmount)}  (Base items: {Theme.Money(rawSum)})\n{priceNote}",
                 9.5f, po.PriceVarianceAmount > 0m ? Theme.Warning : Theme.Success);
-            _lblPriceCheck.MaximumSize = new Size(475, 0);
+            _lblPriceCheck.MaximumSize = new Size(495, 0);
             _lblPriceCheck.AutoSize = true;
+            _lblPriceCheck.Margin = Padding.Empty;
 
             var infoBox = new Panel
             {
-                Width = 505,
-                Height = 68,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(520, 68),
                 BackColor = Theme.CardAlt,
                 Padding = new Padding(12, 10, 12, 10),
                 Margin = new Padding(0, 0, 0, 12)
             };
-            _lblPriceCheck.Dock = DockStyle.Fill;
+            _lblPriceCheck.Location = new Point(12, 10);
             infoBox.Controls.Add(_lblPriceCheck);
 
             _cboPersonnel.Items.Add("Unassigned");
@@ -707,16 +740,16 @@ namespace Polarity.Ui
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             stack.Controls.Add(infoBox);
 
-            var rowSched = new FlowLayoutPanel { Width = 515, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var rowSched = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(520, 66), Margin = Padding.Empty, WrapContents = false };
             rowSched.Controls.Add(UiKit.Field("Expected Arrival / Receiving Date *", _dtArrival, 250));
-            rowSched.Controls.Add(UiKit.Field("Delivery Personnel", _cboPersonnel, 225));
+            rowSched.Controls.Add(UiKit.Field("Delivery Personnel", _cboPersonnel, 235));
             stack.Controls.Add(rowSched);
 
             stack.Controls.Add(_chkDelayed);
 
-            var rowDisc = new FlowLayoutPanel { Width = 515, Height = 66, Margin = Padding.Empty, WrapContents = false };
+            var rowDisc = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(520, 66), Margin = Padding.Empty, WrapContents = false };
             rowDisc.Controls.Add(UiKit.Field("Delay Discount (%)", _numDiscountPct, 145));
-            rowDisc.Controls.Add(UiKit.Field("Delay Reason", _txtDelayReason, 330));
+            rowDisc.Controls.Add(UiKit.Field("Delay Reason", _txtDelayReason, 340));
             stack.Controls.Add(rowDisc);
             stack.Controls.Add(_lblPreview);
 

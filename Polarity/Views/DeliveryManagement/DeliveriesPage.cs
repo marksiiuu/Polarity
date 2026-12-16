@@ -332,32 +332,36 @@ namespace Polarity.Ui
 
             private readonly Label _lblHeaderInfo;
             private readonly Label _lblDelaySummary;
-            private readonly ComboBox _cboReceiver = UiKit.Combo(235);
-            private readonly TextBox _txtDrNo = UiKit.TextBox("Supplier DR / Delivery Note #", 215);
+            private readonly ComboBox _cboReceiver = UiKit.Combo(245);
+            private readonly TextBox _txtDrNo = UiKit.TextBox("Supplier DR / Note #", 250);
             private readonly CheckBox _chkDelayArrival = new() { Text = "Arrival Delayed — Apply Discount (%)", AutoSize = true, ForeColor = Theme.Warning, Font = Theme.BodyBold, Margin = new Padding(0, 6, 10, 0) };
             private readonly NumericUpDown _numDelayPct = UiKit.Number(0m, 100m, 2, 105, 5m);
-            private readonly TextBox _txtNotes = UiKit.TextBox("Receiving remarks / condition", 315);
+            private readonly TextBox _txtNotes = UiKit.TextBox("Receiving remarks / condition", 345);
             private readonly DataGridView _grid;
             private readonly Button _btnReceive;
 
             public ReceivePoDeliveryDialog(DeliveryOrder delivery, List<Employee> employees)
-                : base($"Delivery Receiving — {delivery.DeliveryNumber} ({delivery.PoNumber})", 840, 620)
+                : base($"Delivery Receiving — {delivery.DeliveryNumber} ({delivery.PoNumber})", 960, 670)
             {
                 _delivery = delivery;
 
                 _lblHeaderInfo = UiKit.Label("Loading delivery & PO details…", 9.5f, Theme.Text);
-                _lblHeaderInfo.MaximumSize = new Size(760, 0);
+                _lblHeaderInfo.UseMnemonic = false;
+                _lblHeaderInfo.MaximumSize = new Size(880, 0);
                 _lblHeaderInfo.AutoSize = true;
+                _lblHeaderInfo.Margin = Padding.Empty;
 
                 var infoBox = new Panel
                 {
-                    Dock = DockStyle.Top,
-                    Height = 82,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Dock = DockStyle.Fill,
+                    MinimumSize = new Size(890, 82),
                     BackColor = Theme.CardAlt,
-                    Padding = new Padding(12, 10, 12, 10),
-                    Margin = new Padding(0, 0, 0, 10)
+                    Padding = new Padding(14, 12, 14, 12),
+                    Margin = new Padding(0, 0, 0, 14)
                 };
-                _lblHeaderInfo.Dock = DockStyle.Fill;
+                _lblHeaderInfo.Location = new Point(14, 12);
                 infoBox.Controls.Add(_lblHeaderInfo);
 
                 string me = Session.Current?.FullName ?? "";
@@ -383,12 +387,26 @@ namespace Polarity.Ui
                     _cboReceiver.SelectedIndex = 0;
                 }
 
-                var topFields = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 128, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+                var topFields = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    Margin = new Padding(0, 0, 0, 12)
+                };
 
-                var row1 = new FlowLayoutPanel { Width = 780, Height = 62, Margin = Padding.Empty, WrapContents = false };
-                row1.Controls.Add(UiKit.Field("Received By (Who Receives It) *", _cboReceiver, 245));
-                row1.Controls.Add(UiKit.Field("Delivery Note / DR #", _txtDrNo, 225));
-                row1.Controls.Add(UiKit.Field("Receiving Notes", _txtNotes, 305));
+                var row1 = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Margin = new Padding(0, 0, 0, 6),
+                    WrapContents = false
+                };
+                row1.Controls.Add(UiKit.Field("Received By (Who Receives It) *", _cboReceiver, 250));
+                row1.Controls.Add(UiKit.Field("Delivery Note / DR #", _txtDrNo, 255));
+                row1.Controls.Add(UiKit.Field("Receiving Notes", _txtNotes, 350));
 
                 _chkDelayArrival.CheckedChanged += (_, _) =>
                 {
@@ -400,10 +418,17 @@ namespace Polarity.Ui
                 _numDelayPct.Enabled = false;
 
                 _lblDelaySummary = UiKit.Label("", 9f, Theme.Gold, true);
-                _lblDelaySummary.Padding = new Padding(10, 6, 0, 0);
+                _lblDelaySummary.Padding = new Padding(4, 6, 0, 0);
                 _lblDelaySummary.AutoSize = true;
 
-                var row2 = new FlowLayoutPanel { Width = 780, Height = 46, Margin = Padding.Empty, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
+                var row2 = new FlowLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Margin = Padding.Empty,
+                    WrapContents = false,
+                    Padding = new Padding(0, 4, 0, 2)
+                };
                 row2.Controls.Add(_chkDelayArrival);
                 row2.Controls.Add(_numDelayPct);
                 row2.Controls.Add(_lblDelaySummary);
@@ -413,19 +438,45 @@ namespace Polarity.Ui
 
                 _grid = UiKit.Grid();
                 _grid.ReadOnly = false;
+                _grid.Margin = Padding.Empty;
                 _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "PoItemId", Visible = false });
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Product", HeaderText = "Product", ReadOnly = true, FillWeight = 155 });
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "BaselineCost", HeaderText = "Baseline Cost", ReadOnly = true, FillWeight = 75 });
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "PoCost", HeaderText = "PO Cost", ReadOnly = true, FillWeight = 75 });
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "PriceDiff", HeaderText = "Price Change", ReadOnly = true, FillWeight = 80 });
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Remaining", HeaderText = "Remaining", ReadOnly = true, FillWeight = 65 });
-                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReceiveNow", HeaderText = "Receive Now", FillWeight = 75 });
+                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Product", HeaderText = "Product", ReadOnly = true });
+                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "BaselineCost", HeaderText = "Baseline Cost", ReadOnly = true });
+                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "PoCost", HeaderText = "PO Cost", ReadOnly = true });
+                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "PriceDiff", HeaderText = "Price Change", ReadOnly = true });
+                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Remaining", HeaderText = "Remaining", ReadOnly = true });
+                _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReceiveNow", HeaderText = "Receive Now" });
+                UiKit.ConfigureAuditGrid(_grid,
+                    ("Product", 205f, 195, true),
+                    ("BaselineCost", 105f, 95, false),
+                    ("PoCost", 95f, 88, false),
+                    ("PriceDiff", 105f, 92, true),
+                    ("Remaining", 82f, 75, false),
+                    ("ReceiveNow", 92f, 85, false));
 
-                Body.Controls.Add(_grid);
-                Body.Controls.Add(topFields);
-                Body.Controls.Add(infoBox);
+                var layout = new TableLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    ColumnCount = 1,
+                    RowCount = 3,
+                    BackColor = Theme.Navy,
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty
+                };
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                layout.Controls.Add(infoBox, 0, 0);
+                layout.Controls.Add(topFields, 0, 1);
+                layout.Controls.Add(_grid, 0, 2);
+                layout.SizeChanged += (_, _) =>
+                {
+                    _lblHeaderInfo.MaximumSize = new Size(Math.Max(500, layout.ClientSize.Width - 34), 0);
+                };
+                Body.Controls.Add(layout);
 
-                _btnReceive = AddFooterButton("Confirm Arrival & Add to Inventory", ButtonKind.Primary, OnConfirmReceive, 255);
+                _btnReceive = AddFooterButton("Confirm", ButtonKind.Primary, OnConfirmReceive, 130);
                 AddFooterButton("Close", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
 
                 Load += async (_, _) => await LoadDetailAsync();
@@ -454,9 +505,9 @@ namespace Polarity.Ui
                             : $"Price Variance: -{Theme.Money(Math.Abs(po.PriceVarianceAmount))} Savings");
 
                     _lblHeaderInfo.Text =
-                        $"Delivery: {d.DeliveryNumber}   |   PO: {d.PoNumber ?? "—"}   |   Supplier: {d.SupplierName ?? d.CustomerName}   |   Assigned: {d.AssignedPersonnel ?? "Unassigned"}\n" +
+                        $"Delivery: {d.DeliveryNumber}  |  PO: {d.PoNumber ?? "—"}  |  Supplier: {d.SupplierName ?? d.CustomerName}  |  Assigned: {d.AssignedPersonnel ?? "Unassigned"}\n" +
                         $"{arrivalTxt}\n" +
-                        $"{priceTxt}   |   PO Total: {Theme.Money(po?.TotalAmount ?? d.ExpectedTotalAmount ?? 0m)}   |   Status: {d.Status}";
+                        $"{priceTxt}  |  PO Total: {Theme.Money(po?.TotalAmount ?? d.ExpectedTotalAmount ?? 0m)}  |  Status: {d.Status}";
 
                     _grid.Rows.Clear();
                     if (po != null)
@@ -498,7 +549,12 @@ namespace Polarity.Ui
                         _txtDrNo.Enabled = canReceive;
                         _txtNotes.Enabled = canReceive;
                         _grid.Columns["ReceiveNow"]!.ReadOnly = !canReceive;
-                        if (!canReceive) _chkDelayArrival.Enabled = false;
+                        if (!canReceive && !alreadyDisc)
+                        {
+                            // Hide disabled CheckBox so WinForms doesn't render dark-on-dark disabled text
+                            _chkDelayArrival.Visible = false;
+                            _numDelayPct.Visible = false;
+                        }
                     }
                     else
                     {
@@ -597,7 +653,7 @@ namespace Polarity.Ui
             private readonly Button _btnReceive;
 
             public ReceiveBranchTransferDialog(DeliveryOrder delivery, List<Employee> employees)
-                : base($"Branch Transfer — {delivery.DeliveryNumber}", 490, 410)
+                : base($"Branch Transfer — {delivery.DeliveryNumber}", 515, 430)
             {
                 _delivery = delivery;
                 bool canReceive = delivery.Status is DeliveryStatus.Pending or DeliveryStatus.InTransit;
@@ -608,8 +664,10 @@ namespace Polarity.Ui
                     $"To Branch: {delivery.CustomerName}\r\n" +
                     $"Driver: {delivery.AssignedPersonnel ?? "Unassigned"}   |   Status: {delivery.Status}",
                     9.5f, Theme.Text, false);
-                info.MaximumSize = new Size(420, 0);
+                info.UseMnemonic = false;
+                info.MaximumSize = new Size(455, 0);
                 info.AutoSize = true;
+                info.Margin = new Padding(0, 0, 0, 14);
 
                 _cboReceiver.Items.Add(Session.Current.FullName);
                 foreach (var emp in employees)

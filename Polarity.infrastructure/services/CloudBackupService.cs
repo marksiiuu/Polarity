@@ -264,6 +264,13 @@ namespace Polarity.infrastructure.services
                 }
 
                 var (tablesSynced, rowsCopied) = await ReplaceDestinationAtomicAsync(cloudConn, snapshot, excluded);
+                string summary = $"Master backup synced {tablesSynced} tables ({rowsCopied:#,##0} rows) to cloud '{cloudCsb.InitialCatalog}' (requested by {actor.Name}).";
+                AuditTrailService.RecordMaster(
+                    _masterDb, actor, "Master Cloud Sync", "Backup", "MasterDatabase",
+                    cloudCsb.InitialCatalog, cloudCsb.InitialCatalog,
+                    newValues: AuditTrailService.Snapshot(new { tablesSynced, rowsCopied, Target = cloudCsb.InitialCatalog }));
+                await _masterDb.SaveChangesAsync();
+
                 return new CloudBackupSyncResultDto
                 {
                     Direction = "LocalToCloud",
@@ -272,7 +279,7 @@ namespace Polarity.infrastructure.services
                     TablesSynced = tablesSynced,
                     RowsCopied = rowsCopied,
                     SyncedAtUtc = DateTime.UtcNow,
-                    Message = $"Master backup synced {tablesSynced} tables ({rowsCopied:#,##0} rows) to cloud '{cloudCsb.InitialCatalog}' (requested by {actor.Name})."
+                    Message = summary
                 };
             }
             catch (BusinessRuleException) { throw; }
@@ -467,14 +474,13 @@ namespace Polarity.infrastructure.services
 
         private static BusinessRuleException WrapCloudConnectivityException(Exception ex)
         {
-            string safeDetail = ex.InnerException?.Message ?? ex.Message;
             if (ex is SqlException or TimeoutException)
             {
                 return new BusinessRuleException(
-                    $"Unable to reach or sync with the cloud backup server ({safeDetail}). Your local data is safe and unaffected—check your internet connection and retry.",
+                    "Unable to reach or sync with the cloud backup server. Your local data is safe and unaffected—check your internet connection and retry.",
                     503);
             }
-            return new BusinessRuleException($"Cloud backup sync failed ({safeDetail}). Check server connectivity and try again.", 500);
+            return new BusinessRuleException("Cloud backup sync failed. Verify server connectivity and permissions, then try again.", 500);
         }
 
         private sealed record TableSnapshot(string QuotedTableName, List<string> Columns, DataTable Rows);

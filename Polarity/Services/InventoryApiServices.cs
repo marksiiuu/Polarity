@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading.Tasks;
+using Polarity.domain.contracts;
 using Polarity.domain.entities;
 
 namespace Polarity.Services
@@ -31,5 +32,19 @@ namespace Polarity.Services
 
         public Task<Product?> ReactivateProductAsync(int productId) =>
             SendAsync<Product?>(HttpMethod.Put, Tenant($"products/{productId}/reactivate"));
+
+        public async Task<decimal> GetDefaultThresholdAsync(int? branchId = null)
+        {
+            var res = await GetAsync<DefaultThresholdResponse?>(Tenant("inventory/thresholds/default") + Query(("branchId", branchId)));
+            return res?.DefaultThreshold ?? 10m;
+        }
+
+        public Task SaveThresholdsAsync(BulkThresholdUpdateRequest req, int? branchId = null) =>
+            SendAsync<object>(HttpMethod.Put, Tenant("inventory/thresholds") + Query(("branchId", branchId)), req);
+
+        private sealed class DefaultThresholdResponse
+        {
+            public decimal DefaultThreshold { get; set; }
+        }
     }
 }

@@ -93,24 +93,26 @@ namespace Polarity.Ui
         private int? _pendingSelectPeriodId;
 
         public PayrollPage()
-            : base("Payroll Management", "3-stage workflow (Compute -> Admin Approval -> Finance Release) with PH statutory deductions & loans.")
+            : base("Payroll Management", "Payroll workflow with statutory deductions.")
         {
-            _btnSubmit = UiKit.Button("Submit", ButtonKind.Secondary, 86, OnSubmit);
+            _btnSubmit = UiKit.Button("Submit", ButtonKind.Secondary, 88, OnSubmit);
             _btnAdminReview = UiKit.Button("Admin Review", ButtonKind.Secondary, 118, OnAdminReview);
-            _btnRelease = UiKit.Button("Release Funds", ButtonKind.Primary, 122, OnRelease);
-            _btnDeleteDraft = UiKit.Button("Delete", ButtonKind.Danger, 74, OnDeleteDraft);
+            _btnRelease = UiKit.Button("Release Funds", ButtonKind.Primary, 126, OnRelease);
+            _btnDeleteDraft = UiKit.Button("Delete", ButtonKind.Danger, 82, OnDeleteDraft);
 
-            AddActions(
-                UiKit.Button("+ Compute", ButtonKind.Primary, 108, OnCompute),
+            var actionButtons = new Button[]
+            {
+                UiKit.Button("Compute", ButtonKind.Primary, 102, OnCompute),
                 _btnSubmit,
                 _btnAdminReview,
                 _btnRelease,
                 _btnDeleteDraft,
-                UiKit.Button("Stat Config", ButtonKind.Secondary, 98, OnContributionConfig),
-                UiKit.Button("+ Loan", ButtonKind.Secondary, 76, OnGrantLoan),
-                UiKit.Button("Log Att.", ButtonKind.Secondary, 82, OnLogAttendance),
-                UiKit.Button("↻", ButtonKind.Secondary, 40, async (_, _) => await LoadAsync())
-            );
+                UiKit.Button("Stat Config", ButtonKind.Secondary, 104, OnContributionConfig),
+                UiKit.Button("Add Loan", ButtonKind.Secondary, 94, OnGrantLoan),
+                UiKit.Button("↻", ButtonKind.Secondary, 44, async (_, _) => await LoadAsync())
+            };
+            foreach (var btn in actionButtons) btn.Margin = new Padding(6, 0, 0, 6);
+            AddActions(actionButtons);
 
             SetCards(
                 UiKit.SummaryCard("Payroll Runs", out _lblPeriods, out _, Theme.Info),
@@ -216,7 +218,7 @@ namespace Polarity.Ui
                         p.Status,
                         "Open"
                     }).ToList(), _periods.Select(p => (object?)p).ToList());
-                    if (_periods.Count == 0) ShowEmpty("No payroll runs found. Click '+ Compute' to generate payroll."); else HideState();
+                    if (_periods.Count == 0) ShowEmpty("No payroll runs found. Click 'Compute' to generate payroll."); else HideState();
                 }
                 else if (_mode == PayrollViewMode.Attendance)
                 {
@@ -283,10 +285,10 @@ namespace Polarity.Ui
             if (_cboPeriod.SelectedIndex < 0 || _cboPeriod.SelectedIndex >= _periods.Count)
             {
                 _lblLatestGross.Text = _lblErCost.Text = _lblLatestNet.Text = _lblStatus.Text = "—";
-                _lblStageBanner.Text = "No payroll periods found. Click '+ Compute' to generate payroll.";
+                _lblStageBanner.Text = "No payroll periods found. Click 'Compute' to generate payroll.";
                 DisablePeriodWorkflowButtons();
                 _pager.SetRows(new());
-                ShowEmpty("No payroll periods yet. Click '+ Compute' to run payroll.");
+                ShowEmpty("No payroll periods yet. Click 'Compute' to run payroll.");
                 return;
             }
 
@@ -396,7 +398,7 @@ namespace Polarity.Ui
             _grid.Columns.Add("Bal", "Remaining");
             _grid.Columns.Add("Status", "Status");
             UiKit.ColorStatusColumn(_grid, "Status");
-            _grid.Columns.Add(UiKit.GridButton("Action", "Action", 76));
+            _grid.Columns.Add(UiKit.GridButton("Action", "", 76));
         }
 
         private void ConfigureRemittanceColumns()
@@ -511,13 +513,6 @@ namespace Polarity.Ui
                 await LoadAsync();
         }
 
-        private async void OnLogAttendance(object? sender, EventArgs e)
-        {
-            using var dlg = new AttendanceDialog(_hrApi, _api);
-            if (dlg.ShowDialog(this) == DialogResult.OK && _mode == PayrollViewMode.Attendance)
-                await LoadAsync();
-        }
-
         private void OnExportPdf(object? sender, EventArgs e)
         {
             string title = _cboView.SelectedItem?.ToString() ?? "Payroll Summary";
@@ -569,11 +564,11 @@ namespace Polarity.Ui
                 _start.ValueChanged += (_, _) => SyncEndDate();
 
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-                var r1 = new FlowLayoutPanel { Width = 470, Height = 66, Margin = Padding.Empty, WrapContents = false };
+                var r1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r1.Controls.Add(UiKit.Field("Pay Frequency", _cboFreq, 185));
                 r1.Controls.Add(UiKit.Field("Branch Scope", _cboBranch, 240));
 
-                var r2 = new FlowLayoutPanel { Width = 470, Height = 66, Margin = Padding.Empty, WrapContents = false };
+                var r2 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r2.Controls.Add(UiKit.Field("Start Date", _start, 185));
                 r2.Controls.Add(UiKit.Field("End Date", _end, 240));
 
@@ -664,7 +659,9 @@ namespace Polarity.Ui
                 _cboDecision.SelectedIndex = 0;
 
                 var info = UiKit.Label($"Gross {Theme.Money(p.TotalGross)}  •  EE Statutory {Theme.Money(p.TotalEmployeeContributions + p.TotalWithholdingTax)}  •  Net {Theme.Money(p.TotalNet)}", 9f, Theme.Gold);
+                info.MaximumSize = new Size(415, 0);
                 info.AutoSize = true;
+                info.Margin = new Padding(0, 0, 0, 12);
 
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
                 stack.Controls.Add(info);
@@ -697,7 +694,7 @@ namespace Polarity.Ui
             private readonly DateTimePicker _dtRel = UiKit.DatePicker(190);
             private readonly TextBox _txtNotes = UiKit.TextBox("Disbursement notes (optional)", 400);
 
-            public PayrollReleaseDialog(PayrollPeriod p, PayrollApiService api) : base($"Release Payroll Funds — {p.PeriodCode}", 470, 410)
+            public PayrollReleaseDialog(PayrollPeriod p, PayrollApiService api) : base($"Release Payroll Funds — {p.PeriodCode}", 470, 440)
             {
                 _p = p; _api = api;
                 _cboMethod.Items.AddRange(new object[] { PaymentMethods.BankTransfer, PaymentMethods.Cash, PaymentMethods.EWallet });
@@ -705,11 +702,13 @@ namespace Polarity.Ui
                 _txtRef.Text = $"PAYREL-{DateTime.Now:yyyyMMdd}-{p.PayrollPeriodId:D3}";
 
                 var info = UiKit.Label($"Net Disbursed to Employees: {Theme.Money(p.TotalNet)}\nTotal Expense Posted (Gross + ER Contrib): {Theme.Money(p.TotalGross + p.TotalEmployerContributions)}", 9f, Theme.Gold);
+                info.MaximumSize = new Size(415, 0);
                 info.AutoSize = true;
+                info.Margin = new Padding(0, 0, 0, 12);
 
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
                 stack.Controls.Add(info);
-                var r1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+                var r1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r1.Controls.Add(UiKit.Field("Payment Method", _cboMethod, 190));
                 r1.Controls.Add(UiKit.Field("Release Reference # *", _txtRef, 190));
                 stack.Controls.Add(r1);
@@ -717,7 +716,7 @@ namespace Polarity.Ui
                 stack.Controls.Add(UiKit.Field("Notes", _txtNotes, 400));
                 Body.Controls.Add(stack);
 
-                AddFooterButton("Release & Post", ButtonKind.Primary, async (s, _) =>
+                AddFooterButton("Release Funds", ButtonKind.Primary, async (s, _) =>
                 {
                     if (s is Button b) b.Enabled = false;
                     try
@@ -761,25 +760,28 @@ namespace Polarity.Ui
             {
                 _api = api;
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-                var r1 = new FlowLayoutPanel { Width = 540, Height = 64, Margin = Padding.Empty, WrapContents = false };
+                var r1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r1.Controls.Add(UiKit.Field("SSS EE (%)", _sssEe, 125));
                 r1.Controls.Add(UiKit.Field("SSS ER (%)", _sssEr, 125));
                 r1.Controls.Add(UiKit.Field("SSS Min Credit", _sssMin, 125));
                 r1.Controls.Add(UiKit.Field("SSS Max Credit", _sssMax, 125));
 
-                var r2 = new FlowLayoutPanel { Width = 540, Height = 64, Margin = Padding.Empty, WrapContents = false };
+                var r2 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r2.Controls.Add(UiKit.Field("SSS EC/Mo (₱)", _sssEc, 125));
                 r2.Controls.Add(UiKit.Field("PhilHealth (%)", _phRate, 125));
                 r2.Controls.Add(UiKit.Field("PH Floor (₱)", _phFloor, 125));
                 r2.Controls.Add(UiKit.Field("PH Ceiling (₱)", _phCeil, 125));
 
-                var r3 = new FlowLayoutPanel { Width = 540, Height = 64, Margin = Padding.Empty, WrapContents = false };
+                var r3 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r3.Controls.Add(UiKit.Field("Pag-IBIG EE (%)", _piEe, 125));
                 r3.Controls.Add(UiKit.Field("Pag-IBIG ER (%)", _piEr, 125));
                 r3.Controls.Add(UiKit.Field("Pag-IBIG Cap", _piCap, 125));
                 r3.Controls.Add(UiKit.Field("WHT Exempt/Mo", _taxExempt, 125));
 
-                stack.Controls.Add(UiKit.Label("Configured rates apply prospectively while preserving historical payroll deduction records.", 9f, Theme.Muted));
+                var cfgNote = UiKit.Label("Configured rates apply prospectively while preserving historical payroll deduction records.", 9f, Theme.Muted);
+                cfgNote.MaximumSize = new Size(540, 0);
+                cfgNote.Margin = new Padding(0, 0, 0, 10);
+                stack.Controls.Add(cfgNote);
                 stack.Controls.Add(r1);
                 stack.Controls.Add(r2);
                 stack.Controls.Add(r3);
@@ -861,7 +863,7 @@ namespace Polarity.Ui
 
                 var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
                 stack.Controls.Add(UiKit.Field("Employee *", _cboEmp, 400));
-                var r1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
+                var r1 = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false };
                 r1.Controls.Add(UiKit.Field("Loan Type", _cboType, 190));
                 r1.Controls.Add(UiKit.Field("Principal Amount (₱) *", _numPrincipal, 190));
                 stack.Controls.Add(r1);
@@ -900,78 +902,6 @@ namespace Polarity.Ui
                     }
                     catch (Exception ex) { Dialogs.Error(this, "Unable to load employees.", ex); }
                 };
-            }
-        }
-
-        [System.ComponentModel.DesignerCategory("Code")]
-        private sealed class AttendanceDialog : DialogBase
-        {
-            private readonly HrApiService _hr;
-            private readonly PayrollApiService _pay;
-            private readonly ComboBox _cboEmp = UiKit.Combo(400);
-            private readonly DateTimePicker _dt = UiKit.DatePicker(180);
-            private readonly ComboBox _cboStatus = UiKit.Combo(180);
-            private readonly NumericUpDown _hours = UiKit.Number(0, 24, 2, 180);
-            private readonly NumericUpDown _ot = UiKit.Number(0, 16, 2, 180);
-            private readonly TextBox _notes = UiKit.TextBox("Optional notes", 400);
-            private readonly Button _save;
-
-            private record EmpOpt(int Id, string Name) { public override string ToString() => Name; }
-
-            public AttendanceDialog(HrApiService hr, PayrollApiService pay) : base("Log Employee Attendance", 470, 410)
-            {
-                _hr = hr; _pay = pay;
-                _hours.Value = 8;
-                _cboStatus.Items.AddRange(new object[] { "Present", "Half-Day", "Absent", "On Leave" });
-                _cboStatus.SelectedIndex = 0;
-
-                var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-                stack.Controls.Add(UiKit.Field("Employee *", _cboEmp, 400));
-                var r1 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
-                r1.Controls.Add(UiKit.Field("Work Date", _dt, 185));
-                r1.Controls.Add(UiKit.Field("Status", _cboStatus, 185));
-                var r2 = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
-                r2.Controls.Add(UiKit.Field("Hours Worked", _hours, 185));
-                r2.Controls.Add(UiKit.Field("Overtime Hours", _ot, 185));
-                stack.Controls.Add(r1);
-                stack.Controls.Add(r2);
-                stack.Controls.Add(UiKit.Field("Notes", _notes, 400));
-                Body.Controls.Add(stack);
-
-                _save = AddFooterButton("Save", ButtonKind.Primary, OnSave);
-                AddFooterButton("Cancel", ButtonKind.Secondary, (_, _) => DialogResult = DialogResult.Cancel);
-
-                Load += async (_, _) =>
-                {
-                    try
-                    {
-                        var emps = await _hr.GetEmployeesAsync(activeOnly: true);
-                        foreach (var emp in emps) _cboEmp.Items.Add(new EmpOpt(emp.EmployeeId, $"{emp.FullName} ({emp.EmployeeCode})"));
-                        if (_cboEmp.Items.Count > 0) _cboEmp.SelectedIndex = 0;
-                    }
-                    catch (Exception ex) { Dialogs.Error(this, "Unable to load employees.", ex); }
-                };
-            }
-
-            private async void OnSave(object? sender, EventArgs e)
-            {
-                if (_cboEmp.SelectedItem is not EmpOpt emp) { Dialogs.Warn(this, "Select an employee."); return; }
-                _save.Enabled = false;
-                try
-                {
-                    await _pay.LogAttendanceAsync(new AttendanceRecord
-                    {
-                        EmployeeId = emp.Id,
-                        WorkDate = _dt.Value.Date,
-                        Status = _cboStatus.SelectedItem?.ToString() ?? "Present",
-                        HoursWorked = _hours.Value,
-                        OvertimeHours = _ot.Value,
-                        Notes = _notes.Text.Trim()
-                    });
-                    DialogResult = DialogResult.OK;
-                }
-                catch (Exception ex) { Dialogs.Error(this, "Unable to log attendance.", ex); }
-                finally { _save.Enabled = true; }
             }
         }
     }

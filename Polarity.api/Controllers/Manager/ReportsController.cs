@@ -75,10 +75,19 @@ namespace Polarity.api.Controllers
             bool isAdminOrAbove = User.IsInRole(Roles.Administrator) || User.IsInRole(Roles.SuperAdmin);
             bool isManagerOrAbove = isAdminOrAbove || User.IsInRole(Roles.Manager);
 
-            if (!isManagerOrAbove && lowerType is not ("sales" or "inventory" or "stock_movements" or "low_stock" or "deliveries" or "movements" or "audit"))
+            if (!isManagerOrAbove && lowerType is not ("summary" or "pending_modules" or "approved_modules" or "sales" or "inventory" or "stock_movements" or "low_stock" or "deliveries" or "movements" or "audit" or "audit_logs"))
                 throw new BusinessRuleException("You do not have permission to view this management report.", 403);
 
             await using var db = await _factory.CreateAsync(companyId);
+            if (!isManagerOrAbove)
+            {
+                var actor = User.ToActor();
+                if (actor.BranchId.HasValue &&
+                    await db.Branches.AsNoTracking().AnyAsync(b => b.BranchId == actor.BranchId.Value && !b.IsHeadOffice))
+                {
+                    branchId = actor.BranchId.Value;
+                }
+            }
             var startUtc = (from ?? DateTime.Today.AddDays(-30)).ToUniversalTime();
             var endUtc = (to ?? DateTime.Today.AddDays(1)).ToUniversalTime();
             var term = search?.Trim() ?? "";
@@ -124,10 +133,14 @@ namespace Polarity.api.Controllers
                 "employees_by_dept" => await ReportBuildersExtended.BuildEmployeesByGroupAsync(db, false, term),
                 "employees_by_branch" => await ReportBuildersExtended.BuildEmployeesByGroupAsync(db, true, term),
 
+                "summary" => await ReportBuildersExtended.BuildExecutiveModuleSummaryReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term),
+                "pending_modules" => await ReportBuildersExtended.BuildAllPendingModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term),
+                "approved_modules" => await ReportBuildersExtended.BuildAllApprovedModulesReportAsync(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, branchId, term),
+
                 "approvals" => await ReportBuildersExtended.BuildApprovalReportAsync(db, enabled, isManagerOrAbove, startUtc, endUtc, branchId, term),
                 "user_activity" => await ReportBuildersExtended.BuildUserActivityReportAsync(db, startUtc, endUtc, term),
                 "voided_transactions" => await ReportBuildersExtended.BuildVoidedTransactionsReportAsync(db, startUtc, endUtc, term),
-                "movements" or "audit" => await BuildAllMovementsReport(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, term, user, module, action, branchId),
+                "movements" or "audit" or "audit_logs" => await BuildAllMovementsReport(db, enabled, isManagerOrAbove, isAdminOrAbove, startUtc, endUtc, term, user, module, action, branchId),
                 _ => null
             };
 
@@ -900,11 +913,13 @@ namespace Polarity.api.Controllers
         {
             var enabledSet = enabledModules.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            var logs = await db.AuditLogs.AsNoTracking()
+            var logs = (await db.AuditLogs.AsNoTracking()
                 .Where(a => a.Timestamp >= fromUtc && a.Timestamp < toUtc)
                 .OrderByDescending(a => a.Timestamp)
                 .ThenByDescending(a => a.AuditLogId)
-                .ToListAsync();
+                .ToListAsync())
+                .Where(a => !AuditTrailService.IsExcludedSystemNoise(a))
+                .ToList();
 
             var auditedPoIds = new HashSet<int>();
             var auditedGrIds = new HashSet<int>();
@@ -1036,15 +1051,19 @@ namespace Polarity.api.Controllers
 
             foreach (var log in logs)
             {
-                var (modLabel, reqMod, minRole) = ClassifyAuditModule(log.EntityType);
+                var (modLabel, reqMod, minRole) = ClassifyAuditModule(log.EntityType, log.Module);
                 bool permitted = log.EntityType == "Sale"
                     ? allowSales
                     : IsMovementAllowed(reqMod, minRole, enabledSet, isManagerOrAbove, isAdminOrAbove);
                 if (!permitted) continue;
 
                 string actor = string.IsNullOrWhiteSpace(log.UserName) ? "System" : log.UserName!;
-                string reference = string.IsNullOrWhiteSpace(log.EntityId) ? "—" : log.EntityId!;
+                string reference = !string.IsNullOrWhiteSpace(log.TransactionReference)
+                    ? log.TransactionReference!
+                    : (!string.IsNullOrWhiteSpace(log.EntityId) ? log.EntityId! : "—");
                 string details = string.IsNullOrWhiteSpace(log.Details) ? log.Action : log.Details!;
+                if (!string.IsNullOrWhiteSpace(log.Reason) && !details.Contains(log.Reason, StringComparison.OrdinalIgnoreCase))
+                    details = $"{details} | Reason: {log.Reason}";
                 string taxStatus = "Non-Tax Event";
                 string vatAmt = "₱0.00";
                 string impact = "—";
@@ -1392,7 +1411,7 @@ namespace Polarity.api.Controllers
                 ["vat"] = x.VatAmount,
                 ["amt"] = x.ImpactAmount
             }).ToList();
-            return new("All ERP Movements & Audit Trail", cards, chart, cols, rows);
+            return new("Audit Logs — All System Movements", cards, chart, cols, rows);
         }
 
         private static bool IsMovementAllowed(
@@ -1408,27 +1427,36 @@ namespace Polarity.api.Controllers
             };
         }
 
-        private static (string ModuleLabel, string? RequiredModule, string MinRole) ClassifyAuditModule(string entityType) =>
-            entityType switch
+        private static (string ModuleLabel, string? RequiredModule, string MinRole) ClassifyAuditModule(string entityType, string? logModule)
+        {
+            if (string.Equals(logModule, "Settings", StringComparison.OrdinalIgnoreCase))
+                return ("Settings", ErpModules.Settings, "Admin");
+
+            return entityType switch
             {
-                "Sale" => ("POS / Sales", ErpModules.Sales, "Staff"),
+                "Sale" or "SaleReturn" => ("POS / Sales", ErpModules.Sales, "Staff"),
                 "Customer" => ("Customers", ErpModules.Customers, "Staff"),
-                "Product" or "ProductCategory" or "Inventory" => ("Inventory", ErpModules.Inventory, "Staff"),
+                "Product" or "ProductCategory" or "Inventory" or "StockMovement" => ("Inventory", ErpModules.Inventory, "Staff"),
                 "Supplier" => ("Suppliers", ErpModules.Suppliers, "Staff"),
                 "DeliveryOrder" => ("Deliveries", ErpModules.Deliveries, "Staff"),
                 "PurchaseOrder" or "PurchaseRequest" or "GoodsReceipt" => ("Procurement", ErpModules.Procurement, "Manager"),
                 "FinancialTransaction" or "AccountPayable" or "AccountReceivable" or "PaymentRecord"
-                    or "TaxConfiguration" or "TaxAdjustment" or "TaxPayment" => ("Finance & Tax", ErpModules.Finance, "Manager"),
-                "PayrollPeriod" => ("Payroll", ErpModules.Payroll, "Manager"),
-                "Employee" => ("Employees", ErpModules.Employees, "Manager"),
+                    or "TaxConfiguration" or "TaxAdjustment" or "TaxPayment" or "TaxManagement"
+                    or "ExpenseCategory" or "BranchExpenseAllocationRule" => ("Finance & Tax", ErpModules.Finance, "Manager"),
+                "PayrollPeriod" or "PayrollRecord" or "PayrollContributionSetting"
+                    or "PayrollContributionConfig" or "EmployeeLoan" => ("Payroll", ErpModules.Payroll, "Manager"),
+                "Employee" or "EmploymentHistory" or "CompensationSetting" => ("Employees", ErpModules.Employees, "Manager"),
                 "Department" => ("Departments", ErpModules.Departments, "Manager"),
                 "LeaveRequest" => ("Leave & Attendance", ErpModules.LeaveAttendance, "Manager"),
                 "AttendanceRecord" => ("Attendance", ErpModules.MyAttendance, "Manager"),
-                "Branch" => ("Branches", ErpModules.Branches, "Admin"),
+                "ApprovalRequest" => ("Approvals", null, "Manager"),
+                "TenantSubscription" => ("Subscription", ErpModules.Settings, "Admin"),
+                "Branch" or "BranchInventory" => ("Branches", ErpModules.Branches, "Manager"),
                 "ApplicationUser" => ("User Management", ErpModules.Users, "Admin"),
                 "System" => ("Backup & System", ErpModules.Backup, "Admin"),
-                _ => ("General", null, "Manager")
+                _ => (string.IsNullOrWhiteSpace(logModule) ? "General" : logModule, null, "Manager")
             };
+        }
 
         private static string FormatTaxableStatus(string? taxClassification, bool supplierVatRegistered = true)
         {
