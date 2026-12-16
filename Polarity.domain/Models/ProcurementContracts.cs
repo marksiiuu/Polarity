@@ -17,6 +17,7 @@ namespace Polarity.domain.contracts
         public string TaxClassification { get; set; } = Polarity.domain.entities.TaxClassifications.Vatable;
         public bool IsTaxInclusive { get; set; }
         public decimal? VatRate { get; set; }
+        public string PaymentMethod { get; set; } = Polarity.domain.entities.PaymentMethods.Cash;
         public string? Notes { get; set; }
         public List<PurchaseLineInput> Items { get; set; } = new();
     }

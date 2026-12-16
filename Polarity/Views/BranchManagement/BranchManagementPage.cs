@@ -171,7 +171,7 @@ namespace Polarity.Ui
                 if (Session.IsAdminOrAbove)
                 {
                     _grid.Columns.Add(UiKit.GridButton("Edit", "Edit", 68));
-                    _grid.Columns.Add(UiKit.GridButton("Toggle", "Archive", 82));
+                    _grid.Columns.Add(UiKit.GridButton("Toggle", "", 96));
                 }
             }
             else

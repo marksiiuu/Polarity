@@ -78,6 +78,7 @@ namespace Polarity.domain.entities
         public bool IsTaxInclusive { get; set; }
         public decimal VatRate { get; set; }
         public decimal InputVatAmount { get; set; }
+        public string PaymentMethod { get; set; } = PaymentMethods.Cash;
         public string Status { get; set; } = PurchaseOrderStatus.PendingApproval;
 
         public string CreatedByUserId { get; set; } = string.Empty;

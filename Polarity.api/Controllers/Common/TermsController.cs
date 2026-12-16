@@ -1,3 +1,6 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -138,31 +141,106 @@ namespace Polarity.api.Controllers
             }
         }
 
+        private static string GetAckSettingKey(string userId) =>
+            userId.Length <= 50
+                ? $"TermsAck:{userId}"
+                : $"TermsAck:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userId)))[..32]}";
+
+        private static string BuildVersionStamp(string activeKey, DateTime updatedAtUtc) =>
+            $"{activeKey}@{updatedAtUtc.ToUniversalTime().Ticks}";
+
         [HttpGet]
         [Authorize]
         public async Task<IActionResult> GetTerms()
         {
+            string activeKey = await EnsureVersionHistorySeededAsync();
+            var activeVer = await _masterDb.PlatformSettings.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.SettingKey == activeKey);
             var setting = await _masterDb.PlatformSettings.AsNoTracking()
                 .FirstOrDefaultAsync(s => s.SettingKey == TermsKey);
 
-            if (setting == null)
+            var doc = activeVer ?? setting;
+            string title = doc?.Title ?? "Terms & Conditions";
+            string content = doc?.Content ?? DefaultTerms;
+            DateTime updatedAt = doc?.UpdatedAt ?? DateTime.UtcNow;
+            string? updatedBy = doc?.UpdatedBy ?? "System Default";
+            int verNum = ParseVersionNumber(activeKey);
+            string versionLabel = verNum > 0 ? $"v{verNum}" : "v1";
+            string stamp = BuildVersionStamp(activeKey, updatedAt);
+
+            bool requiresAck = false;
+            if (!User.IsInRole(Roles.SuperAdmin))
             {
-                return Ok(new TermsDto
+                string? userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.Identity?.Name;
+                if (!string.IsNullOrWhiteSpace(userId))
                 {
-                    Title = "Terms & Conditions",
-                    Content = DefaultTerms,
-                    UpdatedAt = DateTime.UtcNow,
-                    UpdatedBy = "System Default"
-                });
+                    string ackKey = GetAckSettingKey(userId);
+                    var ack = await _masterDb.PlatformSettings.AsNoTracking()
+                        .FirstOrDefaultAsync(s => s.SettingKey == ackKey);
+                    requiresAck = ack == null || !string.Equals(ack.Content, stamp, StringComparison.Ordinal);
+                }
             }
 
             return Ok(new TermsDto
             {
-                Title = setting.Title,
-                Content = setting.Content,
-                UpdatedAt = setting.UpdatedAt,
-                UpdatedBy = setting.UpdatedBy
+                Title = title,
+                Content = content,
+                UpdatedAt = updatedAt,
+                UpdatedBy = updatedBy,
+                VersionLabel = versionLabel,
+                VersionStamp = stamp,
+                RequiresAcknowledgment = requiresAck
             });
+        }
+
+        [HttpPost("acknowledge")]
+        [Authorize]
+        public async Task<IActionResult> AcknowledgeTerms([FromBody] AcknowledgeTermsRequest? req = null)
+        {
+            string activeKey = await EnsureVersionHistorySeededAsync();
+            var activeVer = await _masterDb.PlatformSettings.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.SettingKey == activeKey);
+            var setting = await _masterDb.PlatformSettings.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.SettingKey == TermsKey);
+
+            var doc = activeVer ?? setting;
+            DateTime currentUpdated = doc?.UpdatedAt ?? DateTime.UtcNow;
+            string currentStamp = BuildVersionStamp(activeKey, currentUpdated);
+            string ackStamp = !string.IsNullOrWhiteSpace(req?.VersionStamp) ? req.VersionStamp.Trim() : currentStamp;
+
+            var actor = User.ToActor();
+            string ackKey = GetAckSettingKey(actor.UserId);
+            var existing = await _masterDb.PlatformSettings.FirstOrDefaultAsync(s => s.SettingKey == ackKey);
+            if (existing == null)
+            {
+                _masterDb.PlatformSettings.Add(new PlatformSetting
+                {
+                    SettingKey = ackKey,
+                    Title = doc?.Title ?? "Terms & Conditions",
+                    Content = ackStamp,
+                    UpdatedAt = DateTime.UtcNow,
+                    UpdatedBy = actor.Name
+                });
+            }
+            else
+            {
+                existing.Title = doc?.Title ?? "Terms & Conditions";
+                existing.Content = ackStamp;
+                existing.UpdatedAt = DateTime.UtcNow;
+                existing.UpdatedBy = actor.Name;
+            }
+
+            AuditTrailService.RecordMaster(
+                _masterDb,
+                actor,
+                "Terms & Conditions Acknowledged",
+                "Terms & Conditions",
+                "PlatformSetting",
+                ackKey,
+                ackStamp);
+            await _masterDb.SaveChangesAsync();
+
+            return Ok(new { Acknowledged = true, VersionStamp = ackStamp });
         }
 
         [HttpGet("versions")]
@@ -364,6 +442,14 @@ namespace Polarity.api.Controllers
         public string Content { get; set; } = string.Empty;
         public DateTime UpdatedAt { get; set; }
         public string? UpdatedBy { get; set; }
+        public string VersionLabel { get; set; } = "v1";
+        public string VersionStamp { get; set; } = string.Empty;
+        public bool RequiresAcknowledgment { get; set; }
+    }
+
+    public class AcknowledgeTermsRequest
+    {
+        public string? VersionStamp { get; set; }
     }
 
     public class TermsVersionDto

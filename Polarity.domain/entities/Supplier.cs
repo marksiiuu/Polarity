@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text;
 
 namespace Polarity.domain.entities
@@ -42,6 +43,12 @@ namespace Polarity.domain.entities
 
         public decimal CreditLimit { get; set; }
         public int PaymentTermsDays { get; set; } = 30;
+        public bool CreditHold { get; set; }
+
+        [NotMapped] public decimal OpenApBalance { get; set; }
+        [NotMapped] public decimal OverdueApBalance { get; set; }
+        [NotMapped] public int OverdueApCount { get; set; }
+        [NotMapped] public decimal AvailableCredit => CreditLimit > 0m ? Math.Max(0m, CreditLimit - OpenApBalance) : 0m;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }

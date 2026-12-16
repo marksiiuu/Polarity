@@ -272,6 +272,7 @@ namespace Polarity.api.Controllers
                 TaxClassification = req.TaxClassification,
                 IsTaxInclusive = req.IsTaxInclusive,
                 VatRate = req.VatRate,
+                PaymentMethod = req.CreatePayable ? PaymentMethods.Credit : PaymentMethods.Cash,
                 Notes = string.IsNullOrWhiteSpace(req.Notes)
                     ? $"Direct branch supply for {toBranch.BranchCode} — {toBranch.BranchName}"
                     : req.Notes.Trim(),
@@ -310,18 +311,14 @@ namespace Polarity.api.Controllers
                 }, actor);
                 receipt = gr;
 
-                if (req.CreatePayable && await _moduleService.IsModuleEnabledAsync(companyId, ErpModules.Finance))
+                if (req.CreatePayable && !string.IsNullOrWhiteSpace(req.PaymentTerms))
                 {
-                    await new FinanceService(db).CreatePayableAsync(new Polarity.domain.contracts.CreatePayableDto
+                    var autoAp = await db.AccountsPayable.FirstOrDefaultAsync(a => a.GoodsReceiptId == gr.GoodsReceiptId);
+                    if (autoAp != null)
                     {
-                        SupplierId = po.SupplierId,
-                        SupplierName = po.SupplierName,
-                        DueDate = DateTime.UtcNow.Date.AddDays(30),
-                        PaymentTerms = string.IsNullOrWhiteSpace(req.PaymentTerms) ? "Net 30" : req.PaymentTerms.Trim(),
-                        TotalAmount = po.TotalAmount,
-                        BranchId = toBranch.BranchId,
-                        Notes = $"PO {po.PoNumber} / GR {gr.ReceiptNumber} for {toBranch.BranchCode}"
-                    }, actor);
+                        autoAp.PaymentTerms = req.PaymentTerms.Trim();
+                        await db.SaveChangesAsync();
+                    }
                 }
             }
 

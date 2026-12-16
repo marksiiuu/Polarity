@@ -67,7 +67,8 @@ namespace Polarity.infrastructure.services
                 .Sum(x => x.Amount);
 
             decimal cashOutflow = txs
-                .Where(x => x.TransactionType == FinancialTransactionTypes.Expense)
+                .Where(x => x.TransactionType == FinancialTransactionTypes.Expense &&
+                            x.PaymentMethod != PaymentMethods.Credit)
                 .Sum(x => x.Amount);
 
             decimal netProfit = totalRevenue - cogs - operatingAndPayrollExpenses;
@@ -87,7 +88,8 @@ namespace Polarity.infrastructure.services
             var startLocal = new DateTime(localNow.Year, localNow.Month, 1).AddMonths(-5);
             var startUtc = startLocal - offset;
 
-            var flowQuery = _db.FinancialTransactions.AsNoTracking().Where(x => x.TransactionDate >= startUtc);
+            var flowQuery = _db.FinancialTransactions.AsNoTracking()
+                .Where(x => x.TransactionDate >= startUtc && x.PaymentMethod != PaymentMethods.Credit);
             if (branchId.HasValue) flowQuery = flowQuery.Where(x => x.BranchId == branchId.Value);
 
             var rawFlow = await flowQuery
@@ -993,7 +995,7 @@ namespace Polarity.infrastructure.services
             decimal allCashIncome = await allCashIncomeQ.SumAsync(t => (decimal?)t.Amount) ?? 0;
 
             var allExpenseQ = _db.FinancialTransactions.AsNoTracking()
-                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Expense);
+                .Where(t => t.TransactionDate < toUtc && t.TransactionType == FinancialTransactionTypes.Expense && t.PaymentMethod != PaymentMethods.Credit);
             if (branchId.HasValue) allExpenseQ = allExpenseQ.Where(t => t.BranchId == branchId.Value);
             decimal allExpense = await allExpenseQ.SumAsync(t => (decimal?)t.Amount) ?? 0;
 
@@ -1021,7 +1023,11 @@ namespace Polarity.infrastructure.services
             decimal cashIn = txsInPeriod
                 .Where(t => t.TransactionType == FinancialTransactionTypes.Income && t.PaymentMethod != PaymentMethods.Credit)
                 .Sum(t => t.Amount);
-            decimal cashInv = txsInPeriod.Where(t => t.TransactionType == FinancialTransactionTypes.Expense && t.Category == "Inventory Purchases").Sum(t => t.Amount);
+            decimal cashInv = txsInPeriod
+                .Where(t => t.TransactionType == FinancialTransactionTypes.Expense &&
+                            t.Category == "Inventory Purchases" &&
+                            t.PaymentMethod != PaymentMethods.Credit)
+                .Sum(t => t.Amount);
 
             var statements = new FinancialStatementsDto
             {

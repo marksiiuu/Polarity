@@ -15,18 +15,19 @@ namespace Polarity.Ui
         private readonly TextBox _phone = UiKit.ContactBox("09XXXXXXXXX (11 digits)", 400);
         private readonly TextBox _email = UiKit.TextBox("Email address", 400);
         private readonly TextBox _tin = UiKit.TextBox("TIN # (optional)", 220);
-        private readonly NumericUpDown _numCreditLimit = UiKit.Number(0, 100000000m, 2, 190, 1000m);
+        private readonly NumericUpDown _numCreditLimit = UiKit.Number(0, 100000000m, 2, 190, 50000m);
         private readonly NumericUpDown _numTermsDays = UiKit.Number(0, 365, 0, 190);
         private readonly CheckBox _chkVatReg = new() { Text = "VAT-Registered Supplier (Eligible for Input VAT)", Checked = true, ForeColor = Theme.Gold, AutoSize = true };
+        private readonly CheckBox _chkCreditHold = new() { Text = "Credit Hold (block credit Purchase Orders)", Checked = false, ForeColor = Theme.Warning, AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
         private readonly Button _save;
 
-        public SupplierDialog(Supplier? editing = null) : base(editing == null ? "Add Supplier" : $"Edit Supplier — {editing.SupplierCode}", 470, 625)
+        public SupplierDialog(Supplier? editing = null) : base(editing == null ? "Add Supplier" : $"Edit Supplier — {editing.SupplierCode}", 470, 655)
         {
             _editing = editing;
             _code.ReadOnly = true;
             _code.TabStop = false;
             _code.Text = editing?.SupplierCode ?? "Auto-generated (SUP-XXXX)";
-            _numCreditLimit.Value = 0m;
+            _numCreditLimit.Value = 50000m;
             _numTermsDays.Value = 30;
 
             var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
@@ -38,10 +39,11 @@ namespace Polarity.Ui
             stack.Controls.Add(UiKit.Field("Supplier TIN", _tin, 400));
 
             var finRow = new FlowLayoutPanel { Width = 420, Height = 66, Margin = Padding.Empty, WrapContents = false };
-            finRow.Controls.Add(UiKit.Field("Credit Limit (₱)", _numCreditLimit, 190));
+            finRow.Controls.Add(UiKit.Field("Credit Limit (₱, 0 = none)", _numCreditLimit, 190));
             finRow.Controls.Add(UiKit.Field("Payment Terms (Days)", _numTermsDays, 190));
             stack.Controls.Add(finRow);
             stack.Controls.Add(_chkVatReg);
+            stack.Controls.Add(_chkCreditHold);
             Body.Controls.Add(stack);
 
             if (editing != null)
@@ -54,6 +56,7 @@ namespace Polarity.Ui
                 _numCreditLimit.Value = Math.Clamp(editing.CreditLimit, _numCreditLimit.Minimum, _numCreditLimit.Maximum);
                 _numTermsDays.Value = Math.Clamp(editing.PaymentTermsDays, 0, 365);
                 _chkVatReg.Checked = editing.IsVatRegistered;
+                _chkCreditHold.Checked = editing.CreditHold;
             }
 
             _save = AddFooterButton("Save", ButtonKind.Primary, OnSave);
@@ -85,6 +88,7 @@ namespace Polarity.Ui
                     TinNumber = _tin.Text.Trim(),
                     CreditLimit = _numCreditLimit.Value,
                     PaymentTermsDays = (int)_numTermsDays.Value,
+                    CreditHold = _chkCreditHold.Checked,
                     IsVatRegistered = _chkVatReg.Checked,
                     IsActive = _editing?.IsActive ?? true
                 };

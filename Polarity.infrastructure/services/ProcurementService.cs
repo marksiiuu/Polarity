@@ -145,6 +145,12 @@ namespace Polarity.infrastructure.services
             if (req.Items.Any(i => i.Quantity <= 0 || i.UnitCost < 0 || i.AdditionalAcquisitionCost < 0))
                 throw new BusinessRuleException("Quantities must be positive and unit/acquisition costs cannot be negative.");
 
+            string paymentMethod = string.IsNullOrWhiteSpace(req.PaymentMethod)
+                ? PaymentMethods.Cash
+                : req.PaymentMethod.Trim();
+            if (!PaymentMethods.All.Contains(paymentMethod))
+                throw new BusinessRuleException($"Payment method must be one of: {string.Join(", ", PaymentMethods.All)}.");
+
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.SupplierId == req.SupplierId)
                 ?? throw BusinessRuleException.NotFound("Supplier not found.");
             if (!supplier.IsActive)
@@ -226,6 +232,52 @@ namespace Polarity.infrastructure.services
             decimal priceVariance = Math.Round(items.Sum(i => i.OrderedQuantity * (i.UnitCost - i.BaselineUnitCost)), 2);
             var (_, inputVat, poTotal) = ComputeVatAndDiscountTotals(rawSum, 0m, req.IsTaxInclusive, effectiveVatRate);
 
+            if (paymentMethod == PaymentMethods.Credit)
+            {
+                if (supplier.CreditHold)
+                    throw new BusinessRuleException($"Supplier '{supplier.SupplierName}' is on Credit Hold and cannot accept credit purchase orders.");
+
+                if (supplier.CreditLimit > 0m)
+                {
+                    decimal openAp = await _db.AccountsPayable.AsNoTracking()
+                        .Where(a => a.SupplierId == supplier.SupplierId && a.Status != BalanceStatus.Paid && a.TotalAmount > a.PaidAmount)
+                        .SumAsync(a => (decimal?)(a.TotalAmount - a.PaidAmount)) ?? 0m;
+
+                    var openCreditPos = await _db.PurchaseOrders.AsNoTracking()
+                        .Where(p => p.SupplierId == supplier.SupplierId &&
+                                    p.PaymentMethod == PaymentMethods.Credit &&
+                                    (p.Status == PurchaseOrderStatus.PendingApproval ||
+                                     p.Status == PurchaseOrderStatus.Approved ||
+                                     p.Status == PurchaseOrderStatus.PartiallyReceived))
+                        .Select(p => new { p.PurchaseOrderId, p.TotalAmount })
+                        .ToListAsync();
+
+                    decimal unreceivedCreditPo = 0m;
+                    if (openCreditPos.Count > 0)
+                    {
+                        var openPoIds = openCreditPos.Select(p => p.PurchaseOrderId).ToList();
+                        var receivedByPo = await _db.GoodsReceipts.AsNoTracking()
+                            .Where(r => openPoIds.Contains(r.PurchaseOrderId))
+                            .GroupBy(r => r.PurchaseOrderId)
+                            .Select(g => new { PurchaseOrderId = g.Key, TotalCost = g.Sum(r => r.TotalCost) })
+                            .ToDictionaryAsync(x => x.PurchaseOrderId, x => x.TotalCost);
+
+                        foreach (var openPo in openCreditPos)
+                        {
+                            decimal recAmt = receivedByPo.GetValueOrDefault(openPo.PurchaseOrderId, 0m);
+                            unreceivedCreditPo += Math.Max(0m, openPo.TotalAmount - recAmt);
+                        }
+                    }
+
+                    if (openAp + unreceivedCreditPo + poTotal > supplier.CreditLimit)
+                    {
+                        string pendingNote = unreceivedCreditPo > 0m ? $", Open Credit POs: ₱{unreceivedCreditPo:N2}" : string.Empty;
+                        throw new BusinessRuleException(
+                            $"Supplier credit limit exceeded for '{supplier.SupplierName}'. Limit: ₱{supplier.CreditLimit:N2}, Open AP: ₱{openAp:N2}{pendingNote}, PO Total: ₱{poTotal:N2}.");
+                    }
+                }
+            }
+
             DateTime? expectedUtc = NormalizeCalendarDateUtc(req.ExpectedDeliveryDate);
 
             var po = new PurchaseOrder
@@ -243,6 +295,7 @@ namespace Polarity.infrastructure.services
                 IsTaxInclusive = req.IsTaxInclusive,
                 VatRate = effectiveVatRate,
                 InputVatAmount = inputVat,
+                PaymentMethod = paymentMethod,
                 Status = PurchaseOrderStatus.PendingApproval,
                 CreatedByUserId = actor.UserId,
                 CreatedBy = actor.Name,
@@ -270,9 +323,9 @@ namespace Polarity.infrastructure.services
                 totalStages: 1, responsibleRole: "Manager", dueAt: po.DueAt, branchId: po.BranchId, remarks: po.Notes);
 
             AuditTrailService.Record(_db, actor, "Purchase Order Created", "PurchaseOrder", po.PurchaseOrderId.ToString(),
-                $"{po.PoNumber} • {po.SupplierName} • Total {po.TotalAmount:N2} • PriceVar {po.PriceVarianceAmount:+#,##0.00;-#,##0.00;0.00}",
+                $"{po.PoNumber} • {po.SupplierName} • {po.PaymentMethod} • Total {po.TotalAmount:N2} • PriceVar {po.PriceVarianceAmount:+#,##0.00;-#,##0.00;0.00}",
                 module: "Procurement", transactionReference: po.PoNumber,
-                newValues: AuditTrailService.Snapshot(new { po.PoNumber, po.SupplierName, po.TotalAmount, po.TaxClassification, po.InputVatAmount }),
+                newValues: AuditTrailService.Snapshot(new { po.PoNumber, po.SupplierName, po.PaymentMethod, po.TotalAmount, po.TaxClassification, po.InputVatAmount }),
                 branchId: po.BranchId);
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
@@ -778,20 +831,55 @@ namespace Polarity.infrastructure.services
                         : DeliveryStatus.InTransit;
                 }
 
+                string poPayMethod = string.IsNullOrWhiteSpace(po.PaymentMethod) ? PaymentMethods.Cash : po.PaymentMethod;
+
                 _db.FinancialTransactions.Add(new FinancialTransaction
                 {
                     TransactionDate = receipt.ReceivedDate,
                     TransactionType = FinancialTransactionTypes.Expense,
                     Category = "Inventory Purchases",
                     Amount = receipt.TotalCost,
+                    PaymentMethod = poPayMethod,
                     SourceType = SourceGoodsReceipt,
                     SourceId = receipt.GoodsReceiptId,
                     Reference = receipt.ReceiptNumber,
-                    Description = $"Goods received for {po.PoNumber} ({po.SupplierName}) • By {receiverName}",
+                    Description = $"Goods received for {po.PoNumber} ({po.SupplierName}) • {poPayMethod} • By {receiverName}",
                     BranchId = effectiveBranchId,
                     CreatedByUserId = actor.UserId,
                     CreatedBy = actor.Name
                 });
+
+                if (string.Equals(poPayMethod, PaymentMethods.Credit, StringComparison.OrdinalIgnoreCase) && receipt.TotalCost > 0m)
+                {
+                    int termsDays = await _db.Suppliers.AsNoTracking()
+                        .Where(s => s.SupplierId == po.SupplierId)
+                        .Select(s => s.PaymentTermsDays)
+                        .FirstOrDefaultAsync();
+                    if (termsDays <= 0) termsDays = 30;
+
+                    var ap = new AccountPayable
+                    {
+                        ReferenceNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
+                        SupplierId = po.SupplierId,
+                        SupplierName = po.SupplierName,
+                        GoodsReceiptId = receipt.GoodsReceiptId,
+                        BranchId = effectiveBranchId,
+                        IssueDate = receipt.ReceivedDate,
+                        DueDate = receipt.ReceivedDate.AddDays(termsDays),
+                        PaymentTerms = $"Net {termsDays}",
+                        TotalAmount = receipt.TotalCost,
+                        PaidAmount = 0m,
+                        Status = BalanceStatus.Unpaid,
+                        Notes = $"Auto-AP from Credit PO {po.PoNumber} / {receipt.ReceiptNumber}"
+                    };
+                    _db.AccountsPayable.Add(ap);
+                    await _db.SaveChangesAsync();
+                    ap.ReferenceNumber = $"AP-{ap.IssueDate:yyyyMMdd}-{ap.AccountPayableId:D5}";
+
+                    AuditTrailService.Record(_db, actor, "Payable Created", "AccountPayable", ap.AccountPayableId.ToString(),
+                        $"{ap.ReferenceNumber} • {ap.SupplierName} • {ap.TotalAmount:N2} ({po.PoNumber})",
+                        module: "Finance", transactionReference: ap.ReferenceNumber, branchId: effectiveBranchId);
+                }
 
                 AuditTrailService.Record(_db, actor, "Goods Received", "GoodsReceipt", receipt.GoodsReceiptId.ToString(),
                     $"{receipt.ReceiptNumber} for {po.PoNumber} • Received by {receiverName} • {receipt.Items.Count} item(s) • Cost {receipt.TotalCost:N2}",

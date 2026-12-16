@@ -39,7 +39,13 @@ namespace Polarity.Ui
             _grid.Columns.Add("Phone", "Phone");
             _grid.Columns.Add("Email", "Email");
             _grid.Columns.Add("Vat", "VAT Status");
+            _grid.Columns.Add("CreditLimit", "Credit Limit");
+            _grid.Columns.Add("OpenAp", "Open AP");
+            _grid.Columns.Add("AvailCredit", "Available Credit");
+            _grid.Columns.Add("Terms", "Terms");
+            _grid.Columns.Add("CreditStatus", "Credit Status");
             _grid.Columns.Add("Status", "Status");
+            UiKit.ColorStatusColumn(_grid, "CreditStatus");
             UiKit.ColorStatusColumn(_grid, "Status");
             if (Session.IsManagerOrAbove)
             {
@@ -77,11 +83,19 @@ namespace Polarity.Ui
 
             _pager.SetRows(filtered.Select(s =>
             {
+                string creditLimit = s.CreditLimit > 0m ? Theme.Money(s.CreditLimit) : "No Limit";
+                string openAp = Theme.Money(s.OpenApBalance);
+                string avail = s.CreditLimit > 0m ? Theme.Money(s.AvailableCredit) : "—";
+                string terms = $"Net {s.PaymentTermsDays}d";
+                string creditState = s.CreditHold
+                    ? "Credit Hold"
+                    : (s.OverdueApCount > 0 ? "Overdue" : (s.CreditLimit > 0m && s.AvailableCredit <= 0m ? "Maxed" : "Active"));
                 var row = new List<object>
                 {
                     s.SupplierCode, s.SupplierName, s.ContactPerson ?? "—",
                     s.ContactNumber ?? "—", s.EmailAddress ?? "—",
                     s.IsVatRegistered ? "VAT-Registered" : "Non-VAT",
+                    creditLimit, openAp, avail, terms, creditState,
                     s.IsActive ? "Active" : "Archived"
                 };
                 if (Session.IsManagerOrAbove)

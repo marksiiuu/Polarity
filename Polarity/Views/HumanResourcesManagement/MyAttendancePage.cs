@@ -63,7 +63,25 @@ namespace Polarity.Ui
             _leaveGrid.Columns.Add("Reason", "Reason");
             _leaveGrid.Columns.Add("Status", "Status");
             _leaveGrid.Columns.Add("ApprovedBy", "Reviewed By");
+            _leaveGrid.Columns.Add(UiKit.GridButton("Details", "Details", 82));
             UiKit.ColorStatusColumn(_leaveGrid, "Status");
+            _leaveGrid.CellContentClick += (_, ev) =>
+            {
+                if (ev.RowIndex >= 0 && _leaveGrid.Columns[ev.ColumnIndex].Name == "Details" &&
+                    _leaveGrid.Rows[ev.RowIndex].Tag is LeaveRequest l)
+                {
+                    using var dlg = new LeaveRequestDetailDialog(l);
+                    dlg.ShowDialog(this);
+                }
+            };
+            _leaveGrid.CellDoubleClick += (_, ev) =>
+            {
+                if (ev.RowIndex >= 0 && _leaveGrid.Rows[ev.RowIndex].Tag is LeaveRequest l)
+                {
+                    using var dlg = new LeaveRequestDetailDialog(l);
+                    dlg.ShowDialog(this);
+                }
+            };
             _leavePager = new GridPager(_leaveGrid);
 
             _gridHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Navy };
@@ -123,7 +141,8 @@ namespace Polarity.Ui
                     l.DaysCount.ToString("0.#"),
                     l.Reason,
                     l.Status,
-                    l.ApprovedBy ?? "—"
+                    l.ApprovedBy ?? "—",
+                    "Details"
                 }).ToList(), _myLeaves.Select(l => (object?)l).ToList());
 
                 HideState();

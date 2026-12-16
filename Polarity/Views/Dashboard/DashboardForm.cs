@@ -12,9 +12,13 @@ namespace Polarity
     {
         private readonly InventoryApiService _inventoryApi = new();
         private readonly OperationsApiService _opsApi = new();
+        private readonly MasterAdminApiService _termsApi = new();
         private SidebarNav _sidebar = null!;
         private bool _isLoggingOut;
         private bool _loadingBranches;
+        private bool _termsDialogOpen;
+        private string? _dismissedTermsStamp;
+        private System.Windows.Forms.Timer? _termsCheckTimer;
 
         private sealed record TopBranchOpt(int? BranchId, string Label)
         {
@@ -28,7 +32,17 @@ namespace Polarity
             BuildShell();
             _ = LoadTopBranchesAsync();
             Navigate("dashboard");
-            FormClosed += (_, _) => { if (!_isLoggingOut) Application.Exit(); };
+            Shown += async (_, _) =>
+            {
+                await CheckUpdatedTermsAsync();
+                StartTermsWatcher();
+            };
+            FormClosed += (_, _) =>
+            {
+                _termsCheckTimer?.Stop();
+                _termsCheckTimer?.Dispose();
+                if (!_isLoggingOut) Application.Exit();
+            };
         }
 
         private void BuildShell()
@@ -144,13 +158,76 @@ namespace Polarity
             }
         }
 
+        private void StartTermsWatcher()
+        {
+            if (!Session.IsSignedIn || Session.IsInRole(AppRoles.SuperAdmin)) return;
+            _termsCheckTimer?.Dispose();
+            _termsCheckTimer = new System.Windows.Forms.Timer { Interval = 30_000 };
+            _termsCheckTimer.Tick += async (_, _) => await CheckUpdatedTermsAsync();
+            _termsCheckTimer.Start();
+        }
+
+        private async Task CheckUpdatedTermsAsync()
+        {
+            if (_isLoggingOut || _termsDialogOpen || !Session.IsSignedIn || Session.IsInRole(AppRoles.SuperAdmin) || IsDisposed)
+                return;
+
+            try
+            {
+                var terms = await _termsApi.GetTermsAsync();
+                UpdateTermsButtonHighlight(terms.RequiresAcknowledgment);
+                if (!terms.RequiresAcknowledgment)
+                {
+                    _dismissedTermsStamp = null;
+                    return;
+                }
+                if (string.Equals(_dismissedTermsStamp, terms.VersionStamp, StringComparison.Ordinal))
+                    return;
+
+                ShowTermsDialog(terms, isUpdateNotification: true);
+            }
+            catch { }
+        }
+
+        private void UpdateTermsButtonHighlight(bool hasNewTerms)
+        {
+            if (btnTerms.IsDisposed) return;
+            btnTerms.Text = hasNewTerms ? "Terms (New)" : "Terms";
+            btnTerms.ForeColor = hasNewTerms ? Theme.Gold : Color.White;
+            btnTerms.FlatAppearance.BorderColor = hasNewTerms ? Theme.Gold : Color.FromArgb(39, 55, 76);
+        }
+
+        private void ShowTermsDialog(TermsDto terms, bool isUpdateNotification)
+        {
+            if (_termsDialogOpen || IsDisposed) return;
+            _termsDialogOpen = true;
+            try
+            {
+                using var dlg = new TermsViewerDialog(terms, isUpdateNotification);
+                dlg.ShowDialog(this);
+                if (dlg.Acknowledged)
+                {
+                    _dismissedTermsStamp = null;
+                    UpdateTermsButtonHighlight(false);
+                }
+                else if (terms.RequiresAcknowledgment)
+                {
+                    _dismissedTermsStamp = terms.VersionStamp;
+                    UpdateTermsButtonHighlight(true);
+                }
+            }
+            finally
+            {
+                _termsDialogOpen = false;
+            }
+        }
+
         private async void btnTerms_Click(object? sender, EventArgs e)
         {
             try
             {
-                using var dlg = new TermsViewerDialog();
-                await dlg.LoadTermsAsync();
-                dlg.ShowDialog(this);
+                var terms = await _termsApi.GetTermsAsync();
+                ShowTermsDialog(terms, isUpdateNotification: terms.RequiresAcknowledgment);
             }
             catch (Exception ex)
             {
@@ -266,13 +343,20 @@ namespace Polarity
     internal sealed class TermsViewerDialog : Form
     {
         private readonly MasterAdminApiService _api = new();
+        private readonly TermsDto _terms;
         private readonly Label _lblTitle, _lblMeta;
         private readonly TextBox _txtContent;
+        private readonly Button _btnAccept;
+        private readonly Button _btnClose;
+        private readonly CheckBox _chkDontShowAgain;
 
-        public TermsViewerDialog()
+        public bool Acknowledged { get; private set; }
+
+        public TermsViewerDialog(TermsDto terms, bool isUpdateNotification = false)
         {
-            Text = "Terms & Conditions";
-            Size = new Size(640, 500);
+            _terms = terms;
+            Text = isUpdateNotification ? "Updated Terms & Conditions" : "Terms & Conditions";
+            ClientSize = new Size(700, 530);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -280,16 +364,59 @@ namespace Polarity
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
 
-            _lblTitle = UiKit.Label("Terms & Conditions", 13f, Theme.Gold, true);
+            int contentW = ClientSize.Width - 48;
+            _lblTitle = UiKit.Label(
+                isUpdateNotification ? $"New Terms & Conditions Published ({terms.VersionLabel}) — {terms.Title}" : terms.Title,
+                12.5f, Theme.Gold, true);
             _lblTitle.UseMnemonic = false;
-            _lblTitle.Location = new Point(24, 20);
-            _lblMeta = UiKit.Label("Loading...", 8.5f, Theme.Muted, false);
-            _lblMeta.Location = new Point(24, 48);
+            _lblTitle.MaximumSize = new Size(contentW, 0);
+            _lblTitle.Location = new Point(24, 18);
+            int titleH = _lblTitle.GetPreferredSize(new Size(contentW, 0)).Height;
 
+            _lblMeta = UiKit.Label(
+                $"{terms.VersionLabel}  •  Effective: {terms.UpdatedAt.ToLocalTime():MMM dd, yyyy hh:mm tt}  •  By {terms.UpdatedBy ?? "Super Admin"}",
+                8.5f, isUpdateNotification ? Theme.Gold : Theme.Muted, false);
+            _lblMeta.UseMnemonic = false;
+            _lblMeta.MaximumSize = new Size(contentW, 0);
+            _lblMeta.Location = new Point(24, 18 + titleH + 6);
+            int metaH = _lblMeta.GetPreferredSize(new Size(contentW, 0)).Height;
+
+            int topY = 18 + titleH + 6 + metaH + 10;
+            if (isUpdateNotification)
+            {
+                var lblBanner = UiKit.Label(
+                    "The Platform Administrator updated the Terms & Conditions. Please review and click Accept to acknowledge.",
+                    9f, Theme.Info, true);
+                lblBanner.UseMnemonic = false;
+                lblBanner.MaximumSize = new Size(contentW, 0);
+                lblBanner.Location = new Point(24, topY);
+                int bannerH = lblBanner.GetPreferredSize(new Size(contentW, 0)).Height;
+                Controls.Add(lblBanner);
+                topY += bannerH + 10;
+            }
+
+            _chkDontShowAgain = new CheckBox
+            {
+                Text = "Don't show again",
+                Checked = false,
+                Visible = terms.RequiresAcknowledgment,
+                AutoSize = true,
+                ForeColor = Theme.Text,
+                BackColor = Color.Transparent,
+                Font = Theme.Font(9f),
+                Cursor = Cursors.Hand
+            };
+
+            _btnAccept = UiKit.Button("I Acknowledge & Accept", ButtonKind.Primary, 195, OnAcceptAsync);
+            _btnAccept.Visible = terms.RequiresAcknowledgment;
+
+            _btnClose = UiKit.Button(terms.RequiresAcknowledgment ? "Close" : "Close", ButtonKind.Secondary, 120, OnCloseAsync);
+
+            int btnY = ClientSize.Height - 54;
             _txtContent = new TextBox
             {
-                Location = new Point(24, 78),
-                Size = new Size(576, 325),
+                Location = new Point(24, topY),
+                Size = new Size(contentW, Math.Max(220, btnY - topY - 14)),
                 Multiline = true,
                 ReadOnly = true,
                 ShortcutsEnabled = false,
@@ -299,33 +426,70 @@ namespace Polarity
                 BackColor = Theme.Navy,
                 ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = Theme.Font(10f)
+                Font = Theme.Font(10f),
+                Text = terms.Content
             };
+            _txtContent.SelectionStart = 0;
+            _txtContent.SelectionLength = 0;
 
-            var btnClose = UiKit.Button("Close", ButtonKind.Primary, 100, (_, _) => Close());
-            btnClose.Location = new Point(500, 415);
+            void PositionButtons()
+            {
+                int right = ClientSize.Width - 24;
+                int y = ClientSize.Height - 52;
+                _chkDontShowAgain.Location = new Point(24, y + 8);
+                if (_btnAccept.Visible)
+                {
+                    _btnAccept.Location = new Point(right - _btnAccept.Width, y);
+                    _btnClose.Location = new Point(_btnAccept.Left - _btnClose.Width - 10, y);
+                }
+                else
+                {
+                    _btnClose.Location = new Point(right - _btnClose.Width, y);
+                }
+            }
+            PositionButtons();
+            _btnAccept.SizeChanged += (_, _) => PositionButtons();
+            _btnClose.SizeChanged += (_, _) => PositionButtons();
+            Shown += (_, _) => PositionButtons();
 
             Controls.Add(_lblTitle);
             Controls.Add(_lblMeta);
             Controls.Add(_txtContent);
-            Controls.Add(btnClose);
+            Controls.Add(_chkDontShowAgain);
+            Controls.Add(_btnAccept);
+            Controls.Add(_btnClose);
         }
 
-        public async Task LoadTermsAsync()
+        private async void OnCloseAsync(object? sender, EventArgs e)
         {
+            if (_chkDontShowAgain.Checked && _terms.RequiresAcknowledgment && !Acknowledged)
+            {
+                _btnClose.Enabled = false;
+                _btnAccept.Enabled = false;
+                try
+                {
+                    await _api.AcknowledgeTermsAsync(_terms.VersionStamp);
+                    Acknowledged = true;
+                }
+                catch { }
+            }
+            Close();
+        }
+
+        private async void OnAcceptAsync(object? sender, EventArgs e)
+        {
+            _btnAccept.Enabled = false;
             try
             {
-                var terms = await _api.GetTermsAsync();
-                _lblTitle.Text = terms.Title;
-                _lblMeta.Text = $"Last updated: {terms.UpdatedAt.ToLocalTime():MMM dd, yyyy HH:mm} • By {terms.UpdatedBy ?? "Super Admin"}";
-                _txtContent.Text = terms.Content;
-                _txtContent.SelectionStart = 0;
-                _txtContent.SelectionLength = 0;
+                await _api.AcknowledgeTermsAsync(_terms.VersionStamp);
+                Acknowledged = true;
+                DialogResult = DialogResult.OK;
+                Close();
             }
             catch (Exception ex)
             {
-                _lblMeta.Text = "Unable to load terms.";
-                _txtContent.Text = ex.Message;
+                Dialogs.Error(this, "Unable to record Terms & Conditions acknowledgment.", ex);
+                _btnAccept.Enabled = true;
             }
         }
     }

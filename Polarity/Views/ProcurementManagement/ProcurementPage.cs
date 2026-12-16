@@ -179,7 +179,8 @@ namespace Polarity.Ui
                             o.PurchaseOrderId, o.PoNumber, o.OrderDate.ToLocalTime().ToString("yyyy-MM-dd"),
                             BranchLabel(o.BranchId), o.SupplierName, o.LinkedDeliveryNumber ?? "Pending",
                             o.ExpectedDeliveryDate?.ToLocalTime().ToString("yyyy-MM-dd") ?? "—",
-                            priceChg, delayStr, Theme.Money(o.TotalAmount), o.Status, "Details"
+                            priceChg, delayStr, string.IsNullOrWhiteSpace(o.PaymentMethod) ? PaymentMethods.Cash : o.PaymentMethod,
+                            Theme.Money(o.TotalAmount), o.Status, "Details"
                         };
                     }).ToList();
                     _pager.SetRows(rows, orders.Select(o => (object?)o).ToList());
@@ -219,6 +220,7 @@ namespace Polarity.Ui
                 _grid.Columns.Add("Expected", "Expected Arrival");
                 _grid.Columns.Add("PriceChg", "Cost Variance");
                 _grid.Columns.Add("Delay", "Delay / Discount");
+                _grid.Columns.Add("Payment", "Payment");
                 _grid.Columns.Add("Total", "Total Amount");
                 _grid.Columns.Add("Status", "Status");
                 UiKit.ColorStatusColumn(_grid, "Status");

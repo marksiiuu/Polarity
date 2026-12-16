@@ -232,12 +232,12 @@ namespace Polarity.Ui
             };
             _chkVatInclusive.CheckedChanged += (_, _) => RecalculateTotals();
 
-            _cboPayment = UiKit.Combo(98);
+            _cboPayment = UiKit.Combo(104);
             _cboPayment.Items.AddRange(PaymentMethods.All);
             _cboPayment.SelectedIndex = 0;
             _cboPayment.SelectedIndexChanged += (_, _) => OnPaymentMethodChanged();
 
-            _numCartQty = UiKit.Number(1m, 100_000m, 2, 72, 1m);
+            _numCartQty = UiKit.Number(1m, 100_000m, 2, 66, 1m);
             _numCartQty.Enabled = false;
             _numCartQty.ValueChanged += (_, _) => { if (!_syncingCartQty) ApplyQuickQtyFromControl(showWarnings: true, preferText: false); };
             _numCartQty.TextChanged += (_, _) => { if (!_syncingCartQty && _numCartQty.Focused) ApplyQuickQtyFromControl(showWarnings: false, preferText: true); };
@@ -300,35 +300,36 @@ namespace Polarity.Ui
             var lRec = UiKit.Label("Received (₱):", 9, Theme.Muted);
             var lClass = UiKit.Label("Class:", 9, Theme.Muted);
 
-            int xInput = Math.Max(124, 16 + Math.Max(Math.Max(lDisc.PreferredWidth, lRec.PreferredWidth), Math.Max(lTax.PreferredWidth, lPay.PreferredWidth)) + 14);
+            void PositionCheckoutRows()
+            {
+                int labelCol = Math.Max(108, 16 + Math.Max(Math.Max(lDisc.PreferredWidth, lRec.PreferredWidth), Math.Max(lTax.PreferredWidth, lPay.PreferredWidth)) + 12);
 
-            // Row 1: Discount & Classification
-            lDisc.Location = new Point(16, 14);
-            _numDiscount.Location = new Point(xInput, 10);
+                // Row 1: Discount & Classification
+                lDisc.Location = new Point(16, 14);
+                _numDiscount.Location = new Point(labelCol, 10);
+                lClass.Location = new Point(_numDiscount.Right + 14, 14);
+                _cboTaxClass.Location = new Point(lClass.Right + 8, 10);
 
-            int xClassLbl = _numDiscount.Right + 12;
-            lClass.Location = new Point(xClassLbl, 14);
-            _cboTaxClass.Location = new Point(xClassLbl + Math.Max(46, lClass.PreferredWidth + 8), 10);
+                // Row 2: Tax Rate & Inclusive Mode
+                lTax.Location = new Point(16, 50);
+                _numTaxRate.Location = new Point(labelCol, 46);
+                _chkVatInclusive.Location = new Point(_numTaxRate.Right + 14, 49);
 
-            // Row 2: Tax Rate & Inclusive Mode
-            lTax.Location = new Point(16, 50);
-            _numTaxRate.Location = new Point(xInput, 46);
-            _chkVatInclusive.Location = new Point(_numTaxRate.Right + 12, 49);
+                // Row 3: Payment Method, Qty Adjuster & Optional Ref (tracks AttachComboAutoFit resizes cleanly)
+                lPay.Location = new Point(16, 86);
+                _cboPayment.Location = new Point(labelCol, 82);
+                lQty.Location = new Point(_cboPayment.Right + 16, 86);
+                _numCartQty.Location = new Point(lQty.Right + 8, 82);
+                _txtPayRef.Location = new Point(_numCartQty.Right + 10, 82);
+                _txtPayRef.Width = Math.Max(70, p.Width - _txtPayRef.Left - 16);
 
-            // Row 3: Payment Method, Qty Adjuster & Optional Ref
-            lPay.Location = new Point(16, 86);
-            _cboPayment.Location = new Point(xInput, 82);
-            int xQtyLbl = _cboPayment.Right + 10;
-            lQty.Location = new Point(xQtyLbl, 86);
-            _numCartQty.Location = new Point(xQtyLbl + Math.Max(34, lQty.PreferredWidth + 6), 82);
-            _txtPayRef.Location = new Point(_numCartQty.Right + 8, 82);
-
-            // Row 4: Received Amount + Exact Auto-fill
-            lRec.Location = new Point(16, 122);
-            _numReceived.Location = new Point(xInput, 118);
-            _btnExact.Location = new Point(_numReceived.Right + 6, 117);
-            _chkAutoExact.Location = new Point(_btnExact.Right + 8, 121);
-            _btnExact.SizeChanged += (_, _) => _chkAutoExact.Left = _btnExact.Right + 8;
+                // Row 4: Received Amount + Exact Auto-fill
+                lRec.Location = new Point(16, 122);
+                _numReceived.Location = new Point(labelCol, 118);
+                _btnExact.Location = new Point(_numReceived.Right + 8, 117);
+                _chkAutoExact.Location = new Point(_btnExact.Right + 8, 121);
+            }
+            PositionCheckoutRows();
 
             // Divider
             var sep = new Panel { Location = new Point(16, 154), Height = 1, Width = 360, BackColor = Theme.Border, Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
@@ -350,11 +351,19 @@ namespace Polarity.Ui
             _btnComplete.Font = Theme.Font(11, FontStyle.Bold);
             _btnComplete.Location = new Point(16, 276);
             _btnComplete.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            _cboPayment.SizeChanged += (_, _) => PositionCheckoutRows();
+            _cboTaxClass.SizeChanged += (_, _) => PositionCheckoutRows();
+            _numDiscount.SizeChanged += (_, _) => PositionCheckoutRows();
+            _numTaxRate.SizeChanged += (_, _) => PositionCheckoutRows();
+            _numCartQty.SizeChanged += (_, _) => PositionCheckoutRows();
+            _numReceived.SizeChanged += (_, _) => PositionCheckoutRows();
+            _btnExact.SizeChanged += (_, _) => PositionCheckoutRows();
+            lQty.SizeChanged += (_, _) => PositionCheckoutRows();
             p.Resize += (_, _) =>
             {
                 _btnComplete.Width = Math.Max(200, p.Width - 32);
                 sep.Width = Math.Max(200, p.Width - 32);
-                _txtPayRef.Width = Math.Max(70, p.Width - _numCartQty.Right - 24);
+                PositionCheckoutRows();
             };
 
             p.Controls.AddRange(new Control[]

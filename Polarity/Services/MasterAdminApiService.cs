@@ -45,6 +45,9 @@ namespace Polarity.Services
         public string Content { get; set; } = "";
         public DateTime UpdatedAt { get; set; }
         public string? UpdatedBy { get; set; }
+        public string VersionLabel { get; set; } = "v1";
+        public string VersionStamp { get; set; } = "";
+        public bool RequiresAcknowledgment { get; set; }
     }
 
     public class TermsVersionDto
@@ -92,6 +95,9 @@ namespace Polarity.Services
 
         public Task<TermsDto> GetTermsAsync() =>
             GetAsync<TermsDto>("admin/terms");
+
+        public Task AcknowledgeTermsAsync(string? versionStamp = null) =>
+            SendAsync<object>(HttpMethod.Post, "admin/terms/acknowledge", new { VersionStamp = versionStamp });
 
         public Task<List<TermsVersionDto>> GetTermsVersionsAsync() =>
             GetAsync<List<TermsVersionDto>>("admin/terms/versions");

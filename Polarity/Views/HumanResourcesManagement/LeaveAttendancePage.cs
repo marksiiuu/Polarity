@@ -87,6 +87,7 @@ namespace Polarity.Ui
             _leaveGrid.Columns.Add("Days", "Days");
             _leaveGrid.Columns.Add("Reason", "Reason");
             _leaveGrid.Columns.Add("Status", "Status");
+            _leaveGrid.Columns.Add(UiKit.GridButton("Details", "Details", 82));
             var btnApprove = UiKit.GridButton("Approve", "", 88);
             btnApprove.DefaultCellStyle.ForeColor = Theme.Success;
             btnApprove.DefaultCellStyle.SelectionForeColor = Theme.Success;
@@ -97,6 +98,11 @@ namespace Polarity.Ui
             _leaveGrid.Columns.Add(btnReject);
             UiKit.ColorStatusColumn(_leaveGrid, "Status");
             _leaveGrid.CellContentClick += OnLeaveGridClick;
+            _leaveGrid.CellDoubleClick += (_, ev) =>
+            {
+                if (ev.RowIndex >= 0 && _leaveGrid.Rows[ev.RowIndex].Tag is LeaveRequest l)
+                    OpenLeaveDetails(l);
+            };
             _leavePager = new GridPager(_leaveGrid);
 
             _attGrid = UiKit.Grid();
@@ -191,6 +197,7 @@ namespace Polarity.Ui
                 l.DaysCount.ToString("0.#"),
                 l.Reason,
                 l.Status,
+                "Details",
                 (l.Status == LeaveStatus.Pending || l.Status == LeaveStatus.Returned) ? "Approve" : "—",
                 (l.Status == LeaveStatus.Pending || l.Status == LeaveStatus.Returned) ? "Reject" : "—"
             }).ToList();
@@ -216,12 +223,24 @@ namespace Polarity.Ui
             _attPager.SetRows(attRows, filteredAtt.Select(a => (object?)a).ToList());
         }
 
+        private void OpenLeaveDetails(LeaveRequest leave)
+        {
+            using var dlg = new LeaveRequestDetailDialog(leave);
+            dlg.ShowDialog(this);
+        }
+
         private async void OnLeaveGridClick(object? sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex < 0 || _leaveGrid.Rows[e.RowIndex].Tag is not LeaveRequest leave) return;
-            if (leave.Status != LeaveStatus.Pending && leave.Status != LeaveStatus.Returned) return;
 
             string col = _leaveGrid.Columns[e.ColumnIndex].Name;
+            if (col == "Details")
+            {
+                OpenLeaveDetails(leave);
+                return;
+            }
+            if (leave.Status != LeaveStatus.Pending && leave.Status != LeaveStatus.Returned) return;
+
             try
             {
                 if (col == "Approve")
@@ -383,6 +402,87 @@ namespace Polarity.Ui
                 Dialogs.Error(this, ex.Message);
                 _btnSave.Enabled = true;
             }
+        }
+    }
+
+    [System.ComponentModel.DesignerCategory("Code")]
+    internal sealed class LeaveRequestDetailDialog : DialogBase
+    {
+        public LeaveRequestDetailDialog(LeaveRequest leave)
+            : base($"Leave Request Details — {leave.EmployeeName}", 600, 500)
+        {
+            var stack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                AutoScroll = true
+            };
+
+            string dateText = LeaveAttendancePage.FormatLeaveDates(leave.StartDate, leave.EndDate);
+            string empLine = string.IsNullOrWhiteSpace(leave.EmployeeCode)
+                ? leave.EmployeeName
+                : $"{leave.EmployeeName} ({leave.EmployeeCode})";
+            string submittedStr = (leave.SubmittedAt ?? leave.CreatedAt).ToLocalTime().ToString("MMM dd, yyyy hh:mm tt");
+            string reviewedStr = leave.ReviewedAt.HasValue
+                ? leave.ReviewedAt.Value.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt")
+                : "Pending";
+
+            var metaPanel = new Panel
+            {
+                Width = 536,
+                Height = 114,
+                BackColor = Theme.Card,
+                Padding = new Padding(14, 10, 14, 10),
+                Margin = new Padding(0, 0, 0, 12)
+            };
+            var lblMeta = UiKit.Label(
+                $"Employee: {empLine}   |   Department: {leave.DepartmentName ?? "—"}\n" +
+                $"Leave Type: {leave.LeaveType}   |   Dates: {dateText} ({leave.DaysCount:0.#} day(s))\n" +
+                $"Status: {leave.Status}   |   Reviewed By: {leave.ApprovedBy ?? "—"}\n" +
+                $"Submitted: {submittedStr}   |   Reviewed: {reviewedStr}",
+                9.5f, Theme.Text);
+            lblMeta.UseMnemonic = false;
+            lblMeta.Dock = DockStyle.Fill;
+            metaPanel.Controls.Add(lblMeta);
+            stack.Controls.Add(metaPanel);
+
+            var lblStatusBadge = UiKit.Label($"Current Status: {leave.Status}", 9.5f, Theme.StatusColor(leave.Status), true);
+            lblStatusBadge.Margin = new Padding(0, 0, 0, 10);
+            stack.Controls.Add(lblStatusBadge);
+
+            var txtReason = new TextBox
+            {
+                Width = 536,
+                Height = 96,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = Theme.Body,
+                Text = string.IsNullOrWhiteSpace(leave.Reason) ? "—" : leave.Reason
+            };
+            stack.Controls.Add(UiKit.Field("Reason for Leave", txtReason, 536));
+
+            var txtRemarks = new TextBox
+            {
+                Width = 536,
+                Height = 72,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = Theme.Input,
+                ForeColor = Theme.Text,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = Theme.Body,
+                Text = string.IsNullOrWhiteSpace(leave.ReviewerRemarks) ? "No reviewer remarks recorded." : leave.ReviewerRemarks
+            };
+            stack.Controls.Add(UiKit.Field("Reviewer Remarks", txtRemarks, 536));
+
+            Body.Controls.Add(stack);
+            AddFooterButton("Close", ButtonKind.Primary, (_, _) => Close());
         }
     }
 

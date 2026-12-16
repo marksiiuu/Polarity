@@ -164,6 +164,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.CustomerName).HasMaxLength(200);
                 entity.Property(x => x.CreditLimit).HasPrecision(18, 2);
                 entity.Property(x => x.PaymentTermsDays).HasDefaultValue(30);
+                entity.Property(x => x.CreditHold).HasDefaultValue(false);
             });
 
             builder.Entity<Sale>(entity =>
@@ -390,6 +391,7 @@ namespace Polarity.infrastructure.data
                 entity.HasIndex(x => x.BranchId);
                 entity.Property(x => x.VatRate).HasPrecision(5, 2);
                 entity.Property(x => x.InputVatAmount).HasPrecision(18, 2);
+                entity.Property(x => x.PaymentMethod).HasMaxLength(30).HasDefaultValue(PaymentMethods.Cash).IsRequired();
                 entity.Property(x => x.Status).HasMaxLength(30).IsRequired();
                 entity.Property(x => x.CreatedByUserId).HasMaxLength(450);
                 entity.Property(x => x.CreatedBy).HasMaxLength(200);
@@ -753,6 +755,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.TinNumber).HasMaxLength(40);
                 entity.Property(x => x.CreditLimit).HasPrecision(18, 2);
                 entity.Property(x => x.PaymentTermsDays).HasDefaultValue(30);
+                entity.Property(x => x.CreditHold).HasDefaultValue(false);
             });
 
             builder.Entity<TaxConfiguration>(entity =>

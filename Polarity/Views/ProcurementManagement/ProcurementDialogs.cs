@@ -14,18 +14,20 @@ namespace Polarity.Ui
         private readonly InventoryApiService _invApi = new();
         private readonly OperationsApiService _opsApi = new();
 
-        private readonly ComboBox _cboSupplier = UiKit.Combo(200);
-        private readonly ComboBox _cboBranch = UiKit.Combo(200);
-        private readonly ComboBox _cboTaxClass = UiKit.Combo(110);
-        private readonly CheckBox _chkVatIncl = new() { Text = "VAT Incl.", Checked = false, AutoSize = true, ForeColor = Theme.Gold, Margin = new Padding(0, 28, 12, 0) };
+        private readonly ComboBox _cboSupplier = UiKit.Combo(190);
+        private readonly ComboBox _cboBranch = UiKit.Combo(185);
+        private readonly ComboBox _cboPaymentMethod = UiKit.Combo(120);
+        private readonly ComboBox _cboTaxClass = UiKit.Combo(105);
+        private readonly CheckBox _chkVatIncl = new() { Text = "VAT Incl.", Checked = false, AutoSize = true, ForeColor = Theme.Gold, Margin = new Padding(0, 28, 10, 0) };
         private readonly DateTimePicker _dtExpected = UiKit.DatePicker(120);
-        private readonly TextBox _txtNotes = UiKit.TextBox("Optional notes / terms", 240);
+        private readonly TextBox _txtNotes = UiKit.TextBox("Optional notes / terms", 210);
 
         private readonly ComboBox _cboProduct = UiKit.Combo(215);
         private readonly NumericUpDown _numQty = UiKit.Number(1, 100000m, 2, 85);
         private readonly NumericUpDown _numCost = UiKit.Number(0, 100000000m, 2, 105);
         private readonly NumericUpDown _numExtraCost = UiKit.Number(0, 100000000m, 2, 105);
         private readonly DataGridView _grid;
+        private readonly Label _lblSupplierCredit;
         private readonly Label _lblTotal;
         private readonly Button _btnSave;
 
@@ -34,43 +36,54 @@ namespace Polarity.Ui
         private readonly List<PurchaseLineInput> _lines = new();
         private List<Product> _products = new();
         private decimal _vatRate = 12m;
+        private decimal _currentGrandTotal;
         private bool _companyVatRegistered = true;
 
-        private record SupOpt(int Id, string Name, bool IsVatRegistered) { public override string ToString() => Name; }
+        private record SupOpt(Supplier Supplier) { public override string ToString() => $"{Supplier.SupplierName} ({(Supplier.IsVatRegistered ? "VAT" : "Non-VAT")})"; }
         private record BrOpt(int? Id, string Label) { public override string ToString() => Label; }
         private record ProdOpt(Product Product) { public override string ToString() => $"{Product.ProductCode} — {Product.ProductName}"; }
 
         public CreatePoDialog(PurchaseRequest? fromPr = null)
-            : base(fromPr == null ? "Create Purchase Order" : $"Convert {fromPr.RequestNumber} to PO", 900, 620)
+            : base(fromPr == null ? "Create Purchase Order" : $"Convert {fromPr.RequestNumber} to PO", 960, 660)
         {
             _fromPrId = fromPr?.PurchaseRequestId;
             _initialBranchId = fromPr?.BranchId ?? Session.ActiveBranchId;
             _dtExpected.Value = DateTime.Today.AddDays(7);
 
+            _cboPaymentMethod.Items.AddRange(PaymentMethods.All);
+            _cboPaymentMethod.SelectedIndex = 0;
             _cboTaxClass.Items.AddRange(TaxClassifications.All);
             _cboTaxClass.SelectedIndex = 0;
             _cboSupplier.SelectedIndexChanged += (_, _) => RefreshGrid();
+            _cboPaymentMethod.SelectedIndexChanged += (_, _) => RefreshGrid();
             _cboTaxClass.SelectedIndexChanged += (_, _) => RefreshGrid();
             _chkVatIncl.CheckedChanged += (_, _) => RefreshGrid();
 
             var top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 70, WrapContents = false };
-            top.Controls.Add(UiKit.Field("Supplier *", _cboSupplier, 200));
+            top.Controls.Add(UiKit.Field("Supplier *", _cboSupplier, 190));
             if (Session.IsModuleEnabled(ErpModules.Branches))
-                top.Controls.Add(UiKit.Field("Deliver to Branch", _cboBranch, 200));
-            top.Controls.Add(UiKit.Field("Tax Class", _cboTaxClass, 110));
+                top.Controls.Add(UiKit.Field("Deliver to Branch", _cboBranch, 185));
+            top.Controls.Add(UiKit.Field("Payment *", _cboPaymentMethod, 120));
+            top.Controls.Add(UiKit.Field("Tax Class", _cboTaxClass, 105));
             top.Controls.Add(_chkVatIncl);
             top.Controls.Add(UiKit.Field("Expected", _dtExpected, 120));
+
+            _lblSupplierCredit = UiKit.Label("Select a supplier to view credit line terms and available limit.", 9.5f, Theme.Muted, true);
+            _lblSupplierCredit.UseMnemonic = false;
+            _lblSupplierCredit.AutoEllipsis = true;
+            _lblSupplierCredit.Dock = DockStyle.Top;
+            _lblSupplierCredit.Height = 24;
 
             Panel? notesStrip = null;
             if (Session.IsModuleEnabled(ErpModules.Branches))
             {
                 notesStrip = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 64, WrapContents = false };
-                _txtNotes.Width = 795;
-                notesStrip.Controls.Add(UiKit.Field("PO Notes / Terms", _txtNotes, 800));
+                _txtNotes.Width = 855;
+                notesStrip.Controls.Add(UiKit.Field("PO Notes / Terms", _txtNotes, 860));
             }
             else
             {
-                top.Controls.Add(UiKit.Field("Notes", _txtNotes, 240));
+                top.Controls.Add(UiKit.Field("Notes", _txtNotes, 210));
             }
 
             var addBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 68, WrapContents = false };
@@ -117,6 +130,7 @@ namespace Polarity.Ui
             Body.Controls.Add(_lblTotal);
             Body.Controls.Add(addBar);
             if (notesStrip != null) Body.Controls.Add(notesStrip);
+            Body.Controls.Add(_lblSupplierCredit);
             Body.Controls.Add(top);
 
             _btnSave = AddFooterButton("Create Purchase Order", ButtonKind.Primary, OnSave, 180);
@@ -174,7 +188,7 @@ namespace Polarity.Ui
 
                 _cboSupplier.Items.Clear();
                 foreach (var s in sTask.Result.Where(x => x.IsActive))
-                    _cboSupplier.Items.Add(new SupOpt(s.SupplierId, $"{s.SupplierName} ({(s.IsVatRegistered ? "VAT" : "Non-VAT")})", s.IsVatRegistered));
+                    _cboSupplier.Items.Add(new SupOpt(s));
                 if (_cboSupplier.Items.Count > 0) _cboSupplier.SelectedIndex = 0;
 
                 _products = pTask.Result.Where(x => x.IsActive).OrderBy(x => x.ProductName).ToList();
@@ -245,7 +259,7 @@ namespace Polarity.Ui
             string varTag = priceVar == 0m
                 ? ""
                 : (priceVar > 0m ? $"   |   Price Change: +{Theme.Money(priceVar)}" : $"   |   Price Change: -{Theme.Money(Math.Abs(priceVar))}");
-            bool supVat = (_cboSupplier.SelectedItem as SupOpt)?.IsVatRegistered ?? false;
+            bool supVat = (_cboSupplier.SelectedItem as SupOpt)?.Supplier.IsVatRegistered ?? false;
             string cls = _cboTaxClass.SelectedItem?.ToString() ?? TaxClassifications.Vatable;
             decimal rate = _companyVatRegistered && supVat && cls == TaxClassifications.Vatable ? _vatRate : 0m;
             decimal inputVat = 0m;
@@ -263,9 +277,52 @@ namespace Polarity.Ui
                     grandTotal = rawTotal + inputVat;
                 }
             }
+            _currentGrandTotal = grandTotal;
             _lblTotal.Text = rate > 0
                 ? $"Net Cost: {Theme.Money(grandTotal - inputVat)}   |   Input VAT ({rate:0.##}%): {Theme.Money(inputVat)}   |   Total PO: {Theme.Money(grandTotal)}{varTag}"
                 : $"Total PO Amount: {Theme.Money(grandTotal)}   ({(supVat ? cls : "Non-VAT Supplier")}){varTag}";
+            UpdateSupplierCreditBanner();
+        }
+
+        private void UpdateSupplierCreditBanner()
+        {
+            if (_cboSupplier.SelectedItem is not SupOpt opt)
+            {
+                _lblSupplierCredit.ForeColor = Theme.Muted;
+                _lblSupplierCredit.Text = "Select a supplier to view credit line terms and available limit.";
+                return;
+            }
+            var s = opt.Supplier;
+            bool isCredit = string.Equals(_cboPaymentMethod.SelectedItem?.ToString(), PaymentMethods.Credit, StringComparison.OrdinalIgnoreCase);
+            string terms = $"Net {(s.PaymentTermsDays > 0 ? s.PaymentTermsDays : 30)}d";
+            string overdueTag = s.OverdueApCount > 0 ? $"  |  {s.OverdueApCount} Overdue AP ({Theme.Money(s.OverdueApBalance)})" : string.Empty;
+
+            if (s.CreditHold)
+            {
+                _lblSupplierCredit.ForeColor = isCredit ? Theme.Danger : Theme.Warning;
+                _lblSupplierCredit.Text = $"CREDIT HOLD (Credit POs blocked)  |  Open AP: {Theme.Money(s.OpenApBalance)}  |  Limit: {(s.CreditLimit > 0m ? Theme.Money(s.CreditLimit) : "No Limit")}  |  Terms: {terms}{overdueTag}";
+                return;
+            }
+
+            if (s.CreditLimit > 0m)
+            {
+                if (isCredit && _currentGrandTotal > s.AvailableCredit)
+                {
+                    _lblSupplierCredit.ForeColor = Theme.Danger;
+                    _lblSupplierCredit.Text = $"CREDIT EXCEEDED — Available: {Theme.Money(s.AvailableCredit)}  |  Open AP: {Theme.Money(s.OpenApBalance)}  |  Limit: {Theme.Money(s.CreditLimit)}  |  Terms: {terms}{overdueTag}";
+                }
+                else
+                {
+                    _lblSupplierCredit.ForeColor = isCredit ? Theme.Gold : Theme.Muted;
+                    _lblSupplierCredit.Text = $"Credit Line: Limit {Theme.Money(s.CreditLimit)}  |  Open AP: {Theme.Money(s.OpenApBalance)}  |  Available: {Theme.Money(s.AvailableCredit)}  |  Terms: {terms}{overdueTag}" +
+                        (isCredit ? "  |  Auto-creates Account Payable on Goods Receipt" : string.Empty);
+                }
+                return;
+            }
+
+            _lblSupplierCredit.ForeColor = isCredit ? Theme.Gold : Theme.Muted;
+            _lblSupplierCredit.Text = $"Credit Line: No Limit  |  Open AP: {Theme.Money(s.OpenApBalance)}  |  Terms: {terms}{overdueTag}" +
+                (isCredit ? "  |  Auto-creates Account Payable on Goods Receipt" : string.Empty);
         }
 
         private async void OnSave(object? sender, EventArgs e)
@@ -291,6 +348,22 @@ namespace Polarity.Ui
                 }
             }
 
+            string payMethod = _cboPaymentMethod.SelectedItem?.ToString() ?? PaymentMethods.Cash;
+            if (payMethod == PaymentMethods.Credit)
+            {
+                if (sup.Supplier.CreditHold)
+                {
+                    Dialogs.Warn(this, $"Supplier '{sup.Supplier.SupplierName}' is on Credit Hold and cannot accept credit purchase orders.");
+                    return;
+                }
+                if (sup.Supplier.CreditLimit > 0m && _currentGrandTotal > sup.Supplier.AvailableCredit)
+                {
+                    Dialogs.Warn(this,
+                        $"Credit limit exceeded for '{sup.Supplier.SupplierName}'. Available credit: {Theme.Money(sup.Supplier.AvailableCredit)}, PO Total: {Theme.Money(_currentGrandTotal)}.");
+                    return;
+                }
+            }
+
             _btnSave.Enabled = false;
             try
             {
@@ -298,13 +371,14 @@ namespace Polarity.Ui
                 int? branchId = (_cboBranch.SelectedItem as BrOpt)?.Id ?? _initialBranchId ?? Session.ActiveBranchId;
                 await _procApi.CreateOrderAsync(new CreatePurchaseOrderDto
                 {
-                    SupplierId = sup.Id,
+                    SupplierId = sup.Supplier.SupplierId,
                     PurchaseRequestId = _fromPrId,
                     BranchId = branchId,
                     ExpectedDeliveryDate = _dtExpected.Value.Date.AddHours(12),
                     TaxClassification = cls,
                     IsTaxInclusive = _chkVatIncl.Checked,
-                    VatRate = _companyVatRegistered && sup.IsVatRegistered && cls == TaxClassifications.Vatable ? _vatRate : 0m,
+                    VatRate = _companyVatRegistered && sup.Supplier.IsVatRegistered && cls == TaxClassifications.Vatable ? _vatRate : 0m,
+                    PaymentMethod = payMethod,
                     Notes = _txtNotes.Text.Trim(),
                     Items = _lines
                 });
@@ -577,8 +651,9 @@ namespace Polarity.Ui
                     : "On Schedule (No Delay)";
                 string expDate = po.ExpectedDeliveryDate?.ToLocalTime().ToString("yyyy-MM-dd") ?? "TBD";
 
+                string payTxt = string.IsNullOrWhiteSpace(po.PaymentMethod) ? PaymentMethods.Cash : po.PaymentMethod;
                 _lblMeta.Text =
-                    $"PO #: {po.PoNumber}  |  Supplier: {po.SupplierName}  |  Status: {po.Status}  |  Expected Arrival: {expDate}\n" +
+                    $"PO #: {po.PoNumber}  |  Supplier: {po.SupplierName}  |  Payment: {payTxt}  |  Status: {po.Status}  |  Expected Arrival: {expDate}\n" +
                     $"Tax: {po.TaxClassification} ({po.VatRate:0.##}% {(po.IsTaxInclusive ? "Incl." : "Excl.")})  |  Input VAT: {Theme.Money(po.InputVatAmount)}  |  Total: {Theme.Money(po.TotalAmount)}\n" +
                     $"Price Change: {varStr}  |  Schedule: {delayStr}  |  Approved By: {po.ApprovedBy ?? "—"}  |  Receipts: {_detail.Receipts.Count}";
 

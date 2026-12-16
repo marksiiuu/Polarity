@@ -618,7 +618,9 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("datetime2");
 
                     b.Property<bool>("CreditHold")
-                        .HasColumnType("bit");
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<decimal>("CreditLimit")
                         .HasPrecision(18, 2)
@@ -2241,6 +2243,13 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                     b.Property<DateTime>("OrderDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Cash");
+
                     b.Property<string>("PoNumber")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -2838,6 +2847,11 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<bool>("CreditHold")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
 
                     b.Property<decimal>("CreditLimit")
                         .HasPrecision(18, 2)

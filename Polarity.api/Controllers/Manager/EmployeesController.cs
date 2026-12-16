@@ -65,11 +65,23 @@ namespace Polarity.api.Controllers
         public async Task<IActionResult> UpdateDepartment(int companyId, int deptId, [FromBody] Department update)
         {
             if (string.IsNullOrWhiteSpace(update.DepartmentName))
-                throw new BusinessRuleException("Department name is required.");
+                return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = "Validation failed", Detail = "Department name is required." });
 
             await using var db = await _factory.CreateAsync(companyId);
-            var entity = await db.Departments.FindAsync(deptId)
-                ?? throw BusinessRuleException.NotFound("Department not found.");
+            var entity = await db.Departments.FindAsync(deptId);
+            if (entity == null)
+                return NotFound(new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = "Not found", Detail = "Department not found." });
+
+            if (entity.IsActive && !update.IsActive && await HasActiveEmployeesInDepartmentAsync(db, entity))
+            {
+                return BadRequest(new ProblemDetails
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Title = "Validation failed",
+                    Detail = "Cannot archive a department that still has active employees assigned. Reassign active employees first."
+                });
+            }
+
             var oldSnap = AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.IsActive });
             entity.DepartmentName = update.DepartmentName.Trim();
             entity.Description = update.Description?.Trim();
@@ -85,10 +97,19 @@ namespace Polarity.api.Controllers
         public async Task<IActionResult> ToggleDepartmentActive(int companyId, int deptId)
         {
             await using var db = await _factory.CreateAsync(companyId);
-            var entity = await db.Departments.FindAsync(deptId)
-                ?? throw BusinessRuleException.NotFound("Department not found.");
-            if (entity.IsActive && await db.Employees.AnyAsync(e => e.IsActive && e.DepartmentId == deptId))
-                throw new BusinessRuleException("Cannot archive a department that still has active employees assigned. Reassign active employees first.");
+            var entity = await db.Departments.FindAsync(deptId);
+            if (entity == null)
+                return NotFound(new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = "Not found", Detail = "Department not found." });
+
+            if (entity.IsActive && await HasActiveEmployeesInDepartmentAsync(db, entity))
+            {
+                return BadRequest(new ProblemDetails
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Title = "Validation failed",
+                    Detail = "Cannot archive a department that still has active employees assigned. Reassign active employees first."
+                });
+            }
 
             var oldSnap = AuditTrailService.Snapshot(new { entity.IsActive });
             entity.IsActive = !entity.IsActive;
@@ -100,6 +121,15 @@ namespace Polarity.api.Controllers
                 newValues: AuditTrailService.Snapshot(new { entity.IsActive }));
             await db.SaveChangesAsync();
             return Ok(entity);
+        }
+
+        private static Task<bool> HasActiveEmployeesInDepartmentAsync(TenantErpDbContext db, Department entity)
+        {
+            string deptName = entity.DepartmentName.Trim();
+            return db.Employees.AsNoTracking().AnyAsync(e =>
+                e.IsActive &&
+                (e.DepartmentId == entity.DepartmentId ||
+                 (e.DepartmentId == null && e.DepartmentName != null && e.DepartmentName == deptName)));
         }
 
         // ---------------- Employees ----------------
