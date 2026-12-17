@@ -109,10 +109,10 @@ namespace Polarity.domain.entities
 
         public static decimal GetMonthlyPrice(string planName) => NormalizePlan(planName) switch
         {
-            MicroEnterprise => 1499m,
-            SmallEnterprise => 2499m,
-            MediumEnterprise => 4999m,
-            _ => 1499m
+            MicroEnterprise => 2499m,
+            SmallEnterprise => 4499m,
+            MediumEnterprise => 7999m,
+            _ => 2499m
         };
 
         public static int GetDefaultMaxUsers(string planName) => NormalizePlan(planName) switch
@@ -138,7 +138,7 @@ namespace Polarity.domain.entities
         public int CompanyId { get; set; }
         public string PlanName { get; set; } = SubscriptionPlans.MicroEnterprise;
         public string BillingCycle { get; set; } = "Monthly"; // Monthly, Annual
-        public decimal MonthlyPrice { get; set; } = 1499m;
+        public decimal MonthlyPrice { get; set; } = 2499m;
         public string Status { get; set; } = "Active"; // Active, Trial, Past Due, Suspended, Cancelled
         public DateTime StartDate { get; set; } = DateTime.UtcNow;
         public DateTime RenewalDate { get; set; } = DateTime.UtcNow.AddMonths(1);
