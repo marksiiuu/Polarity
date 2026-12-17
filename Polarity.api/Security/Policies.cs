@@ -45,7 +45,7 @@ namespace Polarity.api.Security
             if (string.IsNullOrWhiteSpace(name))
                 name = user.FindFirst(ClaimTypes.Email)?.Value ?? id;
             var role = user.FindFirst(ClaimTypes.Role)?.Value ?? "";
-            int? branchId = int.TryParse(user.FindFirst("BranchId")?.Value, out int bid) ? bid : null;
+            int? branchId = int.TryParse(user.FindFirst("BranchId")?.Value, out int bid) && bid > 0 ? bid : null;
             return new Actor(id, name, role, branchId);
         }
     }

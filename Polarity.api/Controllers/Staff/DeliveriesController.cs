@@ -103,19 +103,46 @@ namespace Polarity.api.Controllers
         [HttpPost]
         public async Task<IActionResult> CreateDelivery(int companyId, [FromBody] DeliveryOrder req)
         {
-            if (string.IsNullOrWhiteSpace(req.CustomerName) || string.IsNullOrWhiteSpace(req.DeliveryAddress))
-                throw new BusinessRuleException("Customer name and delivery address are required.");
+            if (string.IsNullOrWhiteSpace(req.DeliveryAddress))
+                throw new BusinessRuleException("Delivery address is required.");
 
             await using var db = await _factory.CreateAsync(companyId);
             var actor = User.ToActor();
+
+            int? saleId = ReferenceSyncService.NormalizePositiveId(req.SaleId);
+            string? saleNumber = req.SaleNumber?.Trim();
+            int? saleCustomerId = null;
+            int? saleBranchId = null;
+            if (saleId.HasValue)
+            {
+                var sale = await db.Sales.AsNoTracking().FirstOrDefaultAsync(s => s.SaleId == saleId.Value)
+                    ?? throw BusinessRuleException.NotFound($"Sale #{saleId.Value} was not found.");
+                saleNumber = sale.SaleNumber;
+                saleCustomerId = sale.CustomerId;
+                saleBranchId = sale.BranchId;
+            }
+
+            int? customerId = ReferenceSyncService.NormalizePositiveId(req.CustomerId ?? saleCustomerId);
+            string customerName = req.CustomerName?.Trim() ?? string.Empty;
+            if (customerId.HasValue)
+            {
+                var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.CustomerId == customerId.Value)
+                    ?? throw BusinessRuleException.NotFound($"Customer #{customerId.Value} was not found.");
+                customerName = customer.CustomerName;
+            }
+            if (string.IsNullOrWhiteSpace(customerName))
+                throw new BusinessRuleException("Customer name is required.");
+
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, req.BranchId ?? saleBranchId, actor.BranchId);
+
             var entity = new DeliveryOrder
             {
                 DeliveryNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
                 DeliveryType = DeliveryTypes.OutboundCustomer,
-                SaleId = req.SaleId,
-                SaleNumber = req.SaleNumber?.Trim(),
-                CustomerId = req.CustomerId,
-                CustomerName = req.CustomerName.Trim(),
+                SaleId = saleId,
+                SaleNumber = saleNumber,
+                CustomerId = customerId,
+                CustomerName = customerName,
                 ContactNumber = ContactValidator.NormalizeOrThrow(req.ContactNumber),
                 DeliveryAddress = req.DeliveryAddress.Trim(),
                 OrderDetails = req.OrderDetails?.Trim(),
@@ -123,7 +150,7 @@ namespace Polarity.api.Controllers
                 ScheduledDate = req.ScheduledDate.ToUniversalTime(),
                 Status = DeliveryStatus.Pending,
                 Notes = req.Notes?.Trim(),
-                BranchId = req.BranchId ?? actor.BranchId,
+                BranchId = effectiveBranchId,
                 CreatedAt = DateTime.UtcNow
             };
 

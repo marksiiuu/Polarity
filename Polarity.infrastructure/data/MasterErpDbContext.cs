@@ -151,6 +151,7 @@ namespace Polarity.infrastructure.data
                 entity.HasKey(x => x.TenantModuleId);
                 entity.Property(x => x.ModuleKey).HasMaxLength(40).IsRequired();
                 entity.HasIndex(x => new { x.CompanyId, x.ModuleKey }).IsUnique();
+                entity.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
 
             builder.Entity<Company>(entity =>
@@ -167,6 +168,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.MonthlyPrice).HasPrecision(18, 2);
                 entity.Property(x => x.Status).HasMaxLength(25).IsRequired();
                 entity.Property(x => x.Notes).HasMaxLength(400);
+                entity.HasOne<Company>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
             });
 
             builder.Entity<PlatformSetting>(entity =>

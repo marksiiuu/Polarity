@@ -55,29 +55,5 @@ namespace Polarity.domain.entities
         public decimal? TransferQuantity { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
-
-    public class Branch
-    {
-        public int BranchId { get; set; }
-        public string BranchCode { get; set; } = string.Empty;
-        public string BranchName { get; set; } = string.Empty;
-        public string? Address { get; set; }
-        public string? ContactNumber { get; set; }
-        public string? ManagerName { get; set; }
-        public bool IsHeadOffice { get; set; }
-        public bool IsActive { get; set; } = true;
-        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    }
-
-    public class BranchInventory
-    {
-        public int BranchInventoryId { get; set; }
-        public int BranchId { get; set; }
-        public int ProductId { get; set; }
-        public decimal QuantityOnHand { get; set; }
-        public decimal ReorderLevel { get; set; }
-        public decimal AverageCost { get; set; }
-        public DateTime LastUpdatedAt { get; set; } = DateTime.UtcNow;
-    }
 }
 

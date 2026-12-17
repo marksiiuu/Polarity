@@ -27,6 +27,7 @@ namespace Polarity
             BackColor = Theme.Navy;
             ForeColor = Theme.Text;
             Font = Theme.Body;
+            AppBranding.ApplyIcon(this);
 
             BuildLayout();
             Navigate("dashboard");
@@ -49,13 +50,7 @@ namespace Polarity
 
             // Sidebar
             var sidebar = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sidebar };
-            var brand = new Panel { Dock = DockStyle.Top, Height = 84, BackColor = Theme.Sidebar, Padding = new Padding(18, 14, 12, 8) };
-            var logo = UiKit.Label("⬡ POLARITY", 18, Theme.Gold, true);
-            logo.Location = new Point(16, 14);
-            var sub = UiKit.Label("MASTER ADMIN PORTAL", 8.5f, Theme.Muted, true);
-            sub.Location = new Point(42, 52);
-            brand.Controls.Add(logo);
-            brand.Controls.Add(sub);
+            var brand = AppBranding.CreateSidebarHeader("MASTER ADMIN PORTAL", 84);
 
             var navStack = new FlowLayoutPanel
             {
@@ -629,13 +624,11 @@ namespace Polarity
                 "Small Enterprise Plan Modules",
                 new[]
                 {
-                    ErpModules.Settings,
                     ErpModules.Procurement,
                     ErpModules.Suppliers,
                     ErpModules.Deliveries,
                     ErpModules.Finance,
-                    ErpModules.Payroll,
-                    ErpModules.Backup
+                    ErpModules.Payroll
                 }
             ),
             (
@@ -793,6 +786,7 @@ namespace Polarity
                     };
 
                     string keyCopy = modKey;
+                    var spec = SubscriptionPlans.GetModuleSpec(keyCopy);
                     if (isCore)
                     {
                         _coreTip.SetToolTip(cb, "Core modules are always required across all subscription plans.");
@@ -800,6 +794,8 @@ namespace Polarity
                     }
                     else
                     {
+                        if (spec != null)
+                            _coreTip.SetToolTip(cb, $"Included in {spec.IncludedInPlan} • Optional Add-On: +₱{spec.MonthlyAddOnPrice:N0}/mo");
                         cb.CheckedChanged += async (_, _) => await OnModuleToggledAsync(keyCopy, cb, tile);
                     }
 
@@ -1657,9 +1653,7 @@ namespace Polarity
                     _grid.Columns.Add("MaxUsers", "Seat Cap");
                     _grid.Columns.Add("Mods", "Modules");
                     _grid.Columns.Add("Renewal", "Renewal");
-                    _grid.Columns.Add("CompActive", "Company");
                     _grid.Columns.Add("Status", "Sub Status");
-                    UiKit.ColorStatusColumn(_grid, "CompActive");
                     UiKit.ColorStatusColumn(_grid, "Status");
 
                     var filtered = subs.Where(s => !hasTerm ||
@@ -1674,7 +1668,7 @@ namespace Polarity
                         Theme.Money(s.MonthlyPrice), s.MaxUsers,
                         $"{s.EnabledModuleCount}/{ErpModules.AllModules.Length}",
                         s.RenewalDate.ToLocalTime().ToString("yyyy-MM-dd"),
-                        s.CompanyIsActive ? "Active" : "Inactive", s.Status
+                        s.Status
                     }).ToList());
                 }
                 else if (opt.Key == "revenue_plans")

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Polarity.api.DTOs;
+using Polarity.api.Security;
 using Polarity.domain.entities;
 using Polarity.infrastructure.data;
 using Polarity.infrastructure.services;
@@ -53,7 +54,12 @@ namespace Polarity.api.Controllers
             if (!passwordValid)
                 return Unauthorized();
 
+            var roles = await _userManager.GetRolesAsync(user);
+            var userClaims = await _userManager.GetClaimsAsync(user);
+
             string? companyName = null;
+            string subscriptionStatus = "Active";
+            bool isCancelledAdminOnly = false;
             if (user.CompanyId.HasValue)
             {
                 var company = await _masterDb.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.CompanyId == user.CompanyId.Value);
@@ -63,19 +69,30 @@ namespace Polarity.api.Controllers
 
                 var activeSub = await _masterDb.TenantSubscriptions.AsNoTracking()
                     .FirstOrDefaultAsync(s => s.CompanyId == user.CompanyId.Value);
-                if (activeSub != null && (activeSub.Status == "Suspended" || activeSub.Status == "Cancelled"))
-                    throw new BusinessRuleException($"Your subscription is {activeSub.Status}. Please contact the Super Admin.", 403);
+                if (activeSub != null)
+                {
+                    subscriptionStatus = activeSub.Status;
+                    if (activeSub.Status.Equals("Suspended", StringComparison.OrdinalIgnoreCase))
+                        throw new BusinessRuleException("Your subscription is Suspended. Please contact the Super Admin.", 403);
+
+                    if (activeSub.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!roles.Contains(Roles.Administrator))
+                            throw new BusinessRuleException("Your subscription is Cancelled. Please contact your Administrator or Super Admin to reactivate a plan.", 403);
+                        isCancelledAdminOnly = true;
+                    }
+                }
             }
 
             string? jwtKey = _configuration["Jwt:Key"];
             if (string.IsNullOrWhiteSpace(jwtKey))
                 return Problem("JWT key is not configured.");
 
-            var roles = await _userManager.GetRolesAsync(user);
-            var userClaims = await _userManager.GetClaimsAsync(user);
-            var enabledModules = user.CompanyId.HasValue
-                ? await _moduleService.GetEnabledModulesAsync(user.CompanyId.Value)
-                : ErpModules.AllModules;
+            var enabledModules = !user.CompanyId.HasValue
+                ? ErpModules.AllModules
+                : isCancelledAdminOnly
+                    ? new[] { ErpModules.Subscription }
+                    : await _moduleService.GetEnabledModulesAsync(user.CompanyId.Value);
 
             var claims = new List<Claim>
             {
@@ -118,7 +135,7 @@ namespace Polarity.api.Controllers
                 newValues: AuditTrailService.Snapshot(new { user.CompanyId, Roles = roles, Branch = branchClaim }));
             await _masterDb.SaveChangesAsync();
 
-            if (user.CompanyId.HasValue)
+            if (user.CompanyId.HasValue && !isCancelledAdminOnly)
             {
                 try
                 {
@@ -146,6 +163,7 @@ namespace Polarity.api.Controllers
                 canReleaseFinance,
                 roles,
                 mustChangePassword = user.MustChangePassword,
+                subscriptionStatus,
                 enabledModules
             });
         }

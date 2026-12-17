@@ -103,7 +103,10 @@ namespace Polarity.api.Controllers
             var entity = await db.Suppliers.FindAsync(supplierId)
                 ?? throw BusinessRuleException.NotFound("Supplier not found.");
 
+            string oldName = entity.SupplierName;
             var oldSnap = AuditTrailService.Snapshot(new { entity.SupplierName, entity.ContactPerson, entity.ContactNumber, entity.EmailAddress, entity.IsVatRegistered, entity.TinNumber, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive });
+
+            await using var tx = await db.Database.BeginTransactionAsync();
             entity.SupplierName = update.SupplierName.Trim();
             entity.ContactPerson = update.ContactPerson?.Trim();
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
@@ -121,6 +124,9 @@ namespace Polarity.api.Controllers
                 oldValues: oldSnap,
                 newValues: AuditTrailService.Snapshot(new { entity.SupplierName, entity.ContactPerson, entity.ContactNumber, entity.EmailAddress, entity.IsVatRegistered, entity.TinNumber, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive }));
             await db.SaveChangesAsync();
+            if (!string.Equals(oldName, entity.SupplierName, StringComparison.Ordinal))
+                await ReferenceSyncService.SyncSupplierNameAsync(db, entity.SupplierId, entity.SupplierName);
+            await tx.CommitAsync();
             return Ok(entity);
         }
 

@@ -98,6 +98,7 @@ namespace Polarity.Services
         public bool CanReleaseFinance { get; set; }
         public string[] Roles { get; set; } = Array.Empty<string>();
         public bool MustChangePassword { get; set; }
+        public string SubscriptionStatus { get; set; } = "Active";
         public string[] EnabledModules { get; set; } = Array.Empty<string>();
     }
 }

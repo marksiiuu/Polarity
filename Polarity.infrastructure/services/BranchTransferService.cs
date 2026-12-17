@@ -383,7 +383,7 @@ namespace Polarity.infrastructure.services
                 DeliveryNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
                 DeliveryType = DeliveryTypes.BranchTransfer,
                 PurchaseRequestId = purchaseRequestId,
-                SourceBranchId = fromBranchId <= 0 ? 0 : fromBranchId,
+                SourceBranchId = fromBranchId <= 0 ? null : fromBranchId,
                 TargetBranchId = toBranchId,
                 BranchId = toBranchId,
                 TransferProductId = prod.ProductId,

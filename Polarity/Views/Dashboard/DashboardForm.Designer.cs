@@ -64,7 +64,7 @@
             lblDesignerLogo.Name = "lblDesignerLogo";
             lblDesignerLogo.Size = new Size(138, 30);
             lblDesignerLogo.TabIndex = 0;
-            lblDesignerLogo.Text = "⬡ POLARITY";
+            lblDesignerLogo.Text = "POLARITY";
             // 
             // lblDesignerSub
             // 

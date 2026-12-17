@@ -53,6 +53,7 @@ namespace Polarity.Ui
             {
                 actions.Add(UiKit.Button("+ Add Product", ButtonKind.Primary, 140, (_, _) => _onAddProduct()));
                 actions.Add(UiKit.Button("Categories", ButtonKind.Secondary, 115, OnManageCategories));
+                actions.Add(UiKit.Button("Low Stock Threshold", ButtonKind.Secondary, 175, OnManageThresholds));
             }
             actions.Add(UiKit.Button("Stock History", ButtonKind.Secondary, 125, (_, _) => { using var d = new StockHistoryDialog(); d.ShowDialog(this); }));
             actions.Add(UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync()));
@@ -306,6 +307,13 @@ namespace Polarity.Ui
             using var dlg = new CategoryManagerDialog();
             dlg.ShowDialog(this);
             await LoadAsync();
+        }
+
+        private async void OnManageThresholds(object? sender, EventArgs e)
+        {
+            using var dlg = new LowStockThresholdDialog();
+            if (dlg.ShowDialog(this) == DialogResult.OK || dlg.HasSavedChanges)
+                await LoadAsync();
         }
     }
 }

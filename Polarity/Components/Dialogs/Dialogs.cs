@@ -23,6 +23,7 @@ namespace Polarity.Ui
             BackColor = Theme.Navy;
             ForeColor = Theme.Text;
             Font = Theme.Body;
+            AppBranding.ApplyIcon(this);
 
             var heading = UiKit.Label(title, 15, Theme.Gold, true);
             heading.UseMnemonic = false;

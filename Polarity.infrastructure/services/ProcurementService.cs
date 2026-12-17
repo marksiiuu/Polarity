@@ -45,6 +45,7 @@ namespace Polarity.infrastructure.services
                     throw BusinessRuleException.NotFound($"Product #{l.ProductId} not found.");
 
             var nowUtc = DateTime.UtcNow;
+            int? prBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId, actor.BranchId);
             var pr = new PurchaseRequest
             {
                 RequestNumber = "TMP-" + Guid.NewGuid().ToString("N")[..20],
@@ -53,7 +54,7 @@ namespace Polarity.infrastructure.services
                 RequestedByUserId = actor.UserId,
                 RequestedBy = actor.Name,
                 Status = PurchaseRequestStatus.Pending,
-                BranchId = req.BranchId ?? actor.BranchId,
+                BranchId = prBranchId,
                 SubmittedAt = nowUtc,
                 DueAt = nowUtc.AddHours(48),
                 Notes = req.Notes?.Trim(),
@@ -279,6 +280,7 @@ namespace Polarity.infrastructure.services
             }
 
             DateTime? expectedUtc = NormalizeCalendarDateUtc(req.ExpectedDeliveryDate);
+            int? poBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId, actor.BranchId);
 
             var po = new PurchaseOrder
             {
@@ -299,7 +301,7 @@ namespace Polarity.infrastructure.services
                 Status = PurchaseOrderStatus.PendingApproval,
                 CreatedByUserId = actor.UserId,
                 CreatedBy = actor.Name,
-                BranchId = req.BranchId ?? actor.BranchId,
+                BranchId = poBranchId,
                 SubmittedAt = DateTime.UtcNow,
                 DueAt = DateTime.UtcNow.AddHours(48),
                 Notes = req.Notes?.Trim(),
@@ -668,7 +670,7 @@ namespace Polarity.infrastructure.services
                     : (delayedOnArrival ? Math.Round(req.DelayDiscountPercent ?? 0m, 2, MidpointRounding.AwayFromZero) : 0m);
                 bool isDelayed = po.IsDelayed || delayedOnArrival || discountPct > 0m;
 
-                int? effectiveBranchId = req.BranchId ?? po.BranchId ?? actor.BranchId;
+                int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId ?? po.BranchId, actor.BranchId);
 
                 var receipt = new GoodsReceipt
                 {

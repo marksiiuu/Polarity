@@ -81,49 +81,5 @@ namespace Polarity.domain.entities
 
         public List<SaleItem> Items { get; set; } = new();
     }
-
-    public class SaleItem
-    {
-        public int SaleItemId { get; set; }
-        public int SaleId { get; set; }
-        public int ProductId { get; set; }
-
-        // Snapshot of product data at time of sale
-        public string ProductCode { get; set; } = string.Empty;
-        public string ProductName { get; set; } = string.Empty;
-        public decimal UnitPrice { get; set; }
-        public decimal UnitCost { get; set; }
-
-        public decimal Quantity { get; set; }
-        public decimal LineTotal { get; set; }
-        public decimal ReturnedQuantity { get; set; }
-    }
-
-    public class SaleReturn
-    {
-        public int SaleReturnId { get; set; }
-        public string ReturnNumber { get; set; } = string.Empty;
-        public int SaleId { get; set; }
-        public DateTime ReturnDate { get; set; } = DateTime.UtcNow;
-        public string Reason { get; set; } = string.Empty;
-        public decimal RefundAmount { get; set; }
-        public string ProcessedByUserId { get; set; } = string.Empty;
-        public string ProcessedBy { get; set; } = string.Empty;
-
-        public List<SaleReturnItem> Items { get; set; } = new();
-    }
-
-    public class SaleReturnItem
-    {
-        public int SaleReturnItemId { get; set; }
-        public int SaleReturnId { get; set; }
-        public int SaleItemId { get; set; }
-        public int ProductId { get; set; }
-        public decimal Quantity { get; set; }
-        public decimal RefundAmount { get; set; }
-
-        /// <summary>True if the item was put back into sellable stock.</summary>
-        public bool Restocked { get; set; }
-    }
 }
 

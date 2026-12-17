@@ -218,6 +218,7 @@ namespace Polarity.Ui
             MinimizeBox = false;
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
+            AppBranding.ApplyIcon(this);
 
             int y = 20;
             var lblType = UiKit.Label("Leave Type", 9f, Theme.Muted, true);

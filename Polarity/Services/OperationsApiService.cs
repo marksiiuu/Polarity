@@ -272,6 +272,15 @@ namespace Polarity.Services
 
         public Task<UpgradeSubscriptionResultDto> UpgradeTenantSubscriptionAsync(UpgradeSubscriptionRequest req) =>
             SendAsync<UpgradeSubscriptionResultDto>(HttpMethod.Post, Tenant("subscription/upgrade"), req);
+
+        public Task<UpgradeSubscriptionResultDto> SwitchTenantSubscriptionAsync(UpgradeSubscriptionRequest req) =>
+            SendAsync<UpgradeSubscriptionResultDto>(HttpMethod.Post, Tenant("subscription/switch"), req);
+
+        public Task<CancelSubscriptionResultDto> CancelTenantSubscriptionAsync(CancelSubscriptionRequest req) =>
+            SendAsync<CancelSubscriptionResultDto>(HttpMethod.Post, Tenant("subscription/cancel"), req);
+
+        public Task<UpgradeSubscriptionResultDto> AddOptionalModuleAsync(AddOptionalModuleRequest req) =>
+            SendAsync<UpgradeSubscriptionResultDto>(HttpMethod.Post, Tenant("subscription/add-module"), req);
     }
 }
 

@@ -67,9 +67,14 @@ namespace Polarity.Services
             _activeBranchNameOverride = null;
         }
 
+        public static bool IsSubscriptionCancelled =>
+            IsSignedIn && string.Equals(Current.SubscriptionStatus, "Cancelled", StringComparison.OrdinalIgnoreCase);
+
         public static bool IsModuleEnabled(string moduleKey)
         {
             if (!IsSignedIn) return false;
+            if (IsSubscriptionCancelled)
+                return string.Equals(moduleKey, Polarity.domain.entities.ErpModules.Subscription, StringComparison.OrdinalIgnoreCase);
             if (Polarity.domain.entities.ErpModules.CoreModules.Contains(moduleKey, StringComparer.OrdinalIgnoreCase))
                 return true;
             if (Current.EnabledModules == null || Current.EnabledModules.Length == 0)

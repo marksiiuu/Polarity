@@ -17,7 +17,7 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -80,8 +80,12 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasIndex("BranchId");
 
+                    b.HasIndex("GoodsReceiptId");
+
                     b.HasIndex("ReferenceNumber")
                         .IsUnique();
+
+                    b.HasIndex("SupplierId");
 
                     b.ToTable("AccountsPayable");
                 });
@@ -144,8 +148,12 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasIndex("BranchId");
 
+                    b.HasIndex("CustomerId");
+
                     b.HasIndex("ReferenceNumber")
                         .IsUnique();
+
+                    b.HasIndex("SaleId");
 
                     b.ToTable("AccountsReceivable");
                 });
@@ -301,6 +309,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("nvarchar(80)");
 
                     b.HasKey("ApprovalRequestId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("EntityType", "EntityId")
                         .IsUnique();
@@ -791,8 +801,28 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasKey("DeliveryOrderId");
 
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("CustomerId");
+
                     b.HasIndex("DeliveryNumber")
                         .IsUnique();
+
+                    b.HasIndex("GoodsReceiptId");
+
+                    b.HasIndex("PurchaseOrderId");
+
+                    b.HasIndex("PurchaseRequestId");
+
+                    b.HasIndex("SaleId");
+
+                    b.HasIndex("SourceBranchId");
+
+                    b.HasIndex("SupplierId");
+
+                    b.HasIndex("TargetBranchId");
+
+                    b.HasIndex("TransferProductId");
 
                     b.ToTable("DeliveryOrders");
                 });
@@ -829,6 +859,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("bit");
 
                     b.HasKey("DepartmentId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("DepartmentCode")
                         .IsUnique();
@@ -1216,6 +1248,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasIndex("BranchId");
 
+                    b.HasIndex("CategoryId");
+
                     b.HasIndex("TransactionDate");
 
                     b.HasIndex("SourceType", "SourceId")
@@ -1333,10 +1367,14 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .IsUnique()
                         .HasFilter("[ClientReference] IS NOT NULL");
 
+                    b.HasIndex("DeliveryOrderId");
+
                     b.HasIndex("PurchaseOrderId");
 
                     b.HasIndex("ReceiptNumber")
                         .IsUnique();
+
+                    b.HasIndex("SupplierId");
 
                     b.ToTable("GoodsReceipts");
                 });
@@ -1400,6 +1438,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasIndex("GoodsReceiptId");
 
+                    b.HasIndex("ProductId");
+
                     b.HasIndex("PurchaseOrderItemId");
 
                     b.ToTable("GoodsReceiptItems");
@@ -1429,7 +1469,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasKey("InventoryId");
 
-                    b.HasIndex("ProductId");
+                    b.HasIndex("ProductId")
+                        .IsUnique();
 
                     b.ToTable("Inventories");
                 });
@@ -1508,6 +1549,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("datetime2");
 
                     b.HasKey("LeaveRequestId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("EmployeeId");
 
@@ -1815,6 +1858,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("PayrollPeriodId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("PeriodCode")
                         .IsUnique();
@@ -2140,6 +2185,14 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasKey("ProductCostHistoryId");
 
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("GoodsReceiptId");
+
+                    b.HasIndex("PurchaseOrderId");
+
+                    b.HasIndex("SupplierId");
+
                     b.HasIndex("ProductId", "RecordedAt");
 
                     b.ToTable("ProductCostHistories");
@@ -2301,8 +2354,12 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasIndex("BranchId");
 
+                    b.HasIndex("LinkedDeliveryOrderId");
+
                     b.HasIndex("PoNumber")
                         .IsUnique();
+
+                    b.HasIndex("PurchaseRequestId");
 
                     b.HasIndex("SupplierId");
 
@@ -2439,6 +2496,10 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("datetime2");
 
                     b.HasKey("PurchaseRequestId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("ConvertedPurchaseOrderId");
 
                     b.HasIndex("RequestNumber")
                         .IsUnique();
@@ -2749,6 +2810,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
                     b.HasKey("SaleReturnItemId");
 
+                    b.HasIndex("ProductId");
+
                     b.HasIndex("SaleItemId");
 
                     b.HasIndex("SaleReturnId");
@@ -2822,6 +2885,8 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasColumnType("decimal(18,4)");
 
                     b.HasKey("StockMovementId");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("ProductId", "MovementDate");
 
@@ -3092,6 +3157,42 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                     b.ToTable("TaxPayments");
                 });
 
+            modelBuilder.Entity("Polarity.domain.entities.AccountPayable", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.GoodsReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("GoodsReceiptId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Supplier", null)
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
+            modelBuilder.Entity("Polarity.domain.entities.AccountReceivable", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Sale", null)
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("Polarity.domain.entities.ApprovalHistory", b =>
                 {
                     b.HasOne("Polarity.domain.entities.ApprovalRequest", null)
@@ -3099,6 +3200,14 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .HasForeignKey("ApprovalRequestId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Polarity.domain.entities.ApprovalRequest", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
                 });
 
             modelBuilder.Entity("Polarity.domain.entities.AttendanceRecord", b =>
@@ -3134,8 +3243,74 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Polarity.domain.entities.DeliveryOrder", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.GoodsReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("GoodsReceiptId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.PurchaseOrder", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseOrderId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.PurchaseRequest", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseRequestId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Sale", null)
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("SourceBranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Supplier", null)
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("TargetBranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.Product", null)
+                        .WithMany()
+                        .HasForeignKey("TransferProductId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
+            modelBuilder.Entity("Polarity.domain.entities.Department", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("Polarity.domain.entities.Employee", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Polarity.domain.entities.Department", null)
                         .WithMany()
                         .HasForeignKey("DepartmentId")
@@ -3160,12 +3335,41 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Polarity.domain.entities.FinancialTransaction", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.ExpenseCategory", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("Polarity.domain.entities.GoodsReceipt", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.DeliveryOrder", null)
+                        .WithMany()
+                        .HasForeignKey("DeliveryOrderId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Polarity.domain.entities.PurchaseOrder", null)
                         .WithMany()
                         .HasForeignKey("PurchaseOrderId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Polarity.domain.entities.Supplier", null)
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
                 });
 
@@ -3175,6 +3379,12 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .WithMany("Items")
                         .HasForeignKey("GoodsReceiptId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Polarity.domain.entities.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
 
                     b.HasOne("Polarity.domain.entities.PurchaseOrderItem", null)
@@ -3197,11 +3407,24 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
             modelBuilder.Entity("Polarity.domain.entities.LeaveRequest", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Polarity.domain.entities.Employee", null)
                         .WithMany()
                         .HasForeignKey("EmployeeId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Polarity.domain.entities.PayrollPeriod", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
                 });
 
             modelBuilder.Entity("Polarity.domain.entities.PayrollRecord", b =>
@@ -3229,10 +3452,33 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
             modelBuilder.Entity("Polarity.domain.entities.ProductCostHistory", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.GoodsReceipt", null)
+                        .WithMany()
+                        .HasForeignKey("GoodsReceiptId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
                     b.HasOne("Polarity.domain.entities.Product", null)
                         .WithMany()
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Polarity.domain.entities.PurchaseOrder", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseOrderId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Polarity.domain.entities.Supplier", null)
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
                 });
 
@@ -3247,6 +3493,21 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
             modelBuilder.Entity("Polarity.domain.entities.PurchaseOrder", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.DeliveryOrder", null)
+                        .WithMany()
+                        .HasForeignKey("LinkedDeliveryOrderId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.PurchaseRequest", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseRequestId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Polarity.domain.entities.Supplier", null)
                         .WithMany()
                         .HasForeignKey("SupplierId")
@@ -3269,6 +3530,19 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Polarity.domain.entities.PurchaseRequest", b =>
+                {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("Polarity.domain.entities.PurchaseOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ConvertedPurchaseOrderId")
+                        .OnDelete(DeleteBehavior.NoAction);
+                });
+
             modelBuilder.Entity("Polarity.domain.entities.PurchaseRequestItem", b =>
                 {
                     b.HasOne("Polarity.domain.entities.Product", null)
@@ -3286,6 +3560,11 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
             modelBuilder.Entity("Polarity.domain.entities.Sale", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Polarity.domain.entities.Customer", null)
                         .WithMany()
                         .HasForeignKey("CustomerId")
@@ -3318,6 +3597,12 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
             modelBuilder.Entity("Polarity.domain.entities.SaleReturnItem", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
                     b.HasOne("Polarity.domain.entities.SaleItem", null)
                         .WithMany()
                         .HasForeignKey("SaleItemId")
@@ -3333,6 +3618,11 @@ namespace Polarity.infrastructure.Migrations.TenantErpDb
 
             modelBuilder.Entity("Polarity.domain.entities.StockMovement", b =>
                 {
+                    b.HasOne("Polarity.domain.entities.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("Polarity.domain.entities.Product", null)
                         .WithMany()
                         .HasForeignKey("ProductId")

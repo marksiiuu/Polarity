@@ -30,7 +30,7 @@ namespace Polarity.infrastructure.services
             decimal? costAfter = null,
             int? branchId = null)
         {
-            int? effectiveBranchId = branchId ?? actor.BranchId;
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, branchId, actor.BranchId);
             var inventoryId = await db.Inventories
                 .Where(x => x.ProductId == productId)
                 .OrderBy(x => x.InventoryId)
@@ -57,7 +57,7 @@ namespace Polarity.infrastructure.services
 
             var now = DateTime.UtcNow;
 
-            if (effectiveBranchId.HasValue && await db.Branches.AsNoTracking().AnyAsync(b => b.BranchId == effectiveBranchId.Value))
+            if (effectiveBranchId.HasValue)
             {
                 var branchInv = await db.BranchInventories
                     .FirstOrDefaultAsync(x => x.BranchId == effectiveBranchId.Value && x.ProductId == productId);

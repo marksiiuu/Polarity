@@ -191,6 +191,7 @@ namespace Polarity.api.Controllers
             }
             else
             {
+                existing.EmployeeName = emp.FullName;
                 existing.TimeIn = now;
                 existing.Status = "Present";
             }
@@ -259,6 +260,7 @@ namespace Polarity.api.Controllers
                 ? req.DaysCount
                 : (decimal)(req.EndDate.Date - req.StartDate.Date).TotalDays + 1m;
 
+            int? leaveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, emp.BranchId, actor.BranchId);
             var entity = new LeaveRequest
             {
                 EmployeeId = emp.EmployeeId,
@@ -271,7 +273,7 @@ namespace Polarity.api.Controllers
                 DaysCount = days,
                 Reason = req.Reason.Trim(),
                 Status = LeaveStatus.Pending,
-                BranchId = emp.BranchId ?? actor.BranchId,
+                BranchId = leaveBranchId,
                 SubmittedAt = DateTime.UtcNow,
                 DueAt = DateTime.UtcNow.AddHours(48),
                 CreatedAt = DateTime.UtcNow

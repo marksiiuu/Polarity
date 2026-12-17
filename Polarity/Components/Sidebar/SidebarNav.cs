@@ -27,13 +27,7 @@ namespace Polarity.Ui
             Padding = Padding.Empty;
 
             // Brand header
-            var brand = new Panel { Dock = DockStyle.Top, Height = 82, BackColor = Theme.Sidebar, Padding = new Padding(18, 14, 12, 8) };
-            var logo = UiKit.Label("⬡ POLARITY", 18, Theme.Gold, true);
-            logo.Location = new Point(16, 14);
-            var sub = UiKit.Label("IT TRADING ERP", 8, Theme.Muted, true);
-            sub.Location = new Point(42, 52);
-            brand.Controls.Add(logo);
-            brand.Controls.Add(sub);
+            var brand = AppBranding.CreateSidebarHeader("IT TRADING ERP", 82);
 
             // Bottom user profile
             var profile = new Panel
@@ -140,6 +134,7 @@ namespace Polarity.Ui
                     new("branches", "◈", "Branch Management", new[] { AppRoles.Administrator, AppRoles.Manager }),
                     new("reports", "◩", "Reports"),
                     new("backup", "◪", "Backup and Restore", new[] { AppRoles.Administrator }),
+                    new("subscription", "◈", "Subscription Plan", new[] { AppRoles.Administrator }),
                     new("settings", "☰", "Settings", new[] { AppRoles.Administrator })
                 })
             };

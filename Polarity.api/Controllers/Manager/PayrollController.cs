@@ -248,6 +248,7 @@ namespace Polarity.api.Controllers
             var existing = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == rec.EmployeeId && a.WorkDate == date);
             if (existing != null)
             {
+                existing.EmployeeName = emp.FullName;
                 existing.HoursWorked = rec.HoursWorked;
                 existing.OvertimeHours = rec.OvertimeHours;
                 existing.Status = rec.Status;

@@ -72,7 +72,7 @@ namespace Polarity.api.Controllers
             inventory.LastUpdatedAt = DateTime.UtcNow;
 
             var actor = User.ToActor();
-            int? effectiveBranchId = branchId ?? actor.BranchId;
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, branchId, actor.BranchId);
             await using var tx = await db.Database.BeginTransactionAsync();
             db.Inventories.Add(inventory);
             await db.SaveChangesAsync();
@@ -126,9 +126,7 @@ namespace Polarity.api.Controllers
             var product = await db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.ProductId == productId);
 
             var actor = User.ToActor();
-            int? effectiveBranchId = branchId ?? actor.BranchId;
-            if (effectiveBranchId.HasValue && !await db.Branches.AsNoTracking().AnyAsync(b => b.BranchId == effectiveBranchId.Value))
-                effectiveBranchId = null;
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, branchId, actor.BranchId);
 
             BranchInventory? branchInv = effectiveBranchId.HasValue
                 ? await db.BranchInventories.FirstOrDefaultAsync(x => x.BranchId == effectiveBranchId.Value && x.ProductId == productId)
@@ -209,9 +207,7 @@ namespace Polarity.api.Controllers
                 ?? throw BusinessRuleException.NotFound("Product not found.");
 
             var actor = User.ToActor();
-            int? effectiveBranchId = request.BranchId ?? actor.BranchId;
-            if (effectiveBranchId.HasValue && !await db.Branches.AsNoTracking().AnyAsync(b => b.BranchId == effectiveBranchId.Value))
-                effectiveBranchId = null;
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, request.BranchId, actor.BranchId);
 
             await using var tx = await db.Database.BeginTransactionAsync();
 
@@ -513,7 +509,7 @@ namespace Polarity.api.Controllers
                     effectiveBranchId.HasValue ? "BranchInventory" : "Inventory",
                     effectiveBranchId?.ToString() ?? "ALL",
                     summary,
-                    module: "Settings",
+                    module: "Inventory",
                     transactionReference: effectiveBranchId.HasValue ? $"BR-{effectiveBranchId.Value}-THRESH" : "GLOBAL-THRESH",
                     newValues: AuditTrailService.Snapshot(new
                     {

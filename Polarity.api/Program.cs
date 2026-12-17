@@ -103,9 +103,20 @@ builder.Services
                         .Select(s => new { s.Status })
                         .FirstOrDefaultAsync();
                     if (co == null || !co.IsActive ||
-                        (sub != null && (sub.Status == "Suspended" || sub.Status == "Cancelled")))
+                        (sub != null && sub.Status.Equals("Suspended", StringComparison.OrdinalIgnoreCase)))
                     {
                         ctx.Fail("Tenant subscription is inactive or suspended.");
+                    }
+                    else if (sub != null && sub.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool isAdmin = ctx.Principal?.IsInRole(Roles.Administrator) == true;
+                        var reqPath = ctx.HttpContext.Request.Path;
+                        bool isSubscriptionPath = reqPath.StartsWithSegments($"/tenant/{usr.CompanyId.Value}/subscription", StringComparison.OrdinalIgnoreCase);
+                        bool isPasswordPath = reqPath.StartsWithSegments("/auth/change-password", StringComparison.OrdinalIgnoreCase);
+                        if (!isAdmin || (!isSubscriptionPath && !isPasswordPath))
+                        {
+                            ctx.Fail("Tenant subscription is cancelled. Reactivate a plan in Subscription Plan to restore access.");
+                        }
                     }
                 }
             }

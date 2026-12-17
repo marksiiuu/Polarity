@@ -41,8 +41,10 @@ namespace Polarity.api.Controllers
                 throw new BusinessRuleException("Unit price and cost price cannot be negative.");
 
             await using var db = await _factory.CreateAsync(companyId);
+            var cat = await ReferenceSyncService.ResolveOptionalCategoryAsync(db, product.CategoryId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             product.ProductId = 0;
+            product.CategoryId = cat?.CategoryId;
             product.HasImage = false;
             product.ProductName = product.ProductName.Trim();
             if (string.IsNullOrWhiteSpace(product.Barcode)) product.Barcode = null;
@@ -72,11 +74,15 @@ namespace Polarity.api.Controllers
             var product = await db.Products.FirstOrDefaultAsync(x => x.ProductId == productId);
             if (product == null) return NotFound("Product not found.");
 
+            var cat = await ReferenceSyncService.ResolveOptionalCategoryAsync(db, updatedProduct.CategoryId);
+            string oldName = product.ProductName;
             var oldSnap = AuditTrailService.Snapshot(new { product.ProductName, product.UnitPrice, product.CostPrice, product.CategoryId, product.Barcode, product.IsActive });
+
+            await using var tx = await db.Database.BeginTransactionAsync();
             product.ProductName = updatedProduct.ProductName.Trim();
             product.UnitPrice = updatedProduct.UnitPrice;
             product.IsActive = updatedProduct.IsActive;
-            product.CategoryId = updatedProduct.CategoryId;
+            product.CategoryId = cat?.CategoryId;
             product.Barcode = string.IsNullOrWhiteSpace(updatedProduct.Barcode) ? null : updatedProduct.Barcode.Trim();
             product.CostPrice = updatedProduct.CostPrice;
 
@@ -86,6 +92,9 @@ namespace Polarity.api.Controllers
                 oldValues: oldSnap,
                 newValues: AuditTrailService.Snapshot(new { product.ProductName, product.UnitPrice, product.CostPrice, product.CategoryId, product.Barcode, product.IsActive }));
             await db.SaveChangesAsync();
+            if (!string.Equals(oldName, product.ProductName, StringComparison.Ordinal))
+                await ReferenceSyncService.SyncProductNameAsync(db, product);
+            await tx.CommitAsync();
 
             return Ok(product);
         }

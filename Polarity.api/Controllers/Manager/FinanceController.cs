@@ -99,10 +99,15 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.ExpenseCategories.FindAsync(id)
                 ?? throw BusinessRuleException.NotFound("Financial category not found.");
-            if (entity.IsSystem && !string.Equals(entity.CategoryName, update.CategoryName.Trim(), StringComparison.Ordinal))
+            string newName = update.CategoryName.Trim();
+            if (entity.IsSystem && !string.Equals(entity.CategoryName, newName, StringComparison.Ordinal))
                 throw new BusinessRuleException("System default categories cannot be renamed.");
+            if (await db.ExpenseCategories.AsNoTracking().AnyAsync(c => c.CategoryName == newName && c.ExpenseCategoryId != id))
+                throw BusinessRuleException.Conflict($"Category '{newName}' already exists.");
 
-            entity.CategoryName = update.CategoryName.Trim();
+            string oldName = entity.CategoryName;
+            await using var tx = await db.Database.BeginTransactionAsync();
+            entity.CategoryName = newName;
             entity.CategoryType = string.Equals(update.CategoryType, "Income", StringComparison.OrdinalIgnoreCase) ? "Income" : "Expense";
             entity.IsOperating = update.IsOperating;
             entity.IsActive = update.IsActive;
@@ -110,6 +115,9 @@ namespace Polarity.api.Controllers
             AuditTrailService.Record(db, User.ToActor(), "Financial Category Updated", "ExpenseCategory",
                 entity.ExpenseCategoryId.ToString(), $"{entity.CategoryType}: {entity.CategoryName}", module: "Finance");
             await db.SaveChangesAsync();
+            if (!string.Equals(oldName, entity.CategoryName, StringComparison.Ordinal))
+                await ReferenceSyncService.SyncExpenseCategoryNameAsync(db, entity.ExpenseCategoryId, entity.CategoryName);
+            await tx.CommitAsync();
             return Ok(entity);
         }
 

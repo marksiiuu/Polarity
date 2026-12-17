@@ -362,14 +362,43 @@ namespace Polarity.domain.contracts
         public bool IsTopPlan { get; set; }
         public string BillingCycle { get; set; } = "Monthly";
         public string Status { get; set; } = "Active";
+        public decimal BasePlanPrice { get; set; }
+        public decimal AddOnModulesPrice { get; set; }
         public decimal MonthlyPrice { get; set; }
         public int ActiveUsers { get; set; }
         public int MaxUsers { get; set; }
         public DateTime StartDate { get; set; }
         public DateTime RenewalDate { get; set; }
         public string? Notes { get; set; }
+        public decimal ProjectLibreTotalBuildCost { get; set; }
+        public decimal ProjectLibreInfraBaseCost { get; set; }
         public List<string> EnabledModules { get; set; } = new();
         public List<PlanUpgradeOptionDto> Plans { get; set; } = new();
+        public List<ModulePricingItemDto> ModuleBreakdown { get; set; } = new();
+    }
+
+    public class ModulePricingItemDto
+    {
+        public string ModuleKey { get; set; } = string.Empty;
+        public string ModuleName { get; set; } = string.Empty;
+        public string Category { get; set; } = string.Empty;
+        public string IncludedInPlan { get; set; } = string.Empty;
+        public string ProjectLibreTaskName { get; set; } = string.Empty;
+        public int ProjectLibreHours { get; set; }
+        public decimal ProjectLibreBuildCost { get; set; }
+        public decimal MonthlyAddOnPrice { get; set; }
+        public bool IsCore { get; set; }
+        public bool IsIncludedInCurrentPlan { get; set; }
+        public bool IsEnabled { get; set; }
+        public bool CanAddOptionalModule { get; set; }
+        public string BillingStatus { get; set; } = string.Empty;
+    }
+
+    public class AddOptionalModuleRequest
+    {
+        public string ModuleKey { get; set; } = string.Empty;
+        public string? PaymentReference { get; set; }
+        public string? Notes { get; set; }
     }
 
     public class PlanUpgradeOptionDto
@@ -381,8 +410,11 @@ namespace Polarity.domain.contracts
         public string Description { get; set; } = string.Empty;
         public List<string> IncludedModules { get; set; } = new();
         public List<string> NewlyUnlockedModules { get; set; } = new();
+        public List<string> RemovedModulesOnSwitch { get; set; } = new();
         public bool IsCurrentPlan { get; set; }
         public bool CanUpgradeTo { get; set; }
+        public bool IsDowngrade { get; set; }
+        public bool CanSwitchTo { get; set; }
     }
 
     public class UpgradeSubscriptionRequest
@@ -398,11 +430,29 @@ namespace Polarity.domain.contracts
         public string Message { get; set; } = string.Empty;
         public string PreviousPlan { get; set; } = string.Empty;
         public string NewPlan { get; set; } = string.Empty;
+        public string Status { get; set; } = "Active";
+        public string BillingCycle { get; set; } = "Monthly";
         public decimal MonthlyPrice { get; set; }
         public int MaxUsers { get; set; }
         public DateTime RenewalDate { get; set; }
         public List<string> EnabledModules { get; set; } = new();
         public List<string> NewlyUnlockedModules { get; set; } = new();
+        public List<string> DisabledModules { get; set; } = new();
+    }
+
+    public class CancelSubscriptionRequest
+    {
+        public string Reason { get; set; } = string.Empty;
+    }
+
+    public class CancelSubscriptionResultDto
+    {
+        public string Message { get; set; } = string.Empty;
+        public string PreviousPlan { get; set; } = string.Empty;
+        public string Status { get; set; } = "Cancelled";
+        public DateTime CancelledAt { get; set; }
+        public string? Reason { get; set; }
+        public List<string> EnabledModules { get; set; } = new();
     }
 }
 

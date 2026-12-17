@@ -45,17 +45,23 @@ namespace Polarity.api.Controllers
             if (string.IsNullOrWhiteSpace(dept.DepartmentName))
                 throw new BusinessRuleException("Department name is required.");
 
+            string cleanName = dept.DepartmentName.Trim();
             await using var db = await _factory.CreateAsync(companyId);
+            if (await db.Departments.AsNoTracking().AnyAsync(d => d.DepartmentName == cleanName))
+                throw BusinessRuleException.Conflict($"Department '{cleanName}' already exists.");
+            var branch = await ReferenceSyncService.ResolveOptionalBranchAsync(db, dept.BranchId);
+
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var entity = new Department
             {
                 DepartmentCode = await CodeGeneratorService.NextCodeAsync(db, "Department", "DEPT"),
-                DepartmentName = dept.DepartmentName.Trim(),
+                DepartmentName = cleanName,
                 Description = dept.Description?.Trim(),
+                BranchId = branch?.BranchId,
                 IsActive = true
             };
             db.Departments.Add(entity);
-            StockLedger.Audit(db, User.ToActor(), "Department Created", "Department", entity.DepartmentCode, entity.DepartmentName);
+            StockLedger.Audit(db, User.ToActor(), "Department Created", "Department", entity.DepartmentCode, entity.DepartmentName, branchId: entity.BranchId);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Created($"/tenant/{companyId}/departments/{entity.DepartmentId}", entity);
@@ -67,10 +73,14 @@ namespace Polarity.api.Controllers
             if (string.IsNullOrWhiteSpace(update.DepartmentName))
                 return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = "Validation failed", Detail = "Department name is required." });
 
+            string cleanName = update.DepartmentName.Trim();
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Departments.FindAsync(deptId);
             if (entity == null)
                 return NotFound(new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = "Not found", Detail = "Department not found." });
+
+            if (await db.Departments.AsNoTracking().AnyAsync(d => d.DepartmentName == cleanName && d.DepartmentId != deptId))
+                throw BusinessRuleException.Conflict($"Department '{cleanName}' already exists.");
 
             if (entity.IsActive && !update.IsActive && await HasActiveEmployeesInDepartmentAsync(db, entity))
             {
@@ -82,14 +92,23 @@ namespace Polarity.api.Controllers
                 });
             }
 
-            var oldSnap = AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.IsActive });
-            entity.DepartmentName = update.DepartmentName.Trim();
+            var branch = await ReferenceSyncService.ResolveOptionalBranchAsync(db, update.BranchId);
+            string oldName = entity.DepartmentName;
+            var oldSnap = AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.BranchId, entity.IsActive });
+
+            await using var tx = await db.Database.BeginTransactionAsync();
+            entity.DepartmentName = cleanName;
             entity.Description = update.Description?.Trim();
+            entity.BranchId = branch?.BranchId;
             entity.IsActive = update.IsActive;
             AuditTrailService.Record(db, User.ToActor(), "Department Updated", "Department", deptId.ToString(), entity.DepartmentName,
                 module: "HR", oldValues: oldSnap,
-                newValues: AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.IsActive }));
+                newValues: AuditTrailService.Snapshot(new { entity.DepartmentName, entity.Description, entity.BranchId, entity.IsActive }),
+                branchId: entity.BranchId);
             await db.SaveChangesAsync();
+            if (!string.Equals(oldName, entity.DepartmentName, StringComparison.Ordinal))
+                await ReferenceSyncService.SyncDepartmentNameAsync(db, entity.DepartmentId, entity.DepartmentName);
+            await tx.CommitAsync();
             return Ok(entity);
         }
 
@@ -205,22 +224,18 @@ namespace Polarity.api.Controllers
                              || posTrimmed.StartsWith("Staff", StringComparison.OrdinalIgnoreCase);
 
             await using var db = await _factory.CreateAsync(companyId);
-            if (requiresDept && !emp.DepartmentId.HasValue)
+            var dept = await ReferenceSyncService.ResolveOptionalDepartmentAsync(db, emp.DepartmentId);
+            if (requiresDept && dept == null)
                 throw new BusinessRuleException("Department assignment is required for Manager and Staff positions.");
 
-            string? deptName = null;
-            if (emp.DepartmentId.HasValue)
-            {
-                var dept = await db.Departments.FindAsync(emp.DepartmentId.Value)
-                    ?? throw new BusinessRuleException("Selected department does not exist.");
-                deptName = dept.DepartmentName;
-            }
+            string? deptName = dept?.DepartmentName;
 
             // Normalize formatted position like "Manager – Finance" or "Staff – Sales"
             if (requiresDept && deptName != null && !posTrimmed.Contains("–") && !posTrimmed.Contains("-"))
                 posTrimmed = $"{posTrimmed} – {deptName}";
 
             var actor = User.ToActor();
+            var branch = await ReferenceSyncService.ResolveOptionalBranchAsync(db, emp.BranchId);
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
 
             string empCode = string.IsNullOrWhiteSpace(emp.EmployeeCode) || emp.EmployeeCode.Equals("AUTO", StringComparison.OrdinalIgnoreCase)
@@ -231,12 +246,7 @@ namespace Polarity.api.Controllers
             if (!string.IsNullOrWhiteSpace(emailTrimmed) && !emailTrimmed.EndsWith("@polarity.com", StringComparison.OrdinalIgnoreCase))
                 throw new BusinessRuleException("Employee email must use the @polarity.com domain.");
 
-            string? branchName = emp.BranchName;
-            if (emp.BranchId.HasValue)
-            {
-                var br = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.BranchId == emp.BranchId.Value);
-                if (br != null) branchName = br.BranchName;
-            }
+            string? branchName = branch?.BranchName;
 
             var entity = new Employee
             {
@@ -245,9 +255,9 @@ namespace Polarity.api.Controllers
                 ContactNumber = ContactValidator.NormalizeOrThrow(emp.ContactNumber),
                 EmailAddress = emailTrimmed,
                 Address = emp.Address?.Trim(),
-                DepartmentId = emp.DepartmentId,
+                DepartmentId = dept?.DepartmentId,
                 DepartmentName = deptName,
-                BranchId = emp.BranchId,
+                BranchId = branch?.BranchId,
                 BranchName = branchName,
                 Position = posTrimmed,
                 EmploymentType = string.IsNullOrWhiteSpace(emp.EmploymentType) ? "Regular" : emp.EmploymentType.Trim(),
@@ -307,19 +317,14 @@ namespace Polarity.api.Controllers
             if (entity.EmploymentStatus == EmploymentStatus.Terminated)
                 throw BusinessRuleException.Conflict("Terminated employees cannot be reactivated via status toggle.");
 
-            string? deptName = update.DepartmentName;
-            if (update.DepartmentId.HasValue)
-            {
-                var dept = await db.Departments.FindAsync(update.DepartmentId.Value);
-                if (dept != null) deptName = dept.DepartmentName;
-            }
-            string? branchName = update.BranchName;
-            if (update.BranchId.HasValue)
-            {
-                var br = await db.Branches.AsNoTracking().FirstOrDefaultAsync(b => b.BranchId == update.BranchId.Value);
-                if (br != null) branchName = br.BranchName;
-            }
+            var resolvedDept = await ReferenceSyncService.ResolveOptionalDepartmentAsync(db, update.DepartmentId);
+            var resolvedBranch = await ReferenceSyncService.ResolveOptionalBranchAsync(db, update.BranchId);
+            int? normalizedDeptId = resolvedDept?.DepartmentId;
+            string? deptName = resolvedDept?.DepartmentName;
+            int? normalizedBranchId = resolvedBranch?.BranchId;
+            string? branchName = resolvedBranch?.BranchName;
 
+            string prevName = entity.FullName;
             string? prevDept = entity.DepartmentName;
             string prevPos = entity.Position;
             string? prevBranch = entity.BranchName;
@@ -329,20 +334,21 @@ namespace Polarity.api.Controllers
             decimal newSalary = Math.Round(update.BasicSalary, 2);
 
             bool posChanged = prevPos != newPos;
-            bool deptChanged = entity.DepartmentId != update.DepartmentId;
-            bool branchChanged = entity.BranchId != update.BranchId;
+            bool deptChanged = entity.DepartmentId != normalizedDeptId;
+            bool branchChanged = entity.BranchId != normalizedBranchId;
             bool salaryChanged = prevSalary != newSalary;
             bool anyHistoryChange = posChanged || deptChanged || branchChanged || salaryChanged;
 
-            string oldSnap = AuditTrailService.Snapshot(new { entity.Position, entity.DepartmentName, entity.BranchName, entity.BasicSalary, entity.EmploymentType, entity.EmploymentStatus });
+            string? oldSnap = AuditTrailService.Snapshot(new { entity.Position, entity.DepartmentName, entity.BranchName, entity.BasicSalary, entity.EmploymentType, entity.EmploymentStatus });
 
+            await using var tx = await db.Database.BeginTransactionAsync();
             entity.FullName = fullNameClean;
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
             entity.EmailAddress = emailTrimmed;
             entity.Address = update.Address?.Trim();
-            entity.DepartmentId = update.DepartmentId;
+            entity.DepartmentId = normalizedDeptId;
             entity.DepartmentName = deptName;
-            entity.BranchId = update.BranchId;
+            entity.BranchId = normalizedBranchId;
             entity.BranchName = branchName;
             entity.Position = newPos;
             if (!string.IsNullOrWhiteSpace(update.EmploymentType))
@@ -396,6 +402,13 @@ namespace Polarity.api.Controllers
                 newValues: AuditTrailService.Snapshot(new { entity.Position, entity.DepartmentName, entity.BranchName, entity.BasicSalary, entity.EmploymentType, entity.EmploymentStatus }),
                 branchId: entity.BranchId);
             await db.SaveChangesAsync();
+            if (!string.Equals(prevName, entity.FullName, StringComparison.Ordinal) ||
+                !string.Equals(prevDept, entity.DepartmentName, StringComparison.Ordinal) ||
+                !string.Equals(prevPos, entity.Position, StringComparison.Ordinal))
+            {
+                await ReferenceSyncService.SyncEmployeeSnapshotAsync(db, entity);
+            }
+            await tx.CommitAsync();
             return Ok(entity);
         }
 
@@ -582,6 +595,7 @@ namespace Polarity.api.Controllers
             var existing = await db.AttendanceRecords.FirstOrDefaultAsync(a => a.EmployeeId == rec.EmployeeId && a.WorkDate == date);
             if (existing != null)
             {
+                existing.EmployeeName = emp.FullName;
                 existing.TimeIn = rec.TimeIn ?? existing.TimeIn;
                 existing.TimeOut = rec.TimeOut ?? existing.TimeOut;
                 existing.HoursWorked = rec.HoursWorked;
@@ -640,6 +654,7 @@ namespace Polarity.api.Controllers
             var actor = User.ToActor();
             if (string.IsNullOrWhiteSpace(req.Reason))
                 throw new BusinessRuleException("Please provide a reason for the leave request.");
+            int? leaveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(db, req.BranchId ?? emp.BranchId, actor.BranchId);
             var entity = new LeaveRequest
             {
                 EmployeeId = emp.EmployeeId,
@@ -652,7 +667,7 @@ namespace Polarity.api.Controllers
                 DaysCount = days,
                 Reason = req.Reason.Trim(),
                 Status = LeaveStatus.Pending,
-                BranchId = actor.BranchId,
+                BranchId = leaveBranchId,
                 SubmittedAt = DateTime.UtcNow,
                 DueAt = DateTime.UtcNow.AddHours(48),
                 CreatedAt = DateTime.UtcNow

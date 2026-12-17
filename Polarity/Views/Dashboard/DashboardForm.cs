@@ -18,6 +18,7 @@ namespace Polarity
         private bool _loadingBranches;
         private bool _termsDialogOpen;
         private string? _dismissedTermsStamp;
+        private string _currentNavKey = "dashboard";
         private System.Windows.Forms.Timer? _termsCheckTimer;
 
         private sealed record TopBranchOpt(int? BranchId, string Label)
@@ -28,10 +29,11 @@ namespace Polarity
         public DashboardForm()
         {
             InitializeComponent();
+            AppBranding.ApplyIcon(this);
             Session.ResetBranchContext();
             BuildShell();
             _ = LoadTopBranchesAsync();
-            Navigate("dashboard");
+            Navigate(Session.IsSubscriptionCancelled ? "subscription" : "dashboard");
             Shown += async (_, _) =>
             {
                 await CheckUpdatedTermsAsync();
@@ -83,12 +85,13 @@ namespace Polarity
             _cboBranch.SelectedIndexChanged += OnTopBranchChanged;
             if (_cboBranch.Items.Count > 0)
                 _cboBranch.SelectedIndex = 0;
-            _cboBranch.Visible = Session.IsModuleEnabled(ErpModules.Branches);
+            _cboBranch.Visible = !Session.IsSubscriptionCancelled && Session.IsModuleEnabled(ErpModules.Branches);
+            btnTerms.Visible = !Session.IsSubscriptionCancelled;
         }
 
         private async Task LoadTopBranchesAsync()
         {
-            if (!Session.IsSignedIn || !Session.IsModuleEnabled(ErpModules.Branches)) return;
+            if (!Session.IsSignedIn || Session.IsSubscriptionCancelled || !Session.IsModuleEnabled(ErpModules.Branches)) return;
             _loadingBranches = true;
             int? previousBranchId = Session.ActiveBranchId;
             try
@@ -160,7 +163,7 @@ namespace Polarity
 
         private void StartTermsWatcher()
         {
-            if (!Session.IsSignedIn || Session.IsInRole(AppRoles.SuperAdmin)) return;
+            if (!Session.IsSignedIn || !Session.IsInRole(AppRoles.Administrator)) return;
             _termsCheckTimer?.Dispose();
             _termsCheckTimer = new System.Windows.Forms.Timer { Interval = 30_000 };
             _termsCheckTimer.Tick += async (_, _) => await CheckUpdatedTermsAsync();
@@ -169,7 +172,7 @@ namespace Polarity
 
         private async Task CheckUpdatedTermsAsync()
         {
-            if (_isLoggingOut || _termsDialogOpen || !Session.IsSignedIn || Session.IsInRole(AppRoles.SuperAdmin) || IsDisposed)
+            if (_isLoggingOut || _termsDialogOpen || !Session.IsSignedIn || Session.IsSubscriptionCancelled || !Session.IsInRole(AppRoles.Administrator) || IsDisposed)
                 return;
 
             try
@@ -253,6 +256,7 @@ namespace Polarity
                 Dialogs.Warn(this, "This module is not enabled for your organization.");
                 return;
             }
+            _currentNavKey = key;
             _sidebar.SetActive(key);
 
             PageBase page = key switch
@@ -276,6 +280,7 @@ namespace Polarity
                 "modules" => new ModuleManagementPage(),
                 "reports" => new ReportsPage(),
                 "backup" => new BackupRestorePage(),
+                "subscription" => new SubscriptionPage(RefreshSubscriptionSessionAsync),
                 "settings" => new SettingsPage(RefreshAfterSubscriptionUpgradeAsync),
                 _ => new DashboardPage(Navigate)
             };
@@ -285,20 +290,28 @@ namespace Polarity
 
         public Task RefreshTopBranchesAsync() => LoadTopBranchesAsync();
 
-        public async Task RefreshAfterSubscriptionUpgradeAsync(string[] enabledModules)
+        public Task RefreshAfterSubscriptionUpgradeAsync(string[] enabledModules) =>
+            RefreshSubscriptionSessionAsync(enabledModules, null);
+
+        public async Task RefreshSubscriptionSessionAsync(string[] enabledModules, string? subscriptionStatus)
         {
             if (Session.IsSignedIn)
+            {
                 Session.Current.EnabledModules = enabledModules ?? Array.Empty<string>();
+                if (!string.IsNullOrWhiteSpace(subscriptionStatus))
+                    Session.Current.SubscriptionStatus = subscriptionStatus;
+            }
 
             var oldSidebar = _sidebar;
             pnlSidebarHost.Controls.Clear();
             _sidebar = new SidebarNav { Dock = DockStyle.Fill };
             _sidebar.ItemSelected += Navigate;
             pnlSidebarHost.Controls.Add(_sidebar);
-            _sidebar.SetActive("settings");
+            _sidebar.SetActive(_currentNavKey);
             oldSidebar?.Dispose();
 
-            _cboBranch.Visible = Session.IsModuleEnabled(ErpModules.Branches);
+            _cboBranch.Visible = !Session.IsSubscriptionCancelled && Session.IsModuleEnabled(ErpModules.Branches);
+            btnTerms.Visible = !Session.IsSubscriptionCancelled;
             if (_cboBranch.Visible)
                 await LoadTopBranchesAsync();
         }
@@ -363,6 +376,7 @@ namespace Polarity
             MinimizeBox = false;
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
+            AppBranding.ApplyIcon(this);
 
             int contentW = ClientSize.Width - 48;
             _lblTitle = UiKit.Label(

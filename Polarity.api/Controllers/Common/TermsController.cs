@@ -169,7 +169,7 @@ namespace Polarity.api.Controllers
             string stamp = BuildVersionStamp(activeKey, updatedAt);
 
             bool requiresAck = false;
-            if (!User.IsInRole(Roles.SuperAdmin))
+            if (User.IsInRole(Roles.Administrator))
             {
                 string? userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.Identity?.Name;
                 if (!string.IsNullOrWhiteSpace(userId))

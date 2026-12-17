@@ -12,7 +12,7 @@ namespace Polarity.Ui
         private List<CompanyModulesDto> _companies = new();
 
         public ModuleManagementPage()
-            : base("Module Management", "Configure enabled modules per tenant (9 core modules are always enabled).")
+            : base("Module Management", $"Configure enabled modules per tenant ({Polarity.domain.entities.ErpModules.CoreModules.Length} core modules are always enabled).")
         {
             AddActions(UiKit.Button("↻ Refresh", ButtonKind.Secondary, 100, async (_, _) => await LoadAsync()));
 

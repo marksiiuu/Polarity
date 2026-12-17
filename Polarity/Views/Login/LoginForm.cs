@@ -22,6 +22,7 @@ namespace Polarity
         public LoginForm()
         {
             InitializeComponent();
+            AppBranding.ApplyIcon(this);
             BuildCleanLoginUi();
             FormClosed += (_, _) => Application.Exit();
         }
@@ -41,10 +42,20 @@ namespace Polarity
             typeof(Panel).GetProperty("ResizeRedraw", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(pnlBrand, true);
             pnlBrand.Paint += DrawBrandBackground;
 
+            var brandIcon = new PictureBox
+            {
+                Image = AppBranding.LogoImage,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.Transparent,
+                Location = new Point(48, 30),
+                Size = new Size(40, 40)
+            };
+            pnlBrand.Controls.Add(brandIcon);
+
             lblLogo.Text = "POLARITY";
             lblLogo.Font = new Font("Segoe UI", 18, FontStyle.Bold);
             lblLogo.ForeColor = Theme.Gold;
-            lblLogo.Location = new Point(48, 36);
+            lblLogo.Location = new Point(96, 33);
             lblLogo.AutoSize = true;
             pnlBrand.Controls.Add(lblLogo);
 

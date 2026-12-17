@@ -93,6 +93,7 @@ namespace Polarity.infrastructure.services
                     throw new BusinessRuleException($"'{p.ProductName}' is inactive and cannot be sold.");
             }
 
+            request.CustomerId = ReferenceSyncService.NormalizePositiveId(request.CustomerId);
             string? customerName = request.CustomerName?.Trim();
             Customer? selectedCustomer = null;
             if (request.CustomerId.HasValue)
@@ -178,7 +179,7 @@ namespace Polarity.infrastructure.services
                 }
             }
 
-            int? effectiveBranchId = request.BranchId ?? actor.BranchId;
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, request.BranchId, actor.BranchId);
 
             var sale = new Sale
             {
@@ -324,7 +325,7 @@ namespace Polarity.infrastructure.services
                         : $"{linkedAr.Notes} [Voided: {request.Reason.Trim()}]";
                 }
 
-                int? branchId = sale.BranchId ?? actor.BranchId;
+                int? branchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, sale.BranchId, actor.BranchId);
                 foreach (var item in sale.Items)
                 {
                     await StockLedger.ChangeStockAsync(
@@ -456,7 +457,7 @@ namespace Polarity.infrastructure.services
 
                 ret.ReturnNumber = $"RET-{ret.ReturnDate:yyyyMMdd}-{ret.SaleReturnId:D6}";
 
-                int? retBranchId = sale.BranchId ?? actor.BranchId;
+                int? retBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, sale.BranchId, actor.BranchId);
                 foreach (var ri in ret.Items.Where(i => i.Restocked))
                 {
                     var saleItem = sale.Items.FirstOrDefault(i => i.SaleItemId == ri.SaleItemId);

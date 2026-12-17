@@ -1466,7 +1466,7 @@ namespace Polarity.api.Controllers
                 "LeaveRequest" => ("Leave & Attendance", ErpModules.LeaveAttendance, "Manager"),
                 "AttendanceRecord" => ("Attendance", ErpModules.MyAttendance, "Manager"),
                 "ApprovalRequest" => ("Approvals", null, "Manager"),
-                "TenantSubscription" => ("Subscription", ErpModules.Settings, "Admin"),
+                "TenantSubscription" => ("Subscription", ErpModules.Subscription, "Admin"),
                 "Branch" or "BranchInventory" => ("Branches", ErpModules.Branches, "Manager"),
                 "ApplicationUser" => ("User Management", ErpModules.Users, "Admin"),
                 "System" => ("Backup & System", ErpModules.Backup, "Admin"),

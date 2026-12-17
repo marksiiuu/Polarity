@@ -97,7 +97,10 @@ namespace Polarity.api.Controllers
             var entity = await db.Customers.FindAsync(customerId)
                 ?? throw BusinessRuleException.NotFound("Customer not found.");
 
+            string oldName = entity.CustomerName;
             var oldSnap = AuditTrailService.Snapshot(new { entity.CustomerName, entity.ContactNumber, entity.EmailAddress, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive });
+
+            await using var tx = await db.Database.BeginTransactionAsync();
             entity.CustomerName = cleanName;
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
             entity.EmailAddress = update.EmailAddress?.Trim();
@@ -112,6 +115,9 @@ namespace Polarity.api.Controllers
                 oldValues: oldSnap,
                 newValues: AuditTrailService.Snapshot(new { entity.CustomerName, entity.ContactNumber, entity.EmailAddress, entity.CreditLimit, entity.PaymentTermsDays, entity.CreditHold, entity.IsActive }));
             await db.SaveChangesAsync();
+            if (!string.Equals(oldName, entity.CustomerName, StringComparison.Ordinal))
+                await ReferenceSyncService.SyncCustomerNameAsync(db, entity.CustomerId, entity.CustomerName);
+            await tx.CommitAsync();
             return Ok(entity);
         }
 

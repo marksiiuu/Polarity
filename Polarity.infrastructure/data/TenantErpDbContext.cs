@@ -112,13 +112,12 @@ namespace Polarity.infrastructure.data
                   .OnDelete(DeleteBehavior.SetNull);
             });
 
-            builder.Entity<Inventory>()
-              .Property(x => x.QuantityOnHand)
-              .HasPrecision(18, 2);
-
-            builder.Entity<Inventory>()
-              .Property(x => x.ReorderLevel)
-              .HasPrecision(18, 2);
+            builder.Entity<Inventory>(entity =>
+            {
+                entity.Property(x => x.QuantityOnHand).HasPrecision(18, 2);
+                entity.Property(x => x.ReorderLevel).HasPrecision(18, 2);
+                entity.HasIndex(x => x.ProductId).IsUnique();
+            });
 
             builder.Entity<ProductCategory>(entity =>
             {
@@ -155,6 +154,10 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.SellingPrice).HasPrecision(18, 2);
                 entity.HasIndex(x => new { x.ProductId, x.RecordedAt });
                 entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<GoodsReceipt>().WithMany().HasForeignKey(x => x.GoodsReceiptId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<Customer>(entity =>
@@ -197,6 +200,11 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.TaxClassification).HasMaxLength(30).HasDefaultValue(TaxClassifications.Vatable);
                 entity.Property(x => x.IsTaxInclusive).HasDefaultValue(false);
                 entity.HasIndex(x => x.BranchId);
+
+                entity.HasOne<Branch>()
+                  .WithMany()
+                  .HasForeignKey(x => x.BranchId)
+                  .OnDelete(DeleteBehavior.NoAction);
 
                 entity.HasOne<Customer>()
                   .WithMany()
@@ -253,6 +261,10 @@ namespace Polarity.infrastructure.data
                   .WithMany()
                   .HasForeignKey(x => x.SaleItemId)
                   .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<Product>()
+                  .WithMany()
+                  .HasForeignKey(x => x.ProductId)
+                  .OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<StockMovement>(entity =>
@@ -274,6 +286,10 @@ namespace Polarity.infrastructure.data
                   .WithMany()
                   .HasForeignKey(x => x.ProductId)
                   .OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<Branch>()
+                  .WithMany()
+                  .HasForeignKey(x => x.BranchId)
+                  .OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<AuditLog>(entity =>
@@ -313,6 +329,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.LastActionBy).HasMaxLength(200);
                 entity.Property(x => x.Remarks).HasMaxLength(600);
                 entity.HasMany(x => x.History).WithOne().HasForeignKey(x => x.ApprovalRequestId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
                 entity.HasIndex(x => new { x.Status, x.SubmittedAt });
             });
 
@@ -345,6 +362,8 @@ namespace Polarity.infrastructure.data
                 entity.HasIndex(x => new { x.SourceType, x.SourceId }).IsUnique();
                 entity.HasIndex(x => x.TransactionDate);
                 entity.HasIndex(x => x.BranchId);
+                entity.HasOne<ExpenseCategory>().WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<PurchaseRequest>(entity =>
@@ -361,6 +380,8 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Remarks).HasMaxLength(500);
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PurchaseRequestId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.ConvertedPurchaseOrderId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<PurchaseRequestItem>(entity =>
@@ -400,6 +421,9 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<PurchaseRequest>().WithMany().HasForeignKey(x => x.PurchaseRequestId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<DeliveryOrder>().WithMany().HasForeignKey(x => x.LinkedDeliveryOrderId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<PurchaseOrderItem>(entity =>
@@ -441,6 +465,9 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ReceivedBy).HasMaxLength(200);
                 entity.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.GoodsReceiptId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<DeliveryOrder>().WithMany().HasForeignKey(x => x.DeliveryOrderId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<GoodsReceiptItem>(entity =>
@@ -456,6 +483,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.NewAverageCost).HasPrecision(18, 4);
                 entity.Property(x => x.LineTotal).HasPrecision(18, 2);
                 entity.HasOne<PurchaseOrderItem>().WithMany().HasForeignKey(x => x.PurchaseOrderItemId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<ExpenseCategory>(entity =>
@@ -479,6 +507,9 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.HasIndex(x => x.BranchId);
+                entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<GoodsReceipt>().WithMany().HasForeignKey(x => x.GoodsReceiptId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<AccountReceivable>(entity =>
@@ -493,6 +524,9 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Status).HasMaxLength(20).IsRequired();
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.HasIndex(x => x.BranchId);
+                entity.HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<PaymentRecord>(entity =>
@@ -520,6 +554,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.DepartmentName).HasMaxLength(120).IsRequired();
                 entity.HasIndex(x => x.DepartmentName).IsUnique();
                 entity.Property(x => x.Description).HasMaxLength(400);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<Employee>(entity =>
@@ -547,6 +582,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.DefaultDeduction).HasPrecision(18, 2);
                 entity.HasIndex(x => x.BranchId);
                 entity.HasOne<Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.SetNull);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<EmploymentHistory>(entity =>
@@ -602,6 +638,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ReleaseReference).HasMaxLength(100);
                 entity.Property(x => x.ReleaseNotes).HasMaxLength(500);
                 entity.HasMany(x => x.Records).WithOne().HasForeignKey(x => x.PayrollPeriodId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<PayrollRecord>(entity =>
@@ -700,6 +737,16 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.Notes).HasMaxLength(500);
                 entity.Property(x => x.TransferProductName).HasMaxLength(200);
                 entity.Property(x => x.TransferQuantity).HasPrecision(18, 2);
+                entity.HasOne<Sale>().WithMany().HasForeignKey(x => x.SaleId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<PurchaseOrder>().WithMany().HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Supplier>().WithMany().HasForeignKey(x => x.SupplierId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<GoodsReceipt>().WithMany().HasForeignKey(x => x.GoodsReceiptId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.SourceBranchId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.TargetBranchId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<PurchaseRequest>().WithMany().HasForeignKey(x => x.PurchaseRequestId).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne<Product>().WithMany().HasForeignKey(x => x.TransferProductId).OnDelete(DeleteBehavior.NoAction);
             });
 
             builder.Entity<Branch>(entity =>
@@ -819,6 +866,7 @@ namespace Polarity.infrastructure.data
                 entity.Property(x => x.ApprovedBy).HasMaxLength(200);
                 entity.Property(x => x.ReviewerRemarks).HasMaxLength(500);
                 entity.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<Branch>().WithMany().HasForeignKey(x => x.BranchId).OnDelete(DeleteBehavior.NoAction);
             });
         }
 

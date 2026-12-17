@@ -312,6 +312,7 @@ namespace Polarity.Ui
             MinimizeBox = false;
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
+            AppBranding.ApplyIcon(this);
 
             int y = 20;
             var lblEmp = UiKit.Label("Employee", 9f, Theme.Muted, true);
@@ -507,6 +508,7 @@ namespace Polarity.Ui
             MinimizeBox = false;
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
+            AppBranding.ApplyIcon(this);
 
             int y = 20;
             var lblEmp = UiKit.Label("Employee", 9f, Theme.Muted, true);

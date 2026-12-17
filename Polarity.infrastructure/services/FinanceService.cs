@@ -203,7 +203,9 @@ namespace Polarity.infrastructure.services
                 .FirstOrDefaultAsync(x => x.SourceType == SourceManualExpense && x.SourceId == sourceId);
             if (existing != null) return existing;
 
-            int? effectiveBranchId = req.IsSharedOverhead ? null : (req.BranchId ?? actor.BranchId);
+            int? effectiveBranchId = req.IsSharedOverhead
+                ? null
+                : await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId, actor.BranchId);
             if (req.IsSharedOverhead && !description.Contains("[Shared Overhead]", StringComparison.OrdinalIgnoreCase))
                 description = $"{description} [Shared Overhead]";
 
@@ -257,7 +259,7 @@ namespace Polarity.infrastructure.services
             if (existing != null) return existing;
 
             string category = req.Category.Trim();
-            int? effectiveBranchId = req.BranchId ?? actor.BranchId;
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId, actor.BranchId);
             var cat = await _db.ExpenseCategories.AsNoTracking().FirstOrDefaultAsync(c => c.CategoryName == category);
 
             var txEntity = new FinancialTransaction
@@ -289,8 +291,6 @@ namespace Polarity.infrastructure.services
 
         public async Task<AccountPayable> CreatePayableAsync(CreatePayableDto req, Actor actor)
         {
-            if (string.IsNullOrWhiteSpace(req.SupplierName))
-                throw new BusinessRuleException("Supplier name is required.");
             if (req.TotalAmount <= 0)
                 throw new BusinessRuleException("Amount must be greater than zero.");
 
@@ -299,12 +299,25 @@ namespace Polarity.infrastructure.services
             if (dueDate.Date < issueDate.Date)
                 throw new BusinessRuleException("Due date cannot be earlier than today's issue date.");
 
+            int? supplierId = ReferenceSyncService.NormalizePositiveId(req.SupplierId);
+            string supplierName = req.SupplierName?.Trim() ?? string.Empty;
+            if (supplierId.HasValue)
+            {
+                var supplier = await _db.Suppliers.AsNoTracking().FirstOrDefaultAsync(s => s.SupplierId == supplierId.Value)
+                    ?? throw BusinessRuleException.NotFound($"Supplier #{supplierId.Value} was not found.");
+                supplierName = supplier.SupplierName;
+            }
+            if (string.IsNullOrWhiteSpace(supplierName))
+                throw new BusinessRuleException("Supplier name is required.");
+
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId, actor.BranchId);
+
             var ap = new AccountPayable
             {
                 ReferenceNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
-                SupplierId = req.SupplierId,
-                SupplierName = req.SupplierName.Trim(),
-                BranchId = req.BranchId ?? actor.BranchId,
+                SupplierId = supplierId,
+                SupplierName = supplierName,
+                BranchId = effectiveBranchId,
                 IssueDate = issueDate,
                 DueDate = dueDate,
                 PaymentTerms = string.IsNullOrWhiteSpace(req.PaymentTerms) ? $"Net {Math.Max(0, (dueDate.Date - issueDate.Date).Days)}" : req.PaymentTerms.Trim(),
@@ -328,8 +341,6 @@ namespace Polarity.infrastructure.services
 
         public async Task<AccountReceivable> CreateReceivableAsync(CreateReceivableDto req, Actor actor)
         {
-            if (string.IsNullOrWhiteSpace(req.CustomerName))
-                throw new BusinessRuleException("Customer name is required.");
             if (req.TotalAmount <= 0)
                 throw new BusinessRuleException("Amount must be greater than zero.");
 
@@ -338,12 +349,25 @@ namespace Polarity.infrastructure.services
             if (dueDate.Date < issueDate.Date)
                 throw new BusinessRuleException("Due date cannot be earlier than today's issue date.");
 
+            int? customerId = ReferenceSyncService.NormalizePositiveId(req.CustomerId);
+            string customerName = req.CustomerName?.Trim() ?? string.Empty;
+            if (customerId.HasValue)
+            {
+                var customer = await _db.Customers.AsNoTracking().FirstOrDefaultAsync(c => c.CustomerId == customerId.Value)
+                    ?? throw BusinessRuleException.NotFound($"Customer #{customerId.Value} was not found.");
+                customerName = customer.CustomerName;
+            }
+            if (string.IsNullOrWhiteSpace(customerName))
+                throw new BusinessRuleException("Customer name is required.");
+
+            int? effectiveBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, req.BranchId, actor.BranchId);
+
             var ar = new AccountReceivable
             {
                 ReferenceNumber = "TMP-" + Guid.NewGuid().ToString("N")[..18],
-                CustomerId = req.CustomerId,
-                CustomerName = req.CustomerName.Trim(),
-                BranchId = req.BranchId ?? actor.BranchId,
+                CustomerId = customerId,
+                CustomerName = customerName,
+                BranchId = effectiveBranchId,
                 IssueDate = issueDate,
                 DueDate = dueDate,
                 PaymentTerms = string.IsNullOrWhiteSpace(req.PaymentTerms) ? $"Net {Math.Max(0, (dueDate.Date - issueDate.Date).Days)}" : req.PaymentTerms.Trim(),
@@ -443,6 +467,7 @@ namespace Polarity.infrastructure.services
             await _db.SaveChangesAsync();
             payment.PaymentNumber = $"PAY-{payment.PaymentDate:yyyyMMdd}-{payment.PaymentRecordId:D5}";
 
+            int? paymentBranchId = await ReferenceSyncService.ResolveEffectiveBranchIdAsync(_db, entityBranchId, actor.BranchId);
             _db.FinancialTransactions.Add(new FinancialTransaction
             {
                 TransactionDate = payment.PaymentDate,
@@ -454,14 +479,14 @@ namespace Polarity.infrastructure.services
                 SourceId = payment.PaymentRecordId,
                 Reference = payment.PaymentNumber,
                 Description = $"{targetType} payment for {targetRef} ({partyName})",
-                BranchId = entityBranchId ?? actor.BranchId,
+                BranchId = paymentBranchId,
                 CreatedByUserId = actor.UserId,
                 CreatedBy = actor.Name
             });
 
             AuditTrailService.Record(_db, actor, $"{targetType} Payment Recorded", "PaymentRecord", payment.PaymentRecordId.ToString(),
                 $"{payment.PaymentNumber} • {targetRef} • {payment.Amount:N2}",
-                module: "Finance", transactionReference: targetRef, branchId: entityBranchId ?? actor.BranchId);
+                module: "Finance", transactionReference: targetRef, branchId: paymentBranchId);
 
             await _db.SaveChangesAsync();
             await tx.CommitAsync();

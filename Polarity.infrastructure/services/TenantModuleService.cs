@@ -60,10 +60,19 @@ namespace Polarity.infrastructure.services
                 var planModules = SubscriptionPlans.GetDefaultModules(c.EnterpriseTier);
                 foreach (var mod in ErpModules.AllModules)
                 {
-                    bool hasRow = existing.Any(x => x.CompanyId == c.CompanyId && x.ModuleKey == mod);
-                    if (hasRow) continue;
+                    bool isCore = ErpModules.CoreModules.Contains(mod, StringComparer.OrdinalIgnoreCase);
+                    var existingRow = existing.FirstOrDefault(x => x.CompanyId == c.CompanyId && x.ModuleKey.Equals(mod, StringComparison.OrdinalIgnoreCase));
+                    if (existingRow != null)
+                    {
+                        if (isCore && !existingRow.IsEnabled)
+                        {
+                            existingRow.IsEnabled = true;
+                            changed = true;
+                        }
+                        continue;
+                    }
 
-                    bool enabled = planModules.Contains(mod, StringComparer.OrdinalIgnoreCase);
+                    bool enabled = isCore || planModules.Contains(mod, StringComparer.OrdinalIgnoreCase);
 
                     _masterDb.TenantModules.Add(new TenantModule
                     {

@@ -83,7 +83,10 @@ namespace Polarity.api.Controllers
             await using var db = await _factory.CreateAsync(companyId);
             var entity = await db.Branches.FindAsync(branchId)
                 ?? throw BusinessRuleException.NotFound("Branch not found.");
+            string oldName = entity.BranchName;
             var oldSnap = AuditTrailService.Snapshot(new { entity.BranchName, entity.Address, entity.ContactNumber, entity.ManagerName, entity.IsHeadOffice, entity.IsActive });
+
+            await using var tx = await db.Database.BeginTransactionAsync();
             entity.BranchName = update.BranchName.Trim();
             entity.Address = update.Address?.Trim();
             entity.ContactNumber = ContactValidator.NormalizeOrThrow(update.ContactNumber);
@@ -96,6 +99,9 @@ namespace Polarity.api.Controllers
                 newValues: AuditTrailService.Snapshot(new { entity.BranchName, entity.Address, entity.ContactNumber, entity.ManagerName, entity.IsHeadOffice, entity.IsActive }),
                 branchId: branchId);
             await db.SaveChangesAsync();
+            if (!string.Equals(oldName, entity.BranchName, StringComparison.Ordinal))
+                await ReferenceSyncService.SyncBranchNameAsync(db, entity);
+            await tx.CommitAsync();
             return Ok(entity);
         }
 
@@ -137,8 +143,15 @@ namespace Polarity.api.Controllers
             bool hasRefs =
                 await db.Sales.AsNoTracking().AnyAsync(s => s.BranchId == branchId) ||
                 await db.Employees.AsNoTracking().AnyAsync(e => e.BranchId == branchId) ||
+                await db.Departments.AsNoTracking().AnyAsync(d => d.BranchId == branchId) ||
                 await db.PurchaseOrders.AsNoTracking().AnyAsync(p => p.BranchId == branchId) ||
                 await db.PurchaseRequests.AsNoTracking().AnyAsync(p => p.BranchId == branchId) ||
+                await db.GoodsReceipts.AsNoTracking().AnyAsync(g => g.BranchId == branchId) ||
+                await db.AccountsPayable.AsNoTracking().AnyAsync(a => a.BranchId == branchId) ||
+                await db.AccountsReceivable.AsNoTracking().AnyAsync(a => a.BranchId == branchId) ||
+                await db.LeaveRequests.AsNoTracking().AnyAsync(l => l.BranchId == branchId) ||
+                await db.ApprovalRequests.AsNoTracking().AnyAsync(a => a.BranchId == branchId) ||
+                await db.ProductCostHistories.AsNoTracking().AnyAsync(c => c.BranchId == branchId) ||
                 await db.DeliveryOrders.AsNoTracking().AnyAsync(d => d.BranchId == branchId || d.SourceBranchId == branchId || d.TargetBranchId == branchId) ||
                 await db.PayrollPeriods.AsNoTracking().AnyAsync(p => p.BranchId == branchId) ||
                 await db.FinancialTransactions.AsNoTracking().AnyAsync(f => f.BranchId == branchId) ||
